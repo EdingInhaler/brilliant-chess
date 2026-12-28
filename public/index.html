@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="chesscom">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Brilliant Chess v3.2 — Schachstudio &amp; Analyse-Labor</title>
+  <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">!!</span>
+        <h1>Brilliant Chess</h1>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Modus wählen">
+        <button id="tab-play" class="mode-tab active" type="button" role="tab" aria-selected="true" data-mode="play">
+          Spielen
+        </button>
+        <button id="tab-analyze" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="analyze">
+          Analyse-Labor
+        </button>
+        <button id="tab-trainer" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="trainer">
+          Brillant-Trainer
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <label for="select-theme" class="sr-only">Brett-Theme</label>
+        <select id="select-theme" class="select-compact" title="Brett-Theme wählen">
+          <option value="chesscom">Chess.com Grün</option>
+          <option value="tournament">Turnierblau</option>
+          <option value="walnut">Braun (Klassik)</option>
+          <option value="slate">Dunkel-Schiefer</option>
+        </select>
+
+        <button id="btn-sound" class="btn btn-secondary btn-xs btn-icon" type="button" aria-pressed="true" title="Sound umschalten (M)">
+          Ton: An
+        </button>
+
+        <div id="status-pill" class="status-pill status-loading" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-label">Engine lädt…</span>
+        </div>
+      </div>
+    </header>
+
+    <div id="engine-banner" class="engine-banner" hidden role="alert">
+      <span id="engine-banner-text"></span>
+    </div>
+
+    <main class="workspace">
+      <section class="board-stage" aria-label="Schachbrett">
+        <div class="board-meta-row">
+          <div id="captured-top" class="captured-strip" aria-label="Geschlagene Figuren oben"></div>
+          <div class="board-meta-right">
+            <div id="opening-badge" class="opening-badge" hidden></div>
+            <div id="clock-top" class="chess-clock mono" hidden>03:00</div>
+          </div>
+        </div>
+
+        <div class="board-row">
+          <div class="eval-bar-wrap" aria-label="Bewertungsbalken aus weißer Sicht">
+            <div class="eval-bar" id="eval-bar">
+              <div class="eval-bar-white" id="eval-bar-white"></div>
+              <span class="eval-label eval-label-top" id="eval-label-top"></span>
+              <span class="eval-label eval-label-bottom" id="eval-label-bottom">0.0</span>
+            </div>
+          </div>
+
+          <div class="board-frame">
+            <div class="board" id="chessboard" aria-label="Interaktives Schachbrett"></div>
+            <svg class="board-overlay" id="board-overlay" viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <filter id="arrow-shadow" x="-15%" y="-15%" width="130%" height="130%">
+                  <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="rgba(0,0,0,0.45)" />
+                </filter>
+              </defs>
+              <g id="overlay-user-highlights"></g>
+              <g id="overlay-arrows" filter="url(#arrow-shadow)"></g>
+              <g id="overlay-user-arrows" filter="url(#arrow-shadow)"></g>
+              <g id="overlay-labels"></g>
+              <g id="overlay-badges"></g>
+            </svg>
+          </div>
+        </div>
+
+        <div class="board-meta-row">
+          <div id="captured-bottom" class="captured-strip" aria-label="Geschlagene Figuren unten"></div>
+          <div id="clock-bottom" class="chess-clock mono" hidden>03:00</div>
+        </div>
+
+        <div class="board-toolbar">
+          <div class="turn-indicator" id="turn-indicator">
+            <span class="turn-swatch white" id="turn-swatch" aria-hidden="true"></span>
+            <span id="turn-text">Weiß am Zug</span>
+          </div>
+          <div class="board-actions">
+            <button id="btn-toggle-arrows" class="btn btn-secondary btn-xs btn-toggle active" type="button" aria-pressed="true" title="Zugpfeile (A)">Pfeile</button>
+            <button id="btn-toggle-hints" class="btn btn-secondary btn-xs btn-toggle active" type="button" aria-pressed="true" title="Live-Vorschläge im Spielmodus">Vorschläge</button>
+            <button id="btn-threat" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="Gegnerische Drohung anzeigen (X)">Drohung</button>
+            <button id="btn-new-game" class="btn btn-secondary btn-xs" type="button">Neues Spiel</button>
+            <button id="btn-undo" class="btn btn-secondary btn-xs" type="button">Zurück</button>
+            <button id="btn-flip" class="btn btn-secondary btn-xs" type="button" title="Brett drehen (F)">Drehen</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar" aria-label="Analyse und Steuerung">
+        <!-- Ergebnis-Karte -->
+        <section class="panel verdict-panel" id="verdict-panel" aria-live="polite">
+          <div class="verdict-header">
+            <span class="section-label">Engine-Urteil</span>
+            <div class="verdict-meta">
+              <span id="verdict-motif" class="chip chip-motif" hidden></span>
+              <span id="verdict-verified" class="chip chip-verified" hidden>✓ Verifiziert</span>
+              <span id="verdict-nps" class="chip" hidden></span>
+              <span id="verdict-depth" class="chip">Tiefe –</span>
+              <span id="verdict-score" class="chip chip-score">–</span>
+            </div>
+          </div>
+          <div class="verdict-main">
+            <div class="verdict-move-group">
+              <span id="verdict-move" class="verdict-move">–</span>
+              <span id="verdict-badge" class="brilliant-tag" hidden>!! Brillant</span>
+              <span id="verdict-setup-badge" class="setup-tag" hidden>Aufbau → !!</span>
+            </div>
+            <div class="verdict-actions">
+              <button id="btn-pause-analysis" class="btn btn-secondary btn-xs" type="button" hidden title="Live-Analyse pausieren/fortsetzen (P)">⏸ Pause</button>
+              <button id="btn-save-brilliant" class="btn btn-secondary btn-xs" type="button" hidden title="Stellung im Brillant-Trainer speichern">
+                Speichern
+              </button>
+              <button id="btn-apply-best" class="btn btn-accent btn-xs" type="button" hidden>
+                Zug ausführen
+              </button>
+            </div>
+          </div>
+          <div id="wdl-bar-wrap" class="wdl-bar-wrap" hidden aria-label="Gewinn-Remis-Verlust-Chancen aus weißer Sicht">
+            <div class="wdl-bar">
+              <div id="wdl-win" class="wdl-seg wdl-seg-win" style="width: 33%"></div>
+              <div id="wdl-draw" class="wdl-seg wdl-seg-draw" style="width: 34%"></div>
+              <div id="wdl-loss" class="wdl-seg wdl-seg-loss" style="width: 33%"></div>
+            </div>
+            <div class="wdl-labels mono">
+              <span id="wdl-win-txt">W 33%</span>
+              <span id="wdl-draw-txt">R 34%</span>
+              <span id="wdl-loss-txt">S 33%</span>
+            </div>
+          </div>
+          <p id="verdict-reason" class="verdict-reason">
+            Spiele frei beide Seiten oder schalte auf „Engine spielt: An“ um.
+          </p>
+        </section>
+
+        <!-- Spielen-Steuerung -->
+        <section class="panel" id="play-controls">
+          <div class="panel-row">
+            <button id="btn-toggle-engine-play" class="btn btn-secondary btn-sm btn-toggle" type="button" aria-pressed="false" title="Umschalten (E)">
+              Engine spielt: Aus
+            </button>
+            <div id="side-picker-wrap" class="side-picker-wrap" hidden>
+              <span class="section-label">Seite</span>
+              <div class="segmented" role="group" aria-label="Farbe wählen">
+                <button id="btn-side-white" class="seg-btn active" type="button" data-color="w">Weiß</button>
+                <button id="btn-side-black" class="seg-btn" type="button" data-color="b">Schwarz</button>
+              </div>
+            </div>
+            <div class="field-inline">
+              <label for="select-clock" class="sr-only">Schachuhr</label>
+              <select id="select-clock" class="select-compact" title="Zeitkontrolle wählen">
+                <option value="none">Ohne Uhr</option>
+                <option value="3+2">3+2 Blitz</option>
+                <option value="5+0">5+0 Blitz</option>
+                <option value="10+0">10+0 Rapid</option>
+                <option value="15+10">15+10 Rapid</option>
+              </select>
+            </div>
+            <button id="btn-engine-move" class="btn btn-accent btn-sm" type="button" title="Leertaste">1 Zug ziehen</button>
+          </div>
+          <div id="personality-row" class="personality-row" hidden>
+            <div class="field-inline">
+              <label for="select-style" class="section-label">Spielstil</label>
+              <select id="select-style" class="select-compact">
+                <option value="tal">Mikhail Tal (Opfer)</option>
+                <option value="gm">Großmeister (Objektiv)</option>
+                <option value="trap">Taktik-Falle (Scharf)</option>
+                <option value="human">Mensch (Elo-Regler)</option>
+              </select>
+            </div>
+            <div id="elo-wrap" class="elo-wrap" hidden>
+              <label for="setting-elo" class="mono slider-val" id="val-elo">1600 Elo</label>
+              <input id="setting-elo" type="range" min="800" max="2600" step="50" value="1600" />
+            </div>
+          </div>
+        </section>
+
+        <!-- Analyse-Labor-Steuerung -->
+        <section class="panel" id="analyze-controls" hidden>
+          <div class="panel-head">
+            <span class="section-label">Test-Stellungen &amp; Game Review</span>
+            <div class="inline-actions">
+              <button id="btn-online-import" class="btn btn-secondary btn-xs" type="button">Chess.com / Lichess</button>
+              <button id="btn-board-editor" class="btn btn-secondary btn-xs" type="button">Brett-Editor</button>
+              <button id="btn-game-review" class="btn btn-accent btn-xs" type="button">Partie auswerten</button>
+            </div>
+          </div>
+
+          <div id="online-import-panel" class="online-import-panel" hidden>
+            <div class="import-form-row">
+              <label for="import-platform" class="sr-only">Plattform</label>
+              <select id="import-platform" class="select-compact">
+                <option value="chesscom">Chess.com</option>
+                <option value="lichess">Lichess</option>
+              </select>
+              <label for="import-username" class="sr-only">Benutzername</label>
+              <input id="import-username" class="text-input" type="text" placeholder="Benutzername…" autocomplete="off" spellcheck="false" />
+              <button id="btn-fetch-games" class="btn btn-accent btn-xs" type="button">Partien laden</button>
+            </div>
+            <span id="import-status" class="muted-meta">Öffentliche Partien von Chess.com oder Lichess direkt laden.</span>
+            <div id="imported-games-list" class="imported-games-list"></div>
+          </div>
+
+          <div id="editor-panel" class="editor-panel" hidden>
+            <div class="editor-palette" id="editor-palette" role="group" aria-label="Figuren-Palette"></div>
+            <div class="editor-controls-row">
+              <div class="field-inline">
+                <span class="muted-meta">Am Zug:</span>
+                <select id="editor-turn" class="select-compact">
+                  <option value="w">Weiß</option>
+                  <option value="b">Schwarz</option>
+                </select>
+              </div>
+              <div class="editor-castling" role="group" aria-label="Rochaderechte">
+                <label class="castle-chk"><input id="editor-ck" type="checkbox" checked /><span>K</span></label>
+                <label class="castle-chk"><input id="editor-cq" type="checkbox" checked /><span>Q</span></label>
+                <label class="castle-chk"><input id="editor-bk" type="checkbox" checked /><span>k</span></label>
+                <label class="castle-chk"><input id="editor-bq" type="checkbox" checked /><span>q</span></label>
+              </div>
+            </div>
+            <div class="editor-actions-row">
+              <button id="btn-editor-start" class="btn btn-secondary btn-xs" type="button">Startstellung</button>
+              <button id="btn-editor-kings" class="btn btn-secondary btn-xs" type="button">Nur Könige</button>
+              <button id="btn-editor-clear" class="btn btn-secondary btn-xs" type="button">Leeren</button>
+            </div>
+            <div class="editor-footer-row">
+              <span id="editor-status" class="muted-meta">Klicke auf das Brett, um Figuren zu setzen.</span>
+              <div class="inline-actions">
+                <button id="btn-editor-cancel" class="btn btn-secondary btn-xs" type="button">Abbrechen</button>
+                <button id="btn-editor-apply" class="btn btn-accent btn-xs" type="button">Übernehmen &amp; Analysieren</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="preset-grid" id="preset-grid">
+            <button id="preset-smothered" class="preset-btn" type="button" data-fen="2r2r1k/6pp/7N/3Q4/8/8/1q4PP/7K w - - 0 1">
+              <span class="preset-title">Ersticktes Matt</span>
+              <span class="preset-sub">Dg8+!! Damenopfer</span>
+            </button>
+            <button id="preset-declined" class="preset-btn" type="button" data-fen="r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1">
+              <span class="preset-title">Abgelehntes Opfer</span>
+              <span class="preset-sub">Lxh7+!! Kh8</span>
+            </button>
+            <button id="preset-opening" class="preset-btn" type="button" data-fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
+              <span class="preset-title">Normale Eröffnung</span>
+              <span class="preset-sub">Kein Opfer</span>
+            </button>
+            <button id="preset-trapped" class="preset-btn" type="button" data-fen="N1r3k1/p4ppp/1p1b4/8/8/8/5PPP/6K1 w - - 0 1">
+              <span class="preset-title">Gefangene Figur</span>
+              <span class="preset-sub">Kein Fehlalarm</span>
+            </button>
+          </div>
+
+          <div class="fen-row">
+            <label for="fen-input" class="sr-only">FEN-Stellung</label>
+            <input id="fen-input" class="text-input mono" type="text" placeholder="FEN eingeben…" spellcheck="false" autocomplete="off" />
+            <button id="btn-load-fen" class="btn btn-secondary btn-xs" type="button">Laden</button>
+            <button id="btn-analyze" class="btn btn-secondary btn-xs" type="button">Analysieren</button>
+          </div>
+
+          <div id="review-summary" class="review-summary" hidden>
+            <div class="review-progress-wrap" id="review-progress-wrap" hidden>
+              <div class="review-progress-bar" id="review-progress-bar"></div>
+              <span id="review-progress-text" class="muted-meta mono">0 / 0</span>
+            </div>
+            <div id="review-results" hidden>
+              <div class="accuracy-row">
+                <div class="acc-box acc-white">
+                  <span class="acc-side">Weiß</span>
+                  <span id="acc-white-val" class="mono acc-val">–</span>
+                </div>
+                <div class="acc-box acc-black">
+                  <span class="acc-side">Schwarz</span>
+                  <span id="acc-black-val" class="mono acc-val">–</span>
+                </div>
+              </div>
+              <div id="review-counts" class="review-counts"></div>
+              <div id="review-moments" class="review-moments"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Brillant-Trainer -->
+        <section class="panel" id="trainer-controls" hidden>
+          <div class="panel-head">
+            <div>
+              <span class="section-label">Brillant-Trainer</span>
+              <span id="trainer-progress" class="muted-meta mono">1 / 16</span>
+            </div>
+            <span id="trainer-streak" class="chip chip-streak">Streak: 0</span>
+          </div>
+          <div class="trainer-meta">
+            <strong id="trainer-title" class="trainer-title">Ersticktes Matt</strong>
+            <span id="trainer-sub" class="muted-meta">Klassisches Motiv</span>
+          </div>
+          <p id="trainer-feedback" class="trainer-feedback">Finde das brillante Opfer für die Seite am Zug!</p>
+          <div class="trainer-actions">
+            <button id="btn-trainer-hint1" class="btn btn-secondary btn-xs" type="button">Tipp 1: Figur</button>
+            <button id="btn-trainer-hint2" class="btn btn-secondary btn-xs" type="button">Tipp 2: Pfeil</button>
+            <button id="btn-trainer-solution" class="btn btn-secondary btn-xs" type="button">Lösung</button>
+            <button id="btn-trainer-reset" class="btn btn-secondary btn-xs" type="button">Neu starten</button>
+          </div>
+          <div class="trainer-nav">
+            <button id="btn-trainer-prev" class="btn btn-secondary btn-xs" type="button">&larr; Vorherige</button>
+            <button id="btn-trainer-next" class="btn btn-accent btn-xs" type="button">Nächste &rarr;</button>
+          </div>
+        </section>
+
+        <!-- MultiPV-Kandidaten -->
+        <section class="panel multipv-panel" id="multipv-panel">
+          <div class="panel-head">
+            <span class="section-label">MultiPV-Kandidaten</span>
+            <span id="multipv-count" class="muted-meta">0 Linien</span>
+          </div>
+          <div id="multipv-list" class="multipv-list">
+            <div class="empty-state">Noch keine Berechnung aktiv.</div>
+          </div>
+        </section>
+
+        <!-- Zugverlauf, Zeitreise, Varianten & Bewertungsgraph -->
+        <section class="panel history-panel" id="history-panel">
+          <div class="panel-head">
+            <span class="section-label">Zugverlauf &amp; Graph</span>
+            <div class="inline-actions">
+              <button id="btn-copy-fen" class="btn-link" type="button">FEN</button>
+              <button id="btn-copy-pgn" class="btn-link" type="button">PGN</button>
+              <button id="btn-toggle-io" class="btn-link" type="button" aria-expanded="false">Import</button>
+            </div>
+          </div>
+
+          <div class="chart-wrap">
+            <svg id="eval-chart" class="eval-chart" viewBox="0 0 360 58" preserveAspectRatio="none" aria-label="Bewertungskurve"></svg>
+          </div>
+
+          <div class="nav-row">
+            <button id="btn-nav-start" class="btn btn-secondary btn-xs mono" type="button" title="Anfang (Pos1)">|&lt;</button>
+            <button id="btn-nav-prev" class="btn btn-secondary btn-xs mono" type="button" title="Zurück (&larr;)">&lt;</button>
+            <span id="nav-ply-label" class="muted-meta mono">Start</span>
+            <button id="btn-nav-next" class="btn btn-secondary btn-xs mono" type="button" title="Vor (&rarr;)">&gt;</button>
+            <button id="btn-nav-end" class="btn btn-secondary btn-xs mono" type="button" title="Ende (Ende)">&gt;|</button>
+          </div>
+
+          <div id="variation-bar" class="variation-bar" hidden aria-label="Varianten"></div>
+
+          <div id="move-list" class="move-list mono">
+            <div class="empty-state">Noch keine Züge gespielt.</div>
+          </div>
+
+          <div id="io-drawer" class="io-drawer" hidden>
+            <label for="pgn-input" class="sr-only">PGN oder FEN importieren</label>
+            <textarea id="pgn-input" class="text-input mono io-textarea" rows="3" placeholder="PGN oder FEN hier einfügen…"></textarea>
+            <div class="io-actions">
+              <button id="btn-import-data" class="btn btn-secondary btn-xs" type="button">Importieren</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Engine-Einstellungen -->
+        <section class="panel settings-panel">
+          <div class="panel-head">
+            <span class="section-label">Engine-Parameter</span>
+            <div class="settings-toggles">
+              <label class="hunt-toggle" for="setting-opening-book" title="Scharfes eingebautes Eröffnungsbuch (oder lokales book.json) im Spielmodus">
+                <input id="setting-opening-book" type="checkbox" checked />
+                <span>Eröffnungsbuch</span>
+              </label>
+              <label class="hunt-toggle" for="setting-deep-verify" title="Verifiziert Opfer &amp; Aufbauzüge extra tief im 1-PV-Modus">
+                <input id="setting-deep-verify" type="checkbox" checked />
+                <span>Tiefen-Check</span>
+              </label>
+              <label class="hunt-toggle" for="setting-brilliant-hunt">
+                <input id="setting-brilliant-hunt" type="checkbox" checked />
+                <span>Brillant-Aufbau</span>
+              </label>
+            </div>
+          </div>
+          <div class="preset-strength-row" role="group" aria-label="Rechenstärke-Profil">
+            <button type="button" class="strength-btn" data-preset="fast" data-depth="16" data-multipv="4" data-tolerance="30">Schnell <span class="mono muted-meta">T16</span></button>
+            <button type="button" class="strength-btn active" data-preset="strong" data-depth="20" data-multipv="4" data-tolerance="30">Stark <span class="mono muted-meta">T20</span></button>
+            <button type="button" class="strength-btn" data-preset="ultra" data-depth="24" data-multipv="3" data-tolerance="25">Ultra <span class="mono muted-meta">T24</span></button>
+            <button type="button" class="strength-btn" data-preset="infinite" data-infinite="true" data-multipv="3" data-tolerance="30">Unendlich <span class="mono muted-meta">∞</span></button>
+          </div>
+          <div class="slider-group">
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <label for="setting-depth">Tiefe</label>
+                <span id="val-depth" class="mono slider-val">20</span>
+              </div>
+              <input id="setting-depth" type="range" min="6" max="28" step="1" value="20" />
+            </div>
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <label for="setting-multipv">MultiPV</label>
+                <span id="val-multipv" class="mono slider-val">4</span>
+              </div>
+              <input id="setting-multipv" type="range" min="1" max="10" step="1" value="4" />
+            </div>
+            <div class="slider-item">
+              <div class="slider-label-row">
+                <label for="setting-tolerance">Toleranz</label>
+                <span id="val-tolerance" class="mono slider-val">30 cp</span>
+              </div>
+              <input id="setting-tolerance" type="range" min="0" max="100" step="5" value="30" title="Toleranz für Brillant &amp; Aufbau (Chess.com-echt: 25–35 cp)" />
+            </div>
+          </div>
+          <div class="hw-row">
+            <div class="field-inline">
+              <label for="setting-threads" class="muted-meta">Threads</label>
+              <input id="setting-threads" class="text-input mono num-input" type="number" min="1" max="64" value="2" />
+            </div>
+            <div class="field-inline">
+              <label for="setting-hash" class="muted-meta">Hash (MB)</label>
+              <input id="setting-hash" class="text-input mono num-input" type="number" min="16" max="4096" step="16" value="256" />
+            </div>
+            <select id="select-engine" class="select-compact" title="Lokale UCI-Engine wechseln" hidden></select>
+            <button id="btn-apply-hw" class="btn btn-secondary btn-xs" type="button">Übernehmen</button>
+          </div>
+          <div class="syzygy-row">
+            <label for="setting-syzygy" class="muted-meta">Syzygy-Pfad</label>
+            <input id="setting-syzygy" class="text-input mono" type="text" placeholder="Optional, z. B. C:\tablebases\3-4-5" spellcheck="false" autocomplete="off" />
+          </div>
+          <span id="hw-hint" class="muted-meta hw-hint"></span>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Bauernumwandlung Modal -->
+  <div id="promotion-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="promo-title">
+    <div class="modal-card">
+      <h2 id="promo-title">Bauernumwandlung wählen</h2>
+      <div class="promo-grid" id="promo-grid"></div>
+      <button id="btn-promo-cancel" class="btn btn-secondary btn-xs" type="button">Abbrechen</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

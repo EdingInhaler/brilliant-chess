@@ -1,0 +1,10 @@
+node_modules/
+.engine-config.json
+*.exe
+*.bin
+reckless
+stockfish
+book.json
+.DS_Store
+Thumbs.db
+*.log

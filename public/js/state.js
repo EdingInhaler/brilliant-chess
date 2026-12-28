@@ -1,0 +1,496 @@
+import { Chess } from '/vendor/chess.js';
+import { BRILLIANT_PUZZLES } from '/puzzles.js';
+
+export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
+export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+export const STORAGE_KEY = 'brilliant-chess-v3-settings';
+export const SETTINGS_REV = 5;
+export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
+export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
+export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
+export const IMPORT_STORAGE_KEY = 'brilliant-chess-v3-import';
+const MAX_CACHE_ENTRIES = 120;
+
+export const CLS_COLORS = {
+  book: '#a88865',
+  brilliant: '#1baca6',
+  great: '#5c8bb0',
+  best: '#96bc4b',
+  good: '#96af8b',
+  inaccuracy: '#f7c631',
+  mistake: '#e58f2a',
+  blunder: '#ca3431'
+};
+
+export function formatSanDe(san) {
+  if (!san || typeof san !== 'string') return '';
+  const map = { Q: 'D', R: 'T', B: 'L', N: 'S', K: 'K' };
+  let out = san;
+  if (map[out[0]]) out = map[out[0]] + out.slice(1);
+  return out.replace(/=([QRBN])/g, (_, p) => `=${map[p] || p}`);
+}
+
+export function formatWhiteScore(scoreType, scoreWhite, mateWhite) {
+  if (scoreType === 'mate' && mateWhite !== null && mateWhite !== undefined) {
+    if (mateWhite === 0) return '#';
+    return mateWhite > 0 ? `M${mateWhite}` : `-M${Math.abs(mateWhite)}`;
+  }
+  if (scoreWhite === null || scoreWhite === undefined) return '0.00';
+  const pawns = scoreWhite / 100;
+  return `${pawns >= 0 ? '+' : ''}${pawns.toFixed(2)}`;
+}
+
+export function wdlToWhiteWinProb(wdlWhite) {
+  if (!wdlWhite || !Number.isFinite(wdlWhite.win) || !Number.isFinite(wdlWhite.draw)) return null;
+  return Math.max(0, Math.min(100, (wdlWhite.win + 0.5 * wdlWhite.draw) / 10));
+}
+
+export function cpToWhiteWinProb(scoreWhite, mateWhite, wdlWhite = null) {
+  if (mateWhite !== null && mateWhite !== undefined) {
+    if (mateWhite > 0) return 100;
+    if (mateWhite < 0) return 0;
+    return 50;
+  }
+  if (wdlWhite) {
+    const wp = wdlToWhiteWinProb(wdlWhite);
+    if (wp !== null) return wp;
+  }
+  const cp = Number.isFinite(scoreWhite) ? scoreWhite : 0;
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+
+export function evalToBarState(evObj) {
+  if (!evObj) return { text: '0.0', pct: 50, whiteFavored: true };
+  if (evObj.scoreType === 'mate' && evObj.mateWhite !== null && evObj.mateWhite !== undefined) {
+    const m = evObj.mateWhite;
+    if (m > 0) return { text: `M${m}`, pct: 98, whiteFavored: true };
+    if (m < 0) return { text: `M${Math.abs(m)}`, pct: 2, whiteFavored: false };
+    return { text: '#', pct: 50, whiteFavored: true };
+  }
+  const cpW = evObj.scoreWhite ?? 0;
+  const pct = evObj.wdlWhite
+    ? Math.max(4, Math.min(96, wdlToWhiteWinProb(evObj.wdlWhite) ?? 50))
+    : Math.max(4, Math.min(96, 50 + 48 * Math.tanh(cpW / 420)));
+  const absVal = Math.abs(cpW / 100);
+  const text = absVal >= 10 ? absVal.toFixed(0) : absVal.toFixed(1);
+  return {
+    text: cpW === 0 ? '0.0' : (cpW > 0 ? `+${text}` : `-${text}`),
+    pct,
+    whiteFavored: cpW >= 0
+  };
+}
+
+export function formatTelemetry(tel) {
+  if (!tel) return '';
+  const parts = [];
+  if (Number.isFinite(tel.nps) && tel.nps > 0) {
+    parts.push(tel.nps >= 1000000
+      ? `${(tel.nps / 1000000).toFixed(1)} MN/s`
+      : `${Math.round(tel.nps / 1000)} kN/s`);
+  }
+  if (Number.isFinite(tel.seldepth) && tel.seldepth > 0) {
+    parts.push(`sel ${tel.seldepth}`);
+  }
+  return parts.join(' · ');
+}
+
+export function squareToGrid(square, orientation) {
+  const fileIdx = square.charCodeAt(0) - 97;
+  const rankIdx = parseInt(square[1], 10) - 1;
+  return orientation === 'w'
+    ? { col: fileIdx, row: 7 - rankIdx }
+    : { col: 7 - fileIdx, row: rankIdx };
+}
+
+export function squareCenterSvg(square, orientation) {
+  const { col, row } = squareToGrid(square, orientation);
+  return { x: col * 100 + 50, y: row * 100 + 50 };
+}
+
+export function getGameStatusText(chess) {
+  if (state.clock?.flagged) {
+    const winner = state.clock.flagged === 'w' ? 'Schwarz' : 'Weiß';
+    return `Zeit abgelaufen — ${winner} gewinnt`;
+  }
+  if (chess.isCheckmate()) {
+    const winner = chess.turn() === 'w' ? 'Schwarz' : 'Weiß';
+    return `Schachmatt — ${winner} gewinnt`;
+  }
+  if (chess.isStalemate()) return 'Patt — Remis';
+  if (chess.isThreefoldRepetition()) return 'Wiederholung — Remis';
+  if (chess.isInsufficientMaterial()) return 'Zu wenig Material — Remis';
+  if (chess.isDraw()) return 'Remis';
+  const side = chess.turn() === 'w' ? 'Weiß' : 'Schwarz';
+  return chess.isCheck() ? `${side} am Zug (Schach!)` : `${side} am Zug`;
+}
+
+export function loadJsonStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveJsonStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export const state = {
+  baseFen: START_FEN,
+  moves: [],
+  variations: [], // [{ id, label, startPly, baseFen, moves, evalHistory }]
+  activeVariationIdx: 0, // 0 = Hauptvariante, >=1 = variations[idx - 1]
+  mainlineSnapshot: null,
+  viewPly: 0,
+  chess: new Chess(START_FEN),
+  mode: 'play',
+  playerColor: 'w',
+  orientation: 'w',
+  selectedSquare: null,
+  legalTargets: [],
+  analysis: null,
+  displayedEval: null,
+  evalHistory: new Map(),
+  analysisCache: new Map(),
+  reviewSummary: null,
+  reviewByPly: new Map(),
+  reviewing: false,
+  reviewAbort: null,
+  previewLine: null,
+  showArrows: true,
+  showHintArrows: true,
+  showThreat: false,
+  threatMove: null,
+  engineAutoPlay: false,
+  infiniteMode: false,
+  analysisPaused: false,
+  useOpeningBook: true,
+  muted: false,
+  theme: 'chesscom',
+  style: 'tal',
+  elo: 1600,
+  busy: false,
+  streaming: false,
+  eventSource: null,
+  streamId: 0,
+  requestId: 0,
+  engineStatus: { ready: false, engineName: null, error: null },
+  drag: null,
+  rightDrag: null,
+  userHighlights: new Map(),
+  userArrows: [],
+  pendingPromotion: null,
+  activePresetFen: null,
+  // Uhr
+  clock: {
+    controlId: 'none',
+    baseMs: 0,
+    incMs: 0,
+    wMs: 0,
+    bMs: 0,
+    activeColor: null,
+    lastTick: 0,
+    timerId: null,
+    flagged: null
+  },
+  // Brett-Editor
+  editorActive: false,
+  editorTool: 'wq',
+  editorTurn: 'w',
+  editorBoard: new Map(),
+  // Trainer
+  savedBrilliants: loadJsonStorage(SAVED_BRILLIANTS_KEY, []),
+  trainerIdx: 0,
+  trainerStreak: Number(loadJsonStorage(TRAINER_STREAK_KEY, 0)) || 0,
+  trainerStep: 0,
+  trainerSolved: false,
+  trainerHintLevel: 0,
+  trainerLocked: false
+};
+
+export const boardCells = [];
+
+export const el = {
+  tabPlay: document.getElementById('tab-play'),
+  tabAnalyze: document.getElementById('tab-analyze'),
+  tabTrainer: document.getElementById('tab-trainer'),
+  selectTheme: document.getElementById('select-theme'),
+  btnSound: document.getElementById('btn-sound'),
+  statusPill: document.getElementById('status-pill'),
+  statusLabel: document.getElementById('status-label'),
+  engineBanner: document.getElementById('engine-banner'),
+  engineBannerText: document.getElementById('engine-banner-text'),
+  capturedTop: document.getElementById('captured-top'),
+  capturedBottom: document.getElementById('captured-bottom'),
+  openingBadge: document.getElementById('opening-badge'),
+  clockTop: document.getElementById('clock-top'),
+  clockBottom: document.getElementById('clock-bottom'),
+  evalBar: document.getElementById('eval-bar'),
+  evalBarWhite: document.getElementById('eval-bar-white'),
+  evalLabelTop: document.getElementById('eval-label-top'),
+  evalLabelBottom: document.getElementById('eval-label-bottom'),
+  board: document.getElementById('chessboard'),
+  overlayUserHighlights: document.getElementById('overlay-user-highlights'),
+  overlayArrows: document.getElementById('overlay-arrows'),
+  overlayUserArrows: document.getElementById('overlay-user-arrows'),
+  overlayLabels: document.getElementById('overlay-labels'),
+  overlayBadges: document.getElementById('overlay-badges'),
+  turnSwatch: document.getElementById('turn-swatch'),
+  turnText: document.getElementById('turn-text'),
+  btnToggleArrows: document.getElementById('btn-toggle-arrows'),
+  btnToggleHints: document.getElementById('btn-toggle-hints'),
+  btnThreat: document.getElementById('btn-threat'),
+  btnNewGame: document.getElementById('btn-new-game'),
+  btnUndo: document.getElementById('btn-undo'),
+  btnFlip: document.getElementById('btn-flip'),
+  verdictPanel: document.getElementById('verdict-panel'),
+  verdictMotif: document.getElementById('verdict-motif'),
+  verdictVerified: document.getElementById('verdict-verified'),
+  verdictNps: document.getElementById('verdict-nps'),
+  verdictDepth: document.getElementById('verdict-depth'),
+  verdictScore: document.getElementById('verdict-score'),
+  verdictMove: document.getElementById('verdict-move'),
+  verdictBadge: document.getElementById('verdict-badge'),
+  verdictSetupBadge: document.getElementById('verdict-setup-badge'),
+  verdictReason: document.getElementById('verdict-reason'),
+  btnPauseAnalysis: document.getElementById('btn-pause-analysis'),
+  btnSaveBrilliant: document.getElementById('btn-save-brilliant'),
+  btnApplyBest: document.getElementById('btn-apply-best'),
+  wdlBarWrap: document.getElementById('wdl-bar-wrap'),
+  wdlWin: document.getElementById('wdl-win'),
+  wdlDraw: document.getElementById('wdl-draw'),
+  wdlLoss: document.getElementById('wdl-loss'),
+  wdlWinTxt: document.getElementById('wdl-win-txt'),
+  wdlDrawTxt: document.getElementById('wdl-draw-txt'),
+  wdlLossTxt: document.getElementById('wdl-loss-txt'),
+  playControls: document.getElementById('play-controls'),
+  btnToggleEnginePlay: document.getElementById('btn-toggle-engine-play'),
+  sidePickerWrap: document.getElementById('side-picker-wrap'),
+  btnSideWhite: document.getElementById('btn-side-white'),
+  btnSideBlack: document.getElementById('btn-side-black'),
+  selectClock: document.getElementById('select-clock'),
+  btnEngineMove: document.getElementById('btn-engine-move'),
+  personalityRow: document.getElementById('personality-row'),
+  selectStyle: document.getElementById('select-style'),
+  eloWrap: document.getElementById('elo-wrap'),
+  settingElo: document.getElementById('setting-elo'),
+  valElo: document.getElementById('val-elo'),
+  analyzeControls: document.getElementById('analyze-controls'),
+  btnOnlineImport: document.getElementById('btn-online-import'),
+  onlineImportPanel: document.getElementById('online-import-panel'),
+  importPlatform: document.getElementById('import-platform'),
+  importUsername: document.getElementById('import-username'),
+  btnFetchGames: document.getElementById('btn-fetch-games'),
+  importStatus: document.getElementById('import-status'),
+  importedGamesList: document.getElementById('imported-games-list'),
+  btnBoardEditor: document.getElementById('btn-board-editor'),
+  btnGameReview: document.getElementById('btn-game-review'),
+  editorPanel: document.getElementById('editor-panel'),
+  editorPalette: document.getElementById('editor-palette'),
+  editorTurn: document.getElementById('editor-turn'),
+  editorCk: document.getElementById('editor-ck'),
+  editorCq: document.getElementById('editor-cq'),
+  editorBk: document.getElementById('editor-bk'),
+  editorBq: document.getElementById('editor-bq'),
+  editorStatus: document.getElementById('editor-status'),
+  btnEditorStart: document.getElementById('btn-editor-start'),
+  btnEditorKings: document.getElementById('btn-editor-kings'),
+  btnEditorClear: document.getElementById('btn-editor-clear'),
+  btnEditorCancel: document.getElementById('btn-editor-cancel'),
+  btnEditorApply: document.getElementById('btn-editor-apply'),
+  presetGrid: document.getElementById('preset-grid'),
+  fenInput: document.getElementById('fen-input'),
+  btnLoadFen: document.getElementById('btn-load-fen'),
+  btnAnalyze: document.getElementById('btn-analyze'),
+  reviewSummary: document.getElementById('review-summary'),
+  reviewProgressWrap: document.getElementById('review-progress-wrap'),
+  reviewProgressBar: document.getElementById('review-progress-bar'),
+  reviewProgressText: document.getElementById('review-progress-text'),
+  reviewResults: document.getElementById('review-results'),
+  accWhiteVal: document.getElementById('acc-white-val'),
+  accBlackVal: document.getElementById('acc-black-val'),
+  reviewCounts: document.getElementById('review-counts'),
+  reviewMoments: document.getElementById('review-moments'),
+  trainerControls: document.getElementById('trainer-controls'),
+  trainerProgress: document.getElementById('trainer-progress'),
+  trainerStreak: document.getElementById('trainer-streak'),
+  trainerTitle: document.getElementById('trainer-title'),
+  trainerSub: document.getElementById('trainer-sub'),
+  trainerFeedback: document.getElementById('trainer-feedback'),
+  btnTrainerHint1: document.getElementById('btn-trainer-hint1'),
+  btnTrainerHint2: document.getElementById('btn-trainer-hint2'),
+  btnTrainerSolution: document.getElementById('btn-trainer-solution'),
+  btnTrainerReset: document.getElementById('btn-trainer-reset'),
+  btnTrainerPrev: document.getElementById('btn-trainer-prev'),
+  btnTrainerNext: document.getElementById('btn-trainer-next'),
+  multipvPanel: document.getElementById('multipv-panel'),
+  multipvCount: document.getElementById('multipv-count'),
+  multipvList: document.getElementById('multipv-list'),
+  historyPanel: document.getElementById('history-panel'),
+  evalChart: document.getElementById('eval-chart'),
+  btnNavStart: document.getElementById('btn-nav-start'),
+  btnNavPrev: document.getElementById('btn-nav-prev'),
+  btnNavNext: document.getElementById('btn-nav-next'),
+  btnNavEnd: document.getElementById('btn-nav-end'),
+  navPlyLabel: document.getElementById('nav-ply-label'),
+  variationBar: document.getElementById('variation-bar'),
+  moveList: document.getElementById('move-list'),
+  btnCopyFen: document.getElementById('btn-copy-fen'),
+  btnCopyPgn: document.getElementById('btn-copy-pgn'),
+  btnToggleIo: document.getElementById('btn-toggle-io'),
+  ioDrawer: document.getElementById('io-drawer'),
+  pgnInput: document.getElementById('pgn-input'),
+  btnImportData: document.getElementById('btn-import-data'),
+  settingDepth: document.getElementById('setting-depth'),
+  settingMultiPV: document.getElementById('setting-multipv'),
+  settingTolerance: document.getElementById('setting-tolerance'),
+  settingOpeningBook: document.getElementById('setting-opening-book'),
+  settingBrilliantHunt: document.getElementById('setting-brilliant-hunt'),
+  settingDeepVerify: document.getElementById('setting-deep-verify'),
+  settingThreads: document.getElementById('setting-threads'),
+  settingHash: document.getElementById('setting-hash'),
+  settingSyzygy: document.getElementById('setting-syzygy'),
+  selectEngine: document.getElementById('select-engine'),
+  hwHint: document.getElementById('hw-hint'),
+  btnApplyHw: document.getElementById('btn-apply-hw'),
+  strengthBtns: [...document.querySelectorAll('.strength-btn')],
+  valDepth: document.getElementById('val-depth'),
+  valMultiPV: document.getElementById('val-multipv'),
+  valTolerance: document.getElementById('val-tolerance'),
+  promoModal: document.getElementById('promotion-modal'),
+  promoGrid: document.getElementById('promo-grid'),
+  btnPromoCancel: document.getElementById('btn-promo-cancel'),
+  toast: document.getElementById('toast')
+};
+
+let toastTimer = null;
+export function showToast(msg) {
+  el.toast.textContent = msg;
+  el.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.toast.hidden = true;
+  }, 2400);
+}
+
+export function getAllPuzzles() {
+  return [...BRILLIANT_PUZZLES, ...state.savedBrilliants];
+}
+
+export function getCurrentPuzzle() {
+  const list = getAllPuzzles();
+  if (list.length === 0) return null;
+  const idx = ((state.trainerIdx % list.length) + list.length) % list.length;
+  state.trainerIdx = idx;
+  return list[idx];
+}
+
+export function isHumanTurn() {
+  if (state.mode === 'analyze' || state.mode === 'trainer' || !state.engineAutoPlay) return true;
+  return state.chess.turn() === state.playerColor;
+}
+
+export function getLastViewedMove() {
+  if (state.viewPly <= 0 || state.viewPly > state.moves.length) return null;
+  return state.moves[state.viewPly - 1];
+}
+
+export function getSearchSettings() {
+  return {
+    depth: parseInt(el.settingDepth.value, 10) || 20,
+    multiPV: parseInt(el.settingMultiPV.value, 10) || 4,
+    brilliantToleranceCp: Number.isFinite(parseInt(el.settingTolerance.value, 10))
+      ? parseInt(el.settingTolerance.value, 10)
+      : 30,
+    brilliantHunt: Boolean(el.settingBrilliantHunt?.checked),
+    deepVerify: Boolean(el.settingDeepVerify?.checked),
+    useOpeningBook: Boolean(el.settingOpeningBook?.checked),
+    infinite: Boolean(state.infiniteMode),
+    style: state.style,
+    elo: state.elo
+  };
+}
+
+export function makeAnalysisCacheKey(fen, s) {
+  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}`;
+}
+
+export function getCachedAnalysis(key, minDepth = 0) {
+  const entry = state.analysisCache.get(key);
+  if (!entry) return null;
+  if ((entry.depth || 0) < minDepth) return null;
+  return entry;
+}
+
+export function setCachedAnalysis(key, result) {
+  if (!result) return;
+  const prev = state.analysisCache.get(key);
+  if (prev && (prev.depth || 0) > (result.depth || 0) && !result.verified) return;
+  state.analysisCache.delete(key);
+  state.analysisCache.set(key, result);
+  while (state.analysisCache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = state.analysisCache.keys().next().value;
+    state.analysisCache.delete(oldestKey);
+  }
+}
+
+export function clearAnalysisCache() {
+  state.analysisCache.clear();
+}
+
+export function persistGameState() {
+  if (state.mode === 'trainer' || state.editorActive) return;
+  try {
+    saveJsonStorage(GAME_STORAGE_KEY, {
+      baseFen: state.baseFen,
+      moves: state.moves,
+      viewPly: state.viewPly,
+      orientation: state.orientation,
+      playerColor: state.playerColor,
+      variations: state.variations.map((v) => ({
+        id: v.id,
+        label: v.label,
+        startPly: v.startPly,
+        baseFen: v.baseFen,
+        moves: v.moves
+      }))
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function restoreGameState() {
+  const g = loadJsonStorage(GAME_STORAGE_KEY, null);
+  if (!g || !Array.isArray(g.moves) || !g.baseFen) return false;
+  try {
+    const c = new Chess(g.baseFen);
+    for (const mv of g.moves) {
+      const m = c.move({ from: mv.from, to: mv.to, ...(mv.promotion ? { promotion: mv.promotion } : {}) });
+      if (!m) return false;
+    }
+    state.baseFen = g.baseFen;
+    state.moves = g.moves;
+    state.viewPly = Math.max(0, Math.min(g.moves.length, Number(g.viewPly) || g.moves.length));
+    state.orientation = g.orientation === 'b' ? 'b' : 'w';
+    state.playerColor = g.playerColor === 'b' ? 'b' : 'w';
+    state.variations = Array.isArray(g.variations) ? g.variations : [];
+    const viewChess = new Chess(state.baseFen);
+    for (let i = 0; i < state.viewPly; i++) {
+      const mv = state.moves[i];
+      viewChess.move({ from: mv.from, to: mv.to, ...(mv.promotion ? { promotion: mv.promotion } : {}) });
+    }
+    state.chess = viewChess;
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,115 @@
+import { Chess } from '/vendor/chess.js';
+import { playSound } from '/sounds.js';
+import {
+  TRAINER_STREAK_KEY,
+  el,
+  formatSanDe,
+  getAllPuzzles,
+  getCurrentPuzzle,
+  saveJsonStorage,
+  state
+} from './state.js';
+
+let cbs = { renderAll: () => {}, stopStream: () => {} };
+
+export function setTrainerCallbacks(callbacks) {
+  cbs = { ...cbs, ...callbacks };
+}
+
+export function loadTrainerPuzzle(idx) {
+  cbs.stopStream();
+  const list = getAllPuzzles();
+  if (list.length === 0) return;
+  state.trainerIdx = ((idx % list.length) + list.length) % list.length;
+  const p = list[state.trainerIdx];
+  state.trainerStep = 0;
+  state.trainerSolved = false;
+  state.trainerHintLevel = 0;
+  state.trainerLocked = false;
+
+  state.baseFen = p.fen;
+  state.moves = [];
+  state.variations = [];
+  state.activeVariationIdx = 0;
+  state.viewPly = 0;
+  state.chess = new Chess(p.fen);
+  state.orientation = state.chess.turn();
+  state.selectedSquare = null;
+  state.legalTargets = [];
+  state.analysis = null;
+  state.previewLine = null;
+  state.threatMove = null;
+  state.userHighlights.clear();
+  state.userArrows = [];
+  state.reviewByPly.clear();
+  state.displayedEval = null;
+
+  el.trainerFeedback.className = 'trainer-feedback';
+  el.trainerFeedback.textContent = 'Finde das brillante Opfer für die Seite am Zug!';
+  cbs.renderAll();
+}
+
+export function handleTrainerMove(moved) {
+  const puzzle = getCurrentPuzzle();
+  if (!puzzle) return;
+  const uci = `${moved.from}${moved.to}${moved.promotion || ''}`;
+  const expected = puzzle.pvUci[state.trainerStep];
+  const isMateAlternative = state.chess.isCheckmate();
+
+  if (uci === expected || isMateAlternative) {
+    playSound(state.trainerStep === 0 ? 'brilliant' : 'move');
+    el.trainerFeedback.className = 'trainer-feedback is-ok';
+    state.trainerStep += 1;
+    if (isMateAlternative || state.trainerStep >= puzzle.pvUci.length) {
+      state.trainerSolved = true;
+      state.trainerLocked = false;
+      state.trainerStreak += 1;
+      saveJsonStorage(TRAINER_STREAK_KEY, state.trainerStreak);
+      el.trainerFeedback.textContent = isMateAlternative && uci !== expected
+        ? `Stark! Alternativer Mattzug gefunden — „${puzzle.title}“ gelöst!`
+        : `Stark! „${puzzle.title}“ gelöst! (${puzzle.motif})`;
+      cbs.renderAll({ from: moved.from, to: moved.to });
+      return;
+    }
+
+    // Automatische Gegner-Antwort aus der Puzzle-PV (sperrt Mehrfachzüge)
+    const replyUci = puzzle.pvUci[state.trainerStep];
+    state.trainerStep += 1;
+    state.trainerLocked = true;
+    el.trainerFeedback.textContent = 'Richtig! !! Starkes Opfer — spiele jetzt die Fortsetzung!';
+    cbs.renderAll({ from: moved.from, to: moved.to });
+
+    if (replyUci) {
+      setTimeout(() => {
+        state.trainerLocked = false;
+        if (state.mode !== 'trainer' || getCurrentPuzzle()?.id !== puzzle.id) return;
+        const spec = { from: replyUci.slice(0, 2), to: replyUci.slice(2, 4), ...(replyUci[4] ? { promotion: replyUci[4] } : {}) };
+        const fenBefore = state.chess.fen();
+        const r = state.chess.move(spec);
+        if (!r) {
+          cbs.renderAll();
+          return;
+        }
+        state.moves.push({ uci: replyUci, san: r.san, sanDe: formatSanDe(r.san), from: r.from, to: r.to, promotion: r.promotion || null, fenBefore, fenAfter: state.chess.fen(), isBrilliant: false });
+        state.viewPly = state.moves.length;
+        if (state.trainerStep >= puzzle.pvUci.length) {
+          state.trainerSolved = true;
+          state.trainerStreak += 1;
+          saveJsonStorage(TRAINER_STREAK_KEY, state.trainerStreak);
+          el.trainerFeedback.textContent = `Glückwunsch! „${puzzle.title}“ gelöst!`;
+        }
+        cbs.renderAll({ from: r.from, to: r.to });
+      }, 420);
+    } else {
+      state.trainerLocked = false;
+    }
+  } else {
+    playSound('error');
+    state.chess.undo();
+    state.moves.pop();
+    state.viewPly = state.moves.length;
+    el.trainerFeedback.className = 'trainer-feedback is-err';
+    el.trainerFeedback.textContent = 'Noch nicht der stärkste Opferzug — versuche es noch einmal (oder nutze Tipp 1/2).';
+    cbs.renderAll();
+  }
+}

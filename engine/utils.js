@@ -1,0 +1,338 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { Chess } from 'chess.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+export const PROJECT_ROOT = path.resolve(__dirname, '..');
+
+export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+export const ENGINE_NAME_RE = /reckless|stockfish|dragon|komodo|berserk|ethereal|koivisto|lc0|leela|caissa|obsidian|alexandria|viridithas|clover|rubichess|chess/i;
+
+export const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+export const ATTACKER_ORDER = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+export const PIECE_NAMES_DE = {
+  p: 'Bauer',
+  n: 'Springer',
+  b: 'Läufer',
+  r: 'Turm',
+  q: 'Dame',
+  k: 'König'
+};
+
+export const MATE_SCORE_BASE = 100000;
+export const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/i;
+
+/**
+ * Empfiehlt optimale Threads/Hash-Werte anhand der lokalen CPU- und RAM-Ausstattung.
+ */
+export function getRecommendedHardware() {
+  const cpuCount = Math.max(1, (os.cpus() || []).length || 1);
+  const totalMemMb = Math.max(512, Math.round(os.totalmem() / (1024 * 1024)));
+  const threads = Math.max(1, Math.min(16, cpuCount >= 4 ? cpuCount - 2 : cpuCount));
+  const hash = totalMemMb >= 16000 ? 512 : totalMemMb >= 8000 ? 256 : 128;
+  return { cpuCount, totalMemMb, threads, hash };
+}
+
+/**
+ * Findet lokale ausführbare UCI-Engine-Dateien im Projektordner.
+ */
+export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.platform) {
+  const found = [];
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return found;
+  }
+
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const name = entry.name;
+    const lower = name.toLowerCase();
+    const full = path.join(dir, name);
+    if (platform === 'win32') {
+      if (!lower.endsWith('.exe') || lower === 'node.exe') continue;
+      if (!ENGINE_NAME_RE.test(lower)) continue;
+      found.push({ name, path: full });
+    } else {
+      if (!ENGINE_NAME_RE.test(lower)) continue;
+      if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.json') || lower.endsWith('.md') || lower.endsWith('.txt')) continue;
+      try {
+        fs.accessSync(full, fs.constants.X_OK);
+        found.push({ name, path: full });
+      } catch {
+        // nicht ausführbar (z. B. Windows-.exe auf Linux)
+      }
+    }
+  }
+
+  found.sort((a, b) => a.name.localeCompare(b.name));
+  return found;
+}
+
+/**
+ * Parst Telemetrie-Kennzahlen (nodes, nps, hashfull, seldepth, timeMs) aus einer UCI-`info`-Zeile.
+ */
+export function parseInfoTelemetry(line) {
+  if (typeof line !== 'string' || !line.startsWith('info ') || line.startsWith('info string ')) {
+    return null;
+  }
+  const nodesMatch = line.match(/\bnodes\s+(\d+)/);
+  const npsMatch = line.match(/\bnps\s+(\d+)/);
+  const hashMatch = line.match(/\bhashfull\s+(\d+)/);
+  const selMatch = line.match(/\bseldepth\s+(\d+)/);
+  const timeMatch = line.match(/\btime\s+(\d+)/);
+
+  if (!nodesMatch && !npsMatch && !hashMatch && !selMatch && !timeMatch) {
+    return null;
+  }
+  return {
+    nodes: nodesMatch ? parseInt(nodesMatch[1], 10) : null,
+    nps: npsMatch ? parseInt(npsMatch[1], 10) : null,
+    hashfull: hashMatch ? parseInt(hashMatch[1], 10) : null,
+    seldepth: selMatch ? parseInt(selMatch[1], 10) : null,
+    timeMs: timeMatch ? parseInt(timeMatch[1], 10) : null
+  };
+}
+
+export function fenCorePrefix(fen) {
+  return String(fen || '').trim().split(/\s+/).slice(0, 4).join(' ');
+}
+
+/**
+ * Erzeugt `position startpos/fen ... moves ...`, sofern die Zughistorie exakt zur Ziel-FEN passt,
+ * damit die Engine Zugwiederholungen (3-fold) erkennt und History/TT sauber weiterführt.
+ */
+export function buildPositionCommand(fen, baseFen = null, uciMoves = null) {
+  const cleanFen = String(fen || '').trim();
+  if (!baseFen || !Array.isArray(uciMoves) || uciMoves.length === 0) {
+    return `position fen ${cleanFen}`;
+  }
+  const cleanBase = String(baseFen).trim();
+  const normalizedMoves = uciMoves
+    .map((m) => String(m || '').trim().toLowerCase())
+    .filter((m) => UCI_MOVE_RE.test(m));
+  if (normalizedMoves.length !== uciMoves.length || normalizedMoves.length === 0) {
+    return `position fen ${cleanFen}`;
+  }
+
+  try {
+    const chess = new Chess(cleanBase);
+    for (const uci of normalizedMoves) {
+      const moved = chess.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci[4] ? { promotion: uci[4] } : {})
+      });
+      if (!moved) return `position fen ${cleanFen}`;
+    }
+    if (fenCorePrefix(chess.fen()) !== fenCorePrefix(cleanFen)) {
+      return `position fen ${cleanFen}`;
+    }
+    if (fenCorePrefix(cleanBase) === fenCorePrefix(START_FEN)) {
+      return `position startpos moves ${normalizedMoves.join(' ')}`;
+    }
+    return `position fen ${cleanBase} moves ${normalizedMoves.join(' ')}`;
+  } catch {
+    return `position fen ${cleanFen}`;
+  }
+}
+
+/**
+ * Ermittelt den Pfad zur UCI-Engine (Option -> ENV -> OS-Standard).
+ */
+export function resolveEnginePath(explicitPath) {
+  if (explicitPath && typeof explicitPath === 'string' && explicitPath.trim()) {
+    return explicitPath.trim();
+  }
+  if (process.env.ENGINE_PATH && process.env.ENGINE_PATH.trim()) {
+    return process.env.ENGINE_PATH.trim();
+  }
+
+  const candidates = process.platform === 'win32'
+    ? ['reckless.exe', 'stockfish.exe', 'reckless']
+    : ['reckless', 'stockfish', 'reckless.exe'];
+
+  for (const name of candidates) {
+    const full = path.join(PROJECT_ROOT, name);
+    if (fs.existsSync(full)) return full;
+  }
+
+  return path.join(PROJECT_ROOT, candidates[0]);
+}
+
+export function parseUciMove(uci) {
+  if (typeof uci !== 'string' || !UCI_MOVE_RE.test(uci)) return null;
+  const move = {
+    from: uci.slice(0, 2).toLowerCase(),
+    to: uci.slice(2, 4).toLowerCase()
+  };
+  if (uci.length === 5) {
+    move.promotion = uci[4].toLowerCase();
+  }
+  return move;
+}
+
+export function toUci(moveObj) {
+  return `${moveObj.from}${moveObj.to}${moveObj.promotion || ''}`;
+}
+
+export function makeOpponentTurnFen(fen) {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 2) return null;
+  parts[1] = parts[1] === 'w' ? 'b' : 'w';
+  if (parts.length >= 4) parts[3] = '-';
+  return parts.join(' ');
+}
+
+/**
+ * Parst eine UCI-`info`-Zeile inklusive `depth`, `multipv`, `score`, optional `wdl` und `pv`.
+ * Ignoriert `info string`, `upperbound`/`lowerbound` und Zeilen ohne gültige PV.
+ */
+export function parseInfoLine(line) {
+  if (typeof line !== 'string') return null;
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('info ')) return null;
+  if (trimmed.startsWith('info string ')) return null;
+  if (/\b(upperbound|lowerbound)\b/.test(trimmed)) return null;
+
+  const pvSplitIdx = trimmed.indexOf(' pv ');
+  if (pvSplitIdx === -1) return null;
+
+  const header = trimmed.slice(0, pvSplitIdx);
+  const pvRaw = trimmed.slice(pvSplitIdx + 4).trim();
+  if (!pvRaw) return null;
+
+  const pvMoves = [];
+  for (const tok of pvRaw.split(/\s+/)) {
+    if (UCI_MOVE_RE.test(tok)) {
+      pvMoves.push(tok.toLowerCase());
+    } else {
+      break;
+    }
+  }
+  if (pvMoves.length === 0) return null;
+
+  const depthMatch = header.match(/\bdepth\s+(\d+)/);
+  const seldepthMatch = header.match(/\bseldepth\s+(\d+)/);
+  const pvMatch = header.match(/\bmultipv\s+(\d+)/);
+  const cpMatch = header.match(/\bscore\s+cp\s+(-?\d+)/);
+  const mateMatch = header.match(/\bscore\s+mate\s+(-?\d+)/);
+  const wdlMatch = header.match(/\bwdl\s+(\d+)\s+(\d+)\s+(\d+)/);
+
+  let scoreType;
+  let cp = null;
+  let mateIn = null;
+  let score = 0;
+
+  if (mateMatch) {
+    const m = parseInt(mateMatch[1], 10);
+    scoreType = 'mate';
+    mateIn = m;
+    score = m > 0 ? MATE_SCORE_BASE - m : m < 0 ? -MATE_SCORE_BASE - m : -MATE_SCORE_BASE;
+  } else if (cpMatch) {
+    const val = parseInt(cpMatch[1], 10);
+    scoreType = 'cp';
+    cp = val;
+    score = val;
+  } else {
+    return null;
+  }
+
+  const parsed = {
+    depth: depthMatch ? parseInt(depthMatch[1], 10) : 0,
+    seldepth: seldepthMatch ? parseInt(seldepthMatch[1], 10) : null,
+    pvIdx: pvMatch ? parseInt(pvMatch[1], 10) : 1,
+    move: pvMoves[0],
+    scoreType,
+    cp,
+    mateIn,
+    score,
+    pv: pvMoves
+  };
+
+  if (wdlMatch) {
+    parsed.wdl = {
+      win: parseInt(wdlMatch[1], 10),
+      draw: parseInt(wdlMatch[2], 10),
+      loss: parseInt(wdlMatch[3], 10)
+    };
+  }
+
+  return parsed;
+}
+
+export function pvToSan(fen, pvMoves) {
+  const sanMoves = [];
+  let chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return sanMoves;
+  }
+
+  for (const uci of pvMoves) {
+    const parsed = parseUciMove(uci);
+    if (!parsed) break;
+    try {
+      const m = chess.move(parsed);
+      if (!m) break;
+      sanMoves.push(m.san);
+    } catch {
+      break;
+    }
+  }
+  return sanMoves;
+}
+
+export function compareCandidates(a, b) {
+  if (b.score !== a.score) return b.score - a.score;
+  return (a.pvIdx || 1) - (b.pvIdx || 1);
+}
+
+export function createAbortError(message = 'Suche abgebrochen') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+export function findKingSquareOnBoard(chess, color) {
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.type === 'k' && sq.color === color) return sq.square;
+    }
+  }
+  return null;
+}
+
+export function manhattanDist(sqA, sqB) {
+  if (!sqA || !sqB) return 99;
+  return Math.abs(sqA.charCodeAt(0) - sqB.charCodeAt(0)) +
+    Math.abs(parseInt(sqA[1], 10) - parseInt(sqB[1], 10));
+}
+
+/**
+ * Wandelt eine weiße Centipawn-/Matt-Bewertung in die Gewinnwahrscheinlichkeit (0..100%) für Weiß um.
+ */
+export function cpToWinProb(scoreWhite, mateWhite = null) {
+  if (mateWhite !== null && mateWhite !== undefined) {
+    if (mateWhite > 0) return 100;
+    if (mateWhite < 0) return 0;
+    return 50;
+  }
+  const cp = Number.isFinite(scoreWhite) ? scoreWhite : 0;
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+
+/**
+ * Wandelt ein WDL-Tripel aus weißer Sicht (Promille-Werte win/draw/loss) in eine Gewinnwahrscheinlichkeit (0..100%) um.
+ */
+export function wdlToWhiteWinProb(wdlWhite) {
+  if (!wdlWhite || !Number.isFinite(wdlWhite.win) || !Number.isFinite(wdlWhite.draw)) {
+    return null;
+  }
+  const prob = (wdlWhite.win + 0.5 * wdlWhite.draw) / 10;
+  return Math.max(0, Math.min(100, prob));
+}

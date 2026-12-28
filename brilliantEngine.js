@@ -1,0 +1,71 @@
+// Fassade für Brilliant Chess v3.2 (re-exportiert alle modularen Engine-Komponenten)
+export {
+  ATTACKER_ORDER,
+  ENGINE_NAME_RE,
+  MATE_SCORE_BASE,
+  PIECE_NAMES_DE,
+  PIECE_VALUES,
+  START_FEN,
+  UCI_MOVE_RE,
+  buildPositionCommand,
+  compareCandidates,
+  cpToWinProb,
+  discoverLocalEngines,
+  findKingSquareOnBoard,
+  getRecommendedHardware,
+  makeOpponentTurnFen,
+  manhattanDist,
+  parseInfoLine,
+  parseInfoTelemetry,
+  parseUciMove,
+  pvToSan,
+  resolveEnginePath,
+  toUci,
+  wdlToWhiteWinProb
+} from './engine/utils.js';
+
+export {
+  detectTacticMotif,
+  evaluateSacrifice,
+  isSacrifice,
+  staticExchangeGainForMover
+} from './engine/sacrifice.js';
+
+export {
+  evaluateBrilliantSetup,
+  findPlannedSacrificeInPv,
+  selectBrilliantOrBest
+} from './engine/setup.js';
+
+export {
+  classifyMove,
+  computeAccuracy,
+  pickMoveForStyle
+} from './engine/review.js';
+
+export { BrilliantEngine } from './engine/uci.js';
+export { pickBookMove } from './engine/book.js';
+export { decodePolyglotMove, probeCustomBook } from './engine/polyglot.js';
+export { fetchOnlineGames } from './engine/gameImport.js';
+
+import { getRecommendedHardware } from './engine/utils.js';
+import { BrilliantEngine } from './engine/uci.js';
+
+/**
+ * Rückwärtskompatible Einzelfunktion (startet einmalig eine Engine-Instanz mit Auto-Hardware und schließt sie danach).
+ */
+export async function getBrilliantOrBestMove(fen, depth = 20, multiPV = 4, extraOptions = {}) {
+  const hw = getRecommendedHardware();
+  const engine = new BrilliantEngine({
+    threads: hw.threads,
+    hash: hw.hash,
+    ...extraOptions,
+    defaultDepth: depth,
+    defaultMultiPV: multiPV
+  });
+  try {
+    return await engine.analyze(fen, { depth, multiPV, ...extraOptions });
+  } finally {
+    await engine.close();
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "brilliant-chess",
+  "version": "3.2.0",
+  "main": "brilliantEngine.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test.js"
+  },
+  "keywords": [
+    "chess",
+    "uci",
+    "reckless",
+    "brilliant"
+  ],
+  "author": "",
+  "license": "ISC",
+  "description": "Persistente UCI-Schachengine mit präziser Opfer-Erkennung und lokaler Web-UI",
+  "type": "module",
+  "dependencies": {
+    "chess.js": "^1.4.0"
+  }
+}

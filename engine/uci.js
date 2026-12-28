@@ -1,0 +1,1059 @@
+import { spawn } from 'child_process';
+import { Chess } from 'chess.js';
+import {
+  buildPositionCommand,
+  compareCandidates,
+  createAbortError,
+  getRecommendedHardware,
+  makeOpponentTurnFen,
+  parseInfoLine,
+  parseInfoTelemetry,
+  resolveEnginePath,
+  toUci
+} from './utils.js';
+import { selectBrilliantOrBest } from './setup.js';
+
+function createUciProcess(enginePath, engineArgs = []) {
+  const engine = spawn(enginePath, engineArgs, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true
+  });
+
+  let stdoutBuffer = '';
+  const stderrChunks = [];
+  const MAX_STDERR_LINES = 30;
+  let closed = false;
+  let exitInfo = null;
+  let activeWait = null;
+  const pendingLines = [];
+
+  const getStderrTail = () => stderrChunks.join('\n').trim();
+
+  const rejectActive = (err) => {
+    if (!activeWait) return;
+    const wait = activeWait;
+    activeWait = null;
+    if (wait.timer) clearTimeout(wait.timer);
+    wait.reject(err);
+  };
+
+  const resolveActive = (value) => {
+    if (!activeWait) return;
+    const wait = activeWait;
+    activeWait = null;
+    if (wait.timer) clearTimeout(wait.timer);
+    wait.resolve(value);
+  };
+
+  const processLine = (line) => {
+    if (!activeWait) {
+      pendingLines.push(line);
+      if (pendingLines.length > 500) pendingLines.shift();
+      return;
+    }
+    try {
+      activeWait.collect(line);
+      if (activeWait.predicate(line)) {
+        resolveActive(line);
+      }
+    } catch (err) {
+      rejectActive(err);
+    }
+  };
+
+  const drainPending = () => {
+    while (activeWait && pendingLines.length > 0) {
+      const next = pendingLines.shift();
+      processLine(next);
+    }
+  };
+
+  if (engine.stdin) {
+    engine.stdin.on('error', () => {
+      // EPIPE beim Beenden oder Engine-Crash sauber abfangen
+    });
+  }
+
+  if (engine.stdout) {
+    engine.stdout.on('data', (chunk) => {
+      stdoutBuffer += chunk.toString('utf8');
+      const lines = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = lines.pop() ?? '';
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (line) processLine(line);
+      }
+    });
+  }
+
+  if (engine.stderr) {
+    engine.stderr.on('data', (chunk) => {
+      const lines = chunk.toString('utf8').split(/\r?\n/).filter((l) => l.trim());
+      for (const l of lines) {
+        stderrChunks.push(l);
+        if (stderrChunks.length > MAX_STDERR_LINES) stderrChunks.shift();
+      }
+    });
+  }
+
+  engine.on('error', (err) => {
+    closed = true;
+    const tail = getStderrTail();
+    const message = tail ? `${err.message} (stderr: ${tail})` : err.message;
+    rejectActive(new Error(`UCI-Engine-Fehler: ${message}`));
+  });
+
+  engine.on('exit', (code, signal) => {
+    closed = true;
+    exitInfo = { code, signal };
+    const tail = getStderrTail();
+    const details = `code=${code ?? 'null'}, signal=${signal ?? 'null'}${tail ? `, stderr: ${tail}` : ''}`;
+    rejectActive(new Error(`UCI-Engine unerwartet beendet (${details})`));
+  });
+
+  const send = (cmd) => {
+    if (closed || !engine.stdin || !engine.stdin.writable || engine.stdin.destroyed) {
+      return false;
+    }
+    try {
+      engine.stdin.write(`${cmd}\n`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const waitFor = (predicate, { collect = () => {}, timeoutMs = 30000, onTimeout = null } = {}) => {
+    if (closed) {
+      const tail = getStderrTail();
+      const suffix = exitInfo ? ` (code=${exitInfo.code ?? 'null'}, signal=${exitInfo.signal ?? 'null'})` : '';
+      return Promise.reject(
+        new Error(`UCI-Engine ist nicht aktiv${suffix}${tail ? ` – stderr: ${tail}` : ''}`)
+      );
+    }
+
+    return new Promise((resolve, reject) => {
+      const wait = { predicate, collect, resolve, reject, timer: null };
+      if (timeoutMs > 0) {
+        wait.timer = setTimeout(() => {
+          if (activeWait !== wait) return;
+          activeWait = null;
+          if (onTimeout) {
+            try { onTimeout(); } catch { /* ignore */ }
+          }
+          const tail = getStderrTail();
+          reject(new Error(`UCI-Zeitüberschreitung nach ${timeoutMs} ms${tail ? ` (stderr: ${tail})` : ''}`));
+        }, timeoutMs);
+      }
+      activeWait = wait;
+      drainPending();
+    });
+  };
+
+  const isAlive = () => !closed && engine.exitCode === null;
+
+  const close = async (graceMs = 500) => {
+    if (closed) return;
+    send('quit');
+    await new Promise((resolve) => {
+      if (closed) return resolve();
+      const timer = setTimeout(() => {
+        try { engine.kill(); } catch { /* ignore */ }
+        resolve();
+      }, graceMs);
+      engine.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    closed = true;
+  };
+
+  const clearPending = () => {
+    pendingLines.length = 0;
+  };
+
+  return { engine, send, waitFor, isAlive, close, clearPending, getStderrTail };
+}
+
+function selectBestDepthCandidates(byDepth, fallbackBestMove, multiPV, legalMoveCount) {
+  const targetCount = Math.min(multiPV, legalMoveCount);
+  const depthsDesc = [...byDepth.keys()].sort((a, b) => b - a);
+
+  // 1. Höchste vollständig abgeschlossene Tiefe (alle MultiPV-Zeilen vorhanden)
+  for (const depth of depthsDesc) {
+    const pvMap = byDepth.get(depth);
+    if (pvMap.size >= targetCount) {
+      return [...pvMap.values()].sort(compareCandidates);
+    }
+  }
+
+  // 2. Fallback: höchste Tiefe, die den von der Engine gemeldeten bestmove enthält
+  if (fallbackBestMove) {
+    for (const depth of depthsDesc) {
+      const pvMap = byDepth.get(depth);
+      const entries = [...pvMap.values()];
+      if (entries.some((e) => e.move === fallbackBestMove)) {
+        return entries.sort(compareCandidates);
+      }
+    }
+  }
+
+  // 3. Letzter Fallback: höchste überhaupt beobachtete Tiefe
+  if (depthsDesc.length > 0) {
+    return [...byDepth.get(depthsDesc[0]).values()].sort(compareCandidates);
+  }
+
+  return [];
+}
+
+/**
+ * Persistente UCI-Engine-Session mit Serialisierung, MultiPV-Tiefensynchronisierung,
+ * WDL, nativem UCI_Elo, go infinite und konfigurierbarer Opfer-Erkennung.
+ */
+export class BrilliantEngine {
+  constructor(options = {}) {
+    const hw = getRecommendedHardware();
+    this.enginePath = resolveEnginePath(options.enginePath);
+    this.engineArgs = Array.isArray(options.engineArgs) ? options.engineArgs : [];
+    this.threads = Math.max(1, Number(options.threads) || hw.threads || 1);
+    this.hash = Math.max(1, Number(options.hash) || hw.hash || 64);
+    this.syzygyPath = typeof (options.syzygyPath ?? process.env.SYZYGY_PATH) === 'string'
+      ? String(options.syzygyPath ?? process.env.SYZYGY_PATH).trim()
+      : '';
+    this.defaultDepth = Math.max(1, Number(options.defaultDepth) || 20);
+    this.defaultMultiPV = Math.max(1, Number(options.defaultMultiPV) || 4);
+    this.timeoutMs = Math.max(100, Number(options.timeoutMs) || 60000);
+    this.brilliantHunt = options.brilliantHunt !== false;
+    this.brilliantToleranceCp = Number.isFinite(options.brilliantToleranceCp)
+      ? Number(options.brilliantToleranceCp)
+      : 30;
+    this.minEvalCp = Number.isFinite(options.minEvalCp) ? Number(options.minEvalCp) : -60;
+    this.maxBestEvalCp = Number.isFinite(options.maxBestEvalCp) ? Number(options.maxBestEvalCp) : 450;
+    this.maxMateDelay = Number.isFinite(options.maxMateDelay) ? Number(options.maxMateDelay) : 0;
+
+    this._session = null;
+    this._initPromise = null;
+    this._queue = Promise.resolve();
+    this._currentMultiPV = null;
+    this._currentLimitStrength = false;
+    this._currentUciElo = null;
+    this._closed = false;
+    this._preemptGen = 0;
+    this._activeSearch = null;
+
+    this.engineName = null;
+    this.supportsMultiPV = false;
+    this.supportsWDL = false;
+    this.supportsLimitStrength = false;
+    this.supportsSyzygy = false;
+    this.uciOptions = new Map();
+  }
+
+  _clampOption(name, value) {
+    const opt = this.uciOptions.get(name.toLowerCase());
+    if (!opt || opt.type !== 'spin') return value;
+    let v = Math.round(Number(value));
+    if (Number.isFinite(opt.min)) v = Math.max(opt.min, v);
+    if (Number.isFinite(opt.max)) v = Math.min(opt.max, v);
+    return v;
+  }
+
+  get ready() {
+    return Boolean(this._session && this._session.isAlive() && !this._closed);
+  }
+
+  _enqueue(fn) {
+    const run = this._queue.then(fn, fn);
+    this._queue = run.catch(() => {});
+    return run;
+  }
+
+  async init() {
+    if (this._closed) {
+      throw new Error('BrilliantEngine wurde bereits geschlossen');
+    }
+    if (this._session && this._session.isAlive()) {
+      return this;
+    }
+    if (this._initPromise) {
+      return this._initPromise;
+    }
+
+    this._initPromise = this._startSession().finally(() => {
+      this._initPromise = null;
+    });
+    return this._initPromise;
+  }
+
+  async _startSession() {
+    if (this._session) {
+      await this._session.close(200);
+      this._session = null;
+    }
+
+    const session = createUciProcess(this.enginePath, this.engineArgs);
+    this._session = session;
+    this.engineName = null;
+    this.supportsMultiPV = false;
+    this.supportsWDL = false;
+    this.supportsLimitStrength = false;
+    this.supportsSyzygy = false;
+    this.uciOptions = new Map();
+    this._currentMultiPV = null;
+    this._currentLimitStrength = false;
+    this._currentUciElo = null;
+
+    try {
+      const uciOk = session.waitFor(
+        (line) => line === 'uciok',
+        {
+          timeoutMs: Math.min(this.timeoutMs, 10000),
+          collect: (line) => {
+            if (line.startsWith('id name ')) {
+              this.engineName = line.slice(8).trim();
+            }
+            const optMatch = line.match(/^option name (.+?) type (\S+)(.*)$/i);
+            if (optMatch) {
+              const optName = optMatch[1].trim();
+              const optType = optMatch[2].toLowerCase();
+              const rest = optMatch[3] || '';
+              const minMatch = rest.match(/\bmin\s+(-?\d+)/i);
+              const maxMatch = rest.match(/\bmax\s+(-?\d+)/i);
+              this.uciOptions.set(optName.toLowerCase(), {
+                name: optName,
+                type: optType,
+                min: minMatch ? parseInt(minMatch[1], 10) : null,
+                max: maxMatch ? parseInt(maxMatch[1], 10) : null
+              });
+              if (optName.toLowerCase() === 'multipv') {
+                this.supportsMultiPV = true;
+              }
+            }
+          }
+        }
+      );
+
+      if (!session.send('uci')) {
+        throw new Error(`Konnte 'uci' nicht an ${this.enginePath} senden`);
+      }
+      await uciOk;
+
+      this.supportsWDL = this.uciOptions.has('uci_showwdl');
+      this.supportsLimitStrength = this.uciOptions.has('uci_limitstrength') && this.uciOptions.has('uci_elo');
+      this.supportsSyzygy = this.uciOptions.has('syzygypath');
+
+      this.threads = Math.max(1, this._clampOption('threads', this.threads));
+      this.hash = Math.max(1, this._clampOption('hash', this.hash));
+      session.send(`setoption name Threads value ${this.threads}`);
+      session.send(`setoption name Hash value ${this.hash}`);
+      if (this.supportsWDL) {
+        session.send('setoption name UCI_ShowWDL value true');
+      }
+      if (this.syzygyPath && this.supportsSyzygy) {
+        session.send(`setoption name SyzygyPath value ${this.syzygyPath}`);
+      }
+      if (this.supportsMultiPV) {
+        const clampedMultiPV = Math.max(1, this._clampOption('multipv', this.defaultMultiPV));
+        session.send(`setoption name MultiPV value ${clampedMultiPV}`);
+        this._currentMultiPV = clampedMultiPV;
+      }
+
+      const readyOk = session.waitFor((line) => line === 'readyok', {
+        timeoutMs: Math.min(this.timeoutMs, 10000)
+      });
+      session.send('isready');
+      await readyOk;
+
+      return this;
+    } catch (err) {
+      await session.close(200);
+      if (this._session === session) this._session = null;
+      throw err;
+    }
+  }
+
+  async newGame() {
+    this._cancelActivePreemptible();
+    return this._enqueue(async () => {
+      await this.init();
+      const session = this._session;
+      session.clearPending();
+      const readyOk = session.waitFor((line) => line === 'readyok', {
+        timeoutMs: Math.min(this.timeoutMs, 10000)
+      });
+      session.send('ucinewgame');
+      session.send('isready');
+      await readyOk;
+    });
+  }
+
+  async configure({ threads, hash, syzygyPath } = {}) {
+    this._cancelActivePreemptible();
+    return this._enqueue(async () => {
+      let changed = false;
+      let syzygyChanged = false;
+      if (threads !== undefined && Number.isFinite(Number(threads))) {
+        const rawThreads = Math.max(1, Math.min(64, Math.round(Number(threads))));
+        this.threads = Math.max(1, this._clampOption('threads', rawThreads));
+        changed = true;
+      }
+      if (hash !== undefined && Number.isFinite(Number(hash))) {
+        const rawHash = Math.max(1, Math.min(4096, Math.round(Number(hash))));
+        this.hash = Math.max(1, this._clampOption('hash', rawHash));
+        changed = true;
+      }
+      if (syzygyPath !== undefined && typeof syzygyPath === 'string') {
+        this.syzygyPath = syzygyPath.trim();
+        changed = true;
+        syzygyChanged = true;
+      }
+      if (changed && this._session && this._session.isAlive()) {
+        const session = this._session;
+        session.clearPending();
+        const readyOk = session.waitFor((line) => line === 'readyok', {
+          timeoutMs: Math.min(this.timeoutMs, 10000)
+        });
+        session.send(`setoption name Threads value ${this.threads}`);
+        session.send(`setoption name Hash value ${this.hash}`);
+        if (syzygyChanged && this.supportsSyzygy) {
+          session.send(`setoption name SyzygyPath value ${this.syzygyPath}`);
+        }
+        session.send('isready');
+        await readyOk;
+      }
+      const out = { threads: this.threads, hash: this.hash };
+      if (syzygyPath !== undefined) out.syzygyPath = this.syzygyPath;
+      return out;
+    });
+  }
+
+  async switchEngine(newEnginePath) {
+    if (!newEnginePath || typeof newEnginePath !== 'string') {
+      throw new Error('Ungültiger Engine-Pfad');
+    }
+    this._cancelActivePreemptible();
+    return this._enqueue(async () => {
+      this.enginePath = newEnginePath;
+      this.engineArgs = [];
+      if (this._session) {
+        await this._session.close(300);
+        this._session = null;
+      }
+      await this._startSession();
+      return {
+        ready: this.ready,
+        engineName: this.engineName,
+        enginePath: this.enginePath,
+        supportsMultiPV: this.supportsMultiPV,
+        supportsWDL: this.supportsWDL,
+        supportsLimitStrength: this.supportsLimitStrength,
+        supportsSyzygy: this.supportsSyzygy,
+        threads: this.threads,
+        hash: this.hash,
+        syzygyPath: this.syzygyPath
+      };
+    });
+  }
+
+  _cancelActivePreemptible() {
+    this._preemptGen += 1;
+    if (this._activeSearch && this._activeSearch.preemptible) {
+      this._activeSearch.cancel();
+    }
+    return this._preemptGen;
+  }
+
+  async analyzeStream(fen, options = {}, onProgress = null) {
+    if (typeof fen !== 'string' || !fen.trim()) {
+      throw new Error('Ungültige FEN: leerer String');
+    }
+
+    let chess;
+    try {
+      chess = new Chess(fen);
+    } catch (err) {
+      throw new Error(`Ungültige FEN: ${err.message}`);
+    }
+
+    const legalMoves = chess.moves({ verbose: true });
+    if (legalMoves.length === 0) {
+      return null;
+    }
+
+    const infinite = Boolean(options.infinite);
+    const depth = Math.max(1, Number(options.depth) || this.defaultDepth);
+    const movetime = options.movetime ? Math.max(50, Number(options.movetime)) : null;
+    const multiPV = Math.max(1, Number(options.multiPV) || this.defaultMultiPV);
+    const timeoutMs = Math.max(100, Number(options.timeoutMs) || this.timeoutMs);
+    const effectiveTimeoutMs = infinite ? 0 : timeoutMs;
+    const softTimeMs = !infinite && Number(options.softTimeMs) > 0
+      ? Math.max(100, Number(options.softTimeMs))
+      : null;
+    const deepVerify = !infinite && Boolean(options.deepVerify);
+    const baseFen = options.baseFen || null;
+    const uciMoves = Array.isArray(options.uciMoves) ? options.uciMoves : null;
+    const preempt = Boolean(options.preempt);
+    const signal = options.signal || null;
+
+    const reqLimitEnabled = Boolean(
+      options.limitStrength &&
+      (options.limitStrength === true || options.limitStrength.enabled)
+    );
+    const reqLimitElo = typeof options.limitStrength === 'object' && options.limitStrength
+      ? Number(options.limitStrength.elo) || 1600
+      : Number(options.elo) || 1600;
+
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+
+    const myGen = preempt ? this._cancelActivePreemptible() : this._preemptGen;
+
+    const selectionOptions = {
+      brilliantHunt: typeof options.brilliantHunt === 'boolean'
+        ? options.brilliantHunt
+        : this.brilliantHunt,
+      brilliantToleranceCp: Number.isFinite(options.brilliantToleranceCp)
+        ? Number(options.brilliantToleranceCp)
+        : this.brilliantToleranceCp,
+      minEvalCp: Number.isFinite(options.minEvalCp) ? Number(options.minEvalCp) : this.minEvalCp,
+      maxBestEvalCp: Number.isFinite(options.maxBestEvalCp)
+        ? Number(options.maxBestEvalCp)
+        : this.maxBestEvalCp,
+      maxMateDelay: Number.isFinite(options.maxMateDelay)
+        ? Number(options.maxMateDelay)
+        : this.maxMateDelay
+    };
+
+    return this._enqueue(async () => {
+      if ((preempt && myGen !== this._preemptGen) || signal?.aborted) {
+        throw createAbortError();
+      }
+
+      await this.init();
+      const session = this._session;
+      session.clearPending();
+
+      const setMultiPV = async (val) => {
+        if (!this.supportsMultiPV) return;
+        const clamped = Math.max(1, this._clampOption('multipv', val));
+        if (this._currentMultiPV === clamped) return;
+        const readyOk = session.waitFor((line) => line === 'readyok', {
+          timeoutMs: Math.min(timeoutMs, 10000)
+        });
+        session.send(`setoption name MultiPV value ${clamped}`);
+        session.send('isready');
+        await readyOk;
+        this._currentMultiPV = clamped;
+      };
+
+      const setStrengthLimit = async (enabled, eloVal = 1600) => {
+        if (!this.supportsLimitStrength) return false;
+        const clampedElo = Math.max(800, this._clampOption('uci_elo', eloVal));
+        if (
+          this._currentLimitStrength === enabled &&
+          (!enabled || this._currentUciElo === clampedElo)
+        ) {
+          return enabled;
+        }
+        const readyOk = session.waitFor((line) => line === 'readyok', {
+          timeoutMs: Math.min(timeoutMs, 10000)
+        });
+        session.send(`setoption name UCI_LimitStrength value ${enabled ? 'true' : 'false'}`);
+        if (enabled) {
+          session.send(`setoption name UCI_Elo value ${clampedElo}`);
+          this._currentUciElo = clampedElo;
+        }
+        session.send('isready');
+        await readyOk;
+        this._currentLimitStrength = enabled;
+        return enabled;
+      };
+
+      let strengthWasEnabled = false;
+      await setMultiPV(multiPV);
+      if (reqLimitEnabled && this.supportsLimitStrength) {
+        strengthWasEnabled = await setStrengthLimit(true, reqLimitElo);
+      } else if (this._currentLimitStrength) {
+        await setStrengthLimit(false);
+      }
+
+      const posCmd = buildPositionCommand(fen, baseFen, uciMoves);
+      const goCmd = infinite
+        ? 'go infinite'
+        : movetime
+          ? `go movetime ${movetime}`
+          : `go depth ${depth}`;
+      let sorted = [];
+      let aborted = false;
+      let stopSent = false;
+      let softStopSent = false;
+      let postStopTimer = null;
+      let softTimer = null;
+
+      const telemetry = { nodes: null, nps: null, hashfull: null, seldepth: null, timeMs: null };
+      const mergeTelemetry = (line) => {
+        const t = parseInfoTelemetry(line);
+        if (!t) return;
+        if (t.nodes !== null) telemetry.nodes = t.nodes;
+        if (t.nps !== null) telemetry.nps = t.nps;
+        if (t.hashfull !== null) telemetry.hashfull = t.hashfull;
+        if (t.seldepth !== null) telemetry.seldepth = t.seldepth;
+        if (t.timeMs !== null) telemetry.timeMs = t.timeMs;
+      };
+
+      const sendStopOnce = () => {
+        if (stopSent) return;
+        stopSent = true;
+        aborted = true;
+        session.send('stop');
+        // Sicherheitsnetz: nur schließen, falls die Engine gar kein bestmove mehr sendet
+        postStopTimer = setTimeout(() => {
+          session.close(150).catch(() => {});
+          if (this._session === session) this._session = null;
+        }, 1500);
+        postStopTimer.unref?.();
+      };
+
+      const clearPostStop = () => {
+        if (postStopTimer) {
+          clearTimeout(postStopTimer);
+          postStopTimer = null;
+        }
+      };
+
+      const clearSoftTimer = () => {
+        if (softTimer) {
+          clearTimeout(softTimer);
+          softTimer = null;
+        }
+      };
+
+      const onSignalAbort = () => sendStopOnce();
+      if (signal) {
+        signal.addEventListener('abort', onSignalAbort, { once: true });
+      }
+
+      this._activeSearch = {
+        gen: myGen,
+        preemptible: preempt,
+        cancel: sendStopOnce
+      };
+
+      const runSingleMoveVerify = async (targetMove, verifyDepth, verifySoftMs) => {
+        if (aborted || !this.supportsMultiPV || !session.isAlive()) return null;
+        await setMultiPV(1);
+        if (aborted) return null;
+
+        let deepestExact = null;
+        let vTimer = null;
+        let vStopped = false;
+        const clearVTimer = () => {
+          if (vTimer) {
+            clearTimeout(vTimer);
+            vTimer = null;
+          }
+        };
+
+        const armVTimer = (ms) => {
+          clearVTimer();
+          vTimer = setTimeout(() => {
+            if (aborted || vStopped) return;
+            if (deepestExact) {
+              vStopped = true;
+              session.send('stop');
+            } else {
+              armVTimer(250);
+            }
+          }, ms);
+          vTimer.unref?.();
+        };
+
+        const searchDone = session.waitFor(
+          (line) => line.startsWith('bestmove '),
+          {
+            timeoutMs: Math.max(2500, Math.min(timeoutMs, verifySoftMs + 4000)),
+            onTimeout: () => {
+              session.send('stop');
+            },
+            collect: (line) => {
+              if (aborted) return;
+              mergeTelemetry(line);
+              const parsed = parseInfoLine(line);
+              if (!parsed || parsed.move !== targetMove) return;
+              if (!deepestExact || parsed.depth >= deepestExact.depth) {
+                deepestExact = parsed;
+              }
+            }
+          }
+        );
+
+        session.send(posCmd);
+        session.send(`go depth ${verifyDepth} searchmoves ${targetMove}`);
+        armVTimer(verifySoftMs);
+
+        try {
+          await searchDone;
+        } catch {
+          clearVTimer();
+          if (aborted) throw createAbortError();
+          return null;
+        } finally {
+          clearVTimer();
+        }
+        return deepestExact;
+      };
+
+      try {
+        if (this.supportsMultiPV) {
+          const byDepth = new Map();
+          const targetCount = Math.min(multiPV, legalMoves.length);
+          const minProgressDepth = infinite ? 2 : (depth <= 6 ? 2 : 4);
+          let lastEmittedDepth = 0;
+
+          const armSoftTimer = (ms) => {
+            clearSoftTimer();
+            softTimer = setTimeout(() => {
+              if (aborted || softStopSent) return;
+              if (byDepth.size > 0) {
+                softStopSent = true;
+                session.send('stop');
+              } else {
+                armSoftTimer(250);
+              }
+            }, ms);
+            softTimer.unref?.();
+          };
+
+          const searchDone = session.waitFor(
+            (line) => line.startsWith('bestmove '),
+            {
+              timeoutMs: effectiveTimeoutMs,
+              onTimeout: () => {
+                session.send('stop');
+              },
+              collect: (line) => {
+                if (aborted) return;
+                mergeTelemetry(line);
+                const parsed = parseInfoLine(line);
+                if (!parsed) return;
+                let pvMap = byDepth.get(parsed.depth);
+                if (!pvMap) {
+                  pvMap = new Map();
+                  byDepth.set(parsed.depth, pvMap);
+                }
+                pvMap.set(parsed.pvIdx, parsed);
+
+                if (
+                  onProgress &&
+                  parsed.depth >= minProgressDepth &&
+                  parsed.depth > lastEmittedDepth &&
+                  pvMap.size >= targetCount
+                ) {
+                  lastEmittedDepth = parsed.depth;
+                  try {
+                    const partial = selectBrilliantOrBest(
+                      fen,
+                      [...pvMap.values()].sort(compareCandidates),
+                      selectionOptions
+                    );
+                    if (partial) {
+                      onProgress({ ...partial, telemetry: { ...telemetry } });
+                    }
+                  } catch {
+                    // Stream-Fehler dürfen die laufende UCI-Suche nicht stören
+                  }
+                }
+              }
+            }
+          );
+
+          session.send(posCmd);
+          session.send(goCmd);
+          if (softTimeMs) {
+            armSoftTimer(softTimeMs);
+          }
+
+          let bestLine = null;
+          try {
+            bestLine = await searchDone;
+          } catch (err) {
+            clearSoftTimer();
+            clearPostStop();
+            const isTimeout = /Zeitüberschreitung/i.test(err?.message || '');
+            // Graceful Timeout: wenn bereits mindestens 1 Tiefe vorliegt, Hash & Session erhalten
+            if (isTimeout && !aborted && byDepth.size > 0 && session.isAlive()) {
+              try {
+                bestLine = await session.waitFor((l) => l.startsWith('bestmove '), { timeoutMs: 1000 });
+              } catch {
+                bestLine = null;
+              }
+            } else {
+              await session.close(200);
+              if (this._session === session) this._session = null;
+              if (aborted) throw createAbortError();
+              throw err;
+            }
+          }
+          clearSoftTimer();
+          clearPostStop();
+
+          if (aborted) {
+            throw createAbortError();
+          }
+
+          const bestMove = bestLine ? bestLine.split(/\s+/)[1] : null;
+          if (bestLine && (!bestMove || bestMove === '(none)')) {
+            return null;
+          }
+
+          sorted = selectBestDepthCandidates(byDepth, bestMove, multiPV, legalMoves.length);
+          if (sorted.length === 0 && bestMove && bestMove !== '(none)') {
+            sorted = [{
+              pvIdx: 1,
+              depth: 0,
+              move: bestMove.toLowerCase(),
+              scoreType: 'cp',
+              cp: 0,
+              mateIn: null,
+              score: 0,
+              pv: [bestMove.toLowerCase()]
+            }];
+          }
+        } else {
+          // Fallback für Engines ohne MultiPV: iterative Suche mit `searchmoves`
+          let remainingMoves = legalMoves.map(toUci);
+          const found = [];
+
+          for (let i = 0; i < multiPV && remainingMoves.length > 0; i++) {
+            if (aborted) throw createAbortError();
+
+            let lastInfo = null;
+            const lastExactByMove = new Map();
+
+            const searchDone = session.waitFor(
+              (line) => line.startsWith('bestmove '),
+              {
+                timeoutMs: effectiveTimeoutMs,
+                onTimeout: () => {
+                  session.send('stop');
+                },
+                collect: (line) => {
+                  if (aborted) return;
+                  mergeTelemetry(line);
+                  const parsed = parseInfoLine(line);
+                  if (!parsed) return;
+                  lastInfo = parsed;
+                  lastExactByMove.set(parsed.move, parsed);
+                }
+              }
+            );
+
+            session.send(posCmd);
+            session.send(`${goCmd} searchmoves ${remainingMoves.join(' ')}`);
+
+            let bestLine;
+            try {
+              bestLine = await searchDone;
+            } catch (err) {
+              clearPostStop();
+              await session.close(200);
+              if (this._session === session) this._session = null;
+              if (aborted) throw createAbortError();
+              throw err;
+            }
+            clearPostStop();
+
+            if (aborted) throw createAbortError();
+
+            const move = (bestLine.split(/\s+/)[1] || '').toLowerCase();
+            if (!move || move === '(none)' || !remainingMoves.includes(move)) break;
+
+            const exactInfo = lastExactByMove.get(move);
+            const entry = exactInfo
+              ? { ...exactInfo, pvIdx: i + 1 }
+              : {
+                  pvIdx: i + 1,
+                  depth: lastInfo ? lastInfo.depth : 0,
+                  move,
+                  scoreType: 'cp',
+                  cp: 0,
+                  mateIn: null,
+                  score: 0,
+                  pv: [move]
+                };
+
+            found.push(entry);
+            remainingMoves = remainingMoves.filter((m) => m !== move);
+
+            if (onProgress && found.length > 0) {
+              try {
+                const partial = selectBrilliantOrBest(fen, [...found].sort(compareCandidates), selectionOptions);
+                if (partial) onProgress({ ...partial, telemetry: { ...telemetry } });
+              } catch {
+                // ignore
+              }
+            }
+
+            if (
+              found.length > 1 &&
+              found[0].scoreType === 'cp' &&
+              entry.scoreType === 'cp' &&
+              (found[0].score - entry.score) > selectionOptions.brilliantToleranceCp
+            ) {
+              break;
+            }
+          }
+
+          sorted = found.sort(compareCandidates);
+        }
+
+        let finalResult = selectBrilliantOrBest(fen, sorted, selectionOptions);
+
+        // 2-Stufen Single-PV Deep-Check mit Depth-Guard und dynamischem Zeitbudget
+        if (
+          deepVerify &&
+          this.supportsMultiPV &&
+          !aborted &&
+          finalResult &&
+          (finalResult.isBrilliant || (finalResult.isBrilliantSetup && finalResult.move !== finalResult.bestMove))
+        ) {
+          const verifyDepth = Math.min(28, Math.max((finalResult.depth || depth) + 3, depth + 2));
+          const mainVerifyMs = Math.max(2200, Math.min(8000, verifyDepth * 150));
+          const altVerifyMs = Math.max(1800, Math.min(6000, verifyDepth * 120));
+          const patched = sorted.map((c) => ({ ...c }));
+          let achievedVerifyDepth = 0;
+
+          const applyIfDeepEnough = (moveUci, vRes) => {
+            if (!vRes) return false;
+            const idx = patched.findIndex((c) => c.move === moveUci);
+            if (idx < 0) return false;
+            const origDepth = patched[idx].depth || 0;
+            const newDepth = vRes.depth || 0;
+            // Depth-Guard: niemals ein tieferes Ergebnis durch ein flacheres überschreiben
+            if (newDepth < origDepth) return false;
+            patched[idx] = { ...vRes, pvIdx: patched[idx].pvIdx };
+            if (newDepth > achievedVerifyDepth) achievedVerifyDepth = newDepth;
+            return true;
+          };
+
+          const vMove = await runSingleMoveVerify(finalResult.move, verifyDepth, mainVerifyMs);
+          applyIfDeepEnough(finalResult.move, vMove);
+
+          if (!aborted) {
+            let altMoveToCheck = null;
+            if (finalResult.move !== finalResult.bestMove) {
+              altMoveToCheck = finalResult.bestMove;
+            } else if (finalResult.isBrilliant && sorted.length > 1) {
+              altMoveToCheck = sorted[1].move;
+            }
+            if (altMoveToCheck) {
+              const vAlt = await runSingleMoveVerify(altMoveToCheck, verifyDepth, altVerifyMs);
+              applyIfDeepEnough(altMoveToCheck, vAlt);
+            }
+          }
+
+          if (!aborted && achievedVerifyDepth > 0) {
+            const verifiedRes = selectBrilliantOrBest(fen, patched, selectionOptions);
+            if (verifiedRes) {
+              finalResult = {
+                ...verifiedRes,
+                verified: true,
+                verifiedDepth: achievedVerifyDepth
+              };
+            }
+          }
+        }
+
+        if (finalResult) {
+          finalResult = {
+            ...finalResult,
+            nativeEloActive: strengthWasEnabled,
+            telemetry: { ...telemetry }
+          };
+        }
+        return finalResult;
+      } finally {
+        clearSoftTimer();
+        clearPostStop();
+        if (strengthWasEnabled && session.isAlive()) {
+          try {
+            await setStrengthLimit(false);
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+        if (signal) {
+          signal.removeEventListener('abort', onSignalAbort);
+        }
+        if (this._activeSearch && this._activeSearch.gen === myGen) {
+          this._activeSearch = null;
+        }
+      }
+    });
+  }
+
+  async analyze(fen, options = {}) {
+    return this.analyzeStream(fen, options, null);
+  }
+
+  async analyzeThreat(fen, options = {}) {
+    if (typeof fen !== 'string' || !fen.trim()) {
+      throw new Error('Ungültige FEN: leerer String');
+    }
+    let chess;
+    try {
+      chess = new Chess(fen);
+    } catch (err) {
+      throw new Error(`Ungültige FEN: ${err.message}`);
+    }
+    if (chess.inCheck()) return null;
+
+    const oppFen = makeOpponentTurnFen(fen);
+    if (!oppFen) return null;
+    try {
+      const oppChess = new Chess(oppFen);
+      if (oppChess.moves().length === 0) return null;
+    } catch {
+      return null;
+    }
+
+    const res = await this.analyze(oppFen, {
+      depth: Math.min(Number(options.depth) || 10, 10),
+      multiPV: 1,
+      softTimeMs: options.softTimeMs || 500,
+      timeoutMs: options.timeoutMs || Math.min(this.timeoutMs, 10000),
+      preempt: Boolean(options.preempt),
+      signal: options.signal || null
+    });
+    if (!res) return null;
+    return {
+      move: res.move,
+      san: res.san,
+      from: res.from,
+      to: res.to,
+      scoreWhite: res.scoreWhite,
+      mateWhite: res.mateWhite,
+      pv: res.pv,
+      pvSan: res.pvSan
+    };
+  }
+
+  async getBrilliantOrBestMove(fen, depthOrOptions = this.defaultDepth, multiPV = this.defaultMultiPV) {
+    if (typeof depthOrOptions === 'object' && depthOrOptions !== null) {
+      return this.analyze(fen, depthOrOptions);
+    }
+    return this.analyze(fen, { depth: depthOrOptions, multiPV });
+  }
+
+  async close() {
+    this._closed = true;
+    this._cancelActivePreemptible();
+    const session = this._session;
+    this._session = null;
+    if (session) {
+      await session.close(500);
+    }
+  }
+}
