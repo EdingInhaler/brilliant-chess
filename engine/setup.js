@@ -62,10 +62,11 @@ function isQueenTradeMove(fen, pvMoves) {
 }
 
 /**
- * Sucht in den nächsten 1–3 eigenen Zügen der PV nach einem echten kommenden Opfer.
+ * Sucht in den nächsten 1–10 eigenen Zügen der PV nach einem echten kommenden Opfer.
  */
-export function findPlannedSacrificeInPv(fen, pvMoves) {
+export function findPlannedSacrificeInPv(fen, pvMoves, options = {}) {
   if (!Array.isArray(pvMoves) || pvMoves.length < 3) return null;
+  const horizonMoves = Math.max(1, Math.min(10, Number(options.maxMoves) || 3));
   let chess;
   try {
     chess = new Chess(fen);
@@ -73,7 +74,8 @@ export function findPlannedSacrificeInPv(fen, pvMoves) {
     return null;
   }
 
-  const maxReplay = Math.min(pvMoves.length, 6);
+  const maxReplay = Math.min(pvMoves.length, horizonMoves * 2);
+  const replayedSan = [];
   for (let i = 0; i < maxReplay; i++) {
     const parsed = parseUciMove(pvMoves[i]);
     if (!parsed) break;
@@ -84,9 +86,10 @@ export function findPlannedSacrificeInPv(fen, pvMoves) {
       break;
     }
     if (!moved) break;
+    replayedSan.push(moved.san);
 
     const k = i + 1;
-    if ((k === 2 || k === 4 || k === 6) && k < pvMoves.length) {
+    if (k >= 2 && k % 2 === 0 && k < pvMoves.length) {
       const tail = pvMoves.slice(k);
       const sac = evaluateSacrifice(chess.fen(), tail);
       if (sac.isSacrifice) {
@@ -106,12 +109,280 @@ export function findPlannedSacrificeInPv(fen, pvMoves) {
           san: nextSan,
           motif: detectTacticMotif(chess.fen(), tail, sac),
           reason: sac.reason,
-          netMaterialRisk: sac.netMaterialRisk
+          netMaterialRisk: sac.netMaterialRisk,
+          lineUci: pvMoves.slice(0, k + 1),
+          lineSan: [...replayedSan, nextSan]
         };
       }
     }
+    if (chess.isGameOver()) break;
   }
   return null;
+}
+
+/**
+ * Bewertet einen Kandidatenzug über bis zu 10 Vollzüge (20 Halbzüge) für den Null-Verlust-Planer.
+ */
+export function evaluateLongHorizonPlan(fen, cand, bestCand, options = {}) {
+  const maxMoves = Math.max(1, Math.min(10, Number(options.maxMoves) || 10));
+  const maxLossCp = Number.isFinite(options.maxLossCp) ? Math.max(0, Number(options.maxLossCp)) : 10;
+  const baselineOwnDanger = Number.isFinite(options.baselineOwnDanger) ? options.baselineOwnDanger : null;
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+
+  const fallback = {
+    horizonMoves: 1,
+    horizonPlies: 0,
+    evalLossCp: 0,
+    winDropPct: 0,
+    zeroLossGuaranteed: true,
+    kingSafe: true,
+    ownDangerIncrease: 0,
+    queensKept: false,
+    attackGain: 0,
+    plannedSacrifice: null,
+    phase: 'strategic_buildup',
+    roadmapUci: pv.slice(0, 1),
+    roadmapSan: cand?.pvSan?.length ? cand.pvSan.slice(0, 1) : (cand?.san ? [cand.san] : []),
+    goals: [],
+    rawScore: 0,
+    netScore: 0
+  };
+  if (pv.length === 0) return fallback;
+
+  let chessStart;
+  let chess;
+  try {
+    chessStart = new Chess(fen);
+    chess = new Chess(fen);
+  } catch {
+    return fallback;
+  }
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startEnemyKingSq = findKingSquareOnBoard(chessStart, oppColor);
+  const startMyKingSq = findKingSquareOnBoard(chessStart, myColor);
+  const startAttack = kingZonePressure(chessStart, startEnemyKingSq, myColor);
+  const startOwnDanger = kingZonePressure(chessStart, startMyKingSq, oppColor);
+
+  let startMyQueen = false;
+  let startOppQueen = false;
+  for (const row of chessStart.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type !== 'q') continue;
+      if (sq.color === myColor) startMyQueen = true;
+      else startOppQueen = true;
+    }
+  }
+
+  const plannedSacrifice = findPlannedSacrificeInPv(fen, pv, { maxMoves });
+  const maxPlies = Math.min(pv.length, maxMoves * 2);
+  const replayedSan = [];
+  let replayedPlies = 0;
+  let peakAttack = startAttack;
+  let endAttack = startAttack;
+  let peakOwnDanger = startOwnDanger;
+  let ownChecks = 0;
+  let oppositeCastled = false;
+  let horizonSnap = null;
+
+  for (let i = 0; i < maxPlies; i++) {
+    const parsed = parseUciMove(pv[i]);
+    if (!parsed) break;
+    let moved;
+    try {
+      moved = chess.move(parsed);
+    } catch {
+      break;
+    }
+    if (!moved) break;
+    replayedSan.push(moved.san);
+    replayedPlies = i + 1;
+
+    if (i % 2 === 0 && chess.isCheck()) {
+      ownChecks += 1;
+    }
+
+    const curOppKingSq = findKingSquareOnBoard(chess, oppColor);
+    const curMyKingSq = findKingSquareOnBoard(chess, myColor);
+
+    if (
+      i % 2 === 0 &&
+      moved.flags &&
+      (moved.flags.includes('k') || moved.flags.includes('q')) &&
+      curMyKingSq &&
+      curOppKingSq
+    ) {
+      const myF = curMyKingSq.charCodeAt(0) - 97;
+      const oppF = curOppKingSq.charCodeAt(0) - 97;
+      if ((myF >= 5 && oppF <= 2) || (myF <= 2 && oppF >= 5)) {
+        oppositeCastled = true;
+      }
+    }
+
+    const isCheckpoint = (i + 1) % 2 === 0 || i === maxPlies - 1;
+    if (isCheckpoint) {
+      const att = kingZonePressure(chess, curOppKingSq, myColor);
+      const ownD = kingZonePressure(chess, curMyKingSq, oppColor);
+      if (att > peakAttack) peakAttack = att;
+      endAttack = att;
+      if (ownD > peakOwnDanger) peakOwnDanger = ownD;
+      if (curMyKingSq && curOppKingSq) {
+        const myF = curMyKingSq.charCodeAt(0) - 97;
+        const oppF = curOppKingSq.charCodeAt(0) - 97;
+        if ((myF >= 5 && oppF <= 2) || (myF <= 2 && oppF >= 5)) {
+          oppositeCastled = true;
+        }
+      }
+    }
+
+    if (plannedSacrifice && replayedPlies === plannedSacrifice.plyOffset) {
+      horizonSnap = { board: chess.board(), oppKingSq: curOppKingSq };
+    }
+    if (chess.isGameOver()) break;
+  }
+
+  const finalOppKingSq = horizonSnap ? horizonSnap.oppKingSq : findKingSquareOnBoard(chess, oppColor);
+  const finalBoard = horizonSnap ? horizonSnap.board : chess.board();
+  const queenTrade = isQueenTradeMove(fen, pv);
+
+  let myQueenAlive = false;
+  let oppQueenAlive = false;
+  let piecesLeft = 0;
+  let deepInvasion = false;
+  const oppFileIdx = finalOppKingSq ? finalOppKingSq.charCodeAt(0) - 97 : -1;
+  const fileHasMyPawn = new Array(8).fill(false);
+  const fileHasMyMajor = new Array(8).fill(false);
+
+  for (let r = 0; r < 8; r++) {
+    for (let f = 0; f < 8; f++) {
+      const sq = finalBoard[r][f];
+      if (!sq) continue;
+      if (sq.type === 'q') {
+        if (sq.color === myColor) myQueenAlive = true;
+        else oppQueenAlive = true;
+      }
+      if (sq.type !== 'p' && sq.type !== 'k') {
+        piecesLeft += 1;
+      }
+      if (sq.color === myColor) {
+        if (sq.type === 'p') {
+          fileHasMyPawn[f] = true;
+        } else if (sq.type === 'r' || sq.type === 'q') {
+          fileHasMyMajor[f] = true;
+        }
+        if (
+          !deepInvasion &&
+          sq.type !== 'p' &&
+          sq.type !== 'k' &&
+          finalOppKingSq
+        ) {
+          const rankNum = parseInt(sq.square[1], 10);
+          const inEnemyHalf = myColor === 'w' ? rankNum >= 5 : rankNum <= 4;
+          if (inEnemyHalf && manhattanDist(sq.square, finalOppKingSq) <= 3) {
+            deepInvasion = true;
+          }
+        }
+      }
+    }
+  }
+
+  let openKingFile = false;
+  if (oppFileIdx >= 0) {
+    for (let f = Math.max(0, oppFileIdx - 1); f <= Math.min(7, oppFileIdx + 1); f++) {
+      if (!fileHasMyPawn[f] && fileHasMyMajor[f]) {
+        openKingFile = true;
+        break;
+      }
+    }
+  }
+
+  const queensKept = (startMyQueen && startOppQueen)
+    ? (myQueenAlive && oppQueenAlive)
+    : (startMyQueen ? myQueenAlive : false);
+
+  const goals = [];
+  let rawScore = 0;
+
+  if (plannedSacrifice) {
+    rawScore += Math.max(55, 190 - plannedSacrifice.inMoves * 13);
+    const zLabel = plannedSacrifice.inMoves === 1 ? 'Zug' : 'Zügen';
+    goals.push(`Opfer ${plannedSacrifice.san}!! in ${plannedSacrifice.inMoves} ${zLabel}`);
+  }
+
+  if (startMyQueen && startOppQueen && !queenTrade && queensKept && replayedPlies >= 4) {
+    rawScore += 26;
+    goals.push('Damen bleiben für Angriffe');
+  } else if (queenTrade && !plannedSacrifice) {
+    rawScore -= 42;
+  }
+
+  if (!plannedSacrifice) {
+    if (piecesLeft >= 10) {
+      rawScore += 14;
+      goals.push('Hohe Figurenspannung');
+    } else if (piecesLeft < 6) {
+      rawScore -= 24;
+    }
+  }
+
+  const attackGain = Math.max(peakAttack - startAttack, (endAttack - startAttack) * 1.15);
+  if (attackGain >= 1.5) {
+    rawScore += Math.min(48, Math.round(attackGain * 11));
+    goals.push(`Königsangriff +${attackGain.toFixed(1)}`);
+  }
+
+  if (oppositeCastled) {
+    rawScore += 24;
+    goals.push('Entgegengesetzte Flügel');
+  }
+  if (openKingFile) {
+    rawScore += 16;
+    goals.push('Offene Linie zum König');
+  }
+  if (deepInvasion) {
+    rawScore += 14;
+    goals.push('Figuren in Königszone');
+  }
+  if (ownChecks > 0) {
+    rawScore += Math.min(12, ownChecks * 4);
+    goals.push('Taktischer Druck');
+  }
+
+  const ownDangerIncrease = Math.max(0, peakOwnDanger - startOwnDanger);
+  const kingSafe = baselineOwnDanger === null
+    ? true
+    : ownDangerIncrease <= baselineOwnDanger + 2.2;
+  if (!kingSafe) {
+    rawScore -= 35;
+  }
+
+  const evalLossCp = bestCand?.scoreType === 'cp' && cand?.scoreType === 'cp'
+    ? Math.max(0, (bestCand.cp ?? bestCand.score ?? 0) - (cand.cp ?? cand.score ?? 0))
+    : 0;
+  const winDropPct = Math.max(0, candidateMoverWinProb(bestCand) - candidateMoverWinProb(cand));
+  const netScore = Math.round((rawScore - evalLossCp * 1.6 - winDropPct * 12) * 10) / 10;
+  const roadmapEnd = plannedSacrifice ? Math.min(pv.length, plannedSacrifice.plyOffset + 1) : replayedPlies;
+  const sanSource = cand?.pvSan && cand.pvSan.length >= replayedPlies ? cand.pvSan : replayedSan;
+
+  return {
+    horizonMoves: Math.max(1, Math.ceil(replayedPlies / 2)),
+    horizonPlies: replayedPlies,
+    evalLossCp,
+    winDropPct: Math.round(winDropPct * 10) / 10,
+    zeroLossGuaranteed: evalLossCp <= maxLossCp && winDropPct <= 1.0,
+    kingSafe,
+    ownDangerIncrease: Math.round(ownDangerIncrease * 10) / 10,
+    queensKept: Boolean(queensKept && !queenTrade),
+    attackGain: Math.round(attackGain * 10) / 10,
+    plannedSacrifice,
+    phase: plannedSacrifice ? 'sacrifice_planned' : 'strategic_buildup',
+    roadmapUci: pv.slice(0, roadmapEnd),
+    roadmapSan: sanSource.slice(0, roadmapEnd),
+    goals: goals.slice(0, 4),
+    rawScore,
+    netScore
+  };
 }
 
 /**
@@ -282,12 +553,17 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
     maxBestEvalCp = 450,
     maxMateDelay = 0,
     isProgress = false,
-    skipSetup = false
+    skipSetup = false,
+    architectMode = false,
+    architectMaxLossCp = 10
   } = options;
 
-  const effectiveTolerance = brilliantHunt ? brilliantToleranceCp : Math.min(brilliantToleranceCp, 25);
-  const effectiveMinEval = brilliantHunt ? minEvalCp : Math.max(minEvalCp, -40);
-  const effectiveMaxBest = brilliantHunt ? maxBestEvalCp : Math.min(maxBestEvalCp, 400);
+  const clampedArchLoss = Math.max(0, Math.min(30, Number(architectMaxLossCp) || 0));
+  const effectiveTolerance = architectMode
+    ? Math.min(brilliantToleranceCp, Math.max(clampedArchLoss, 15))
+    : (brilliantHunt ? brilliantToleranceCp : Math.min(brilliantToleranceCp, 25));
+  const effectiveMinEval = brilliantHunt || architectMode ? minEvalCp : Math.max(minEvalCp, -40);
+  const effectiveMaxBest = brilliantHunt || architectMode ? maxBestEvalCp : Math.min(maxBestEvalCp, 400);
 
   if (!Array.isArray(rawCandidates) || rawCandidates.length === 0) return null;
 
@@ -335,7 +611,7 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
       const notAlreadyCrushing = bestCp <= effectiveMaxBest;
       if (scoreType === 'cp') {
         const winDrop = Math.max(0, bestWinProb - candidateMoverWinProb(c));
-        const maxWinDrop = Math.max(3.5, effectiveTolerance * 0.08);
+        const maxWinDrop = architectMode ? 1.2 : Math.max(3.5, effectiveTolerance * 0.08);
         closeEnough = notAlreadyCrushing &&
           (bestCp - cp) <= effectiveTolerance &&
           cp >= effectiveMinEval &&
@@ -390,7 +666,8 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
         motif: (!isProgress || closeEnough) ? detectTacticMotif(fen, pv, sacrifice) : null
       },
       isBrilliantCandidate,
-      setup: null
+      setup: null,
+      architect: null
     };
     if (c.wdl) {
       candOut.wdl = c.wdl;
@@ -406,6 +683,8 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
   let setupChosen = null;
   let plannedSacrifice = null;
   let setupReasons = [];
+  let architectPlan = null;
+  let architectReason = null;
 
   const isCriticalOnlyMove = Boolean(
     second &&
@@ -414,7 +693,106 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
     (best.cp - second.cp) >= 45
   );
 
-  const allowSetup = !skipSetup && (!isProgress || (best.depth || 0) >= 8);
+  // 10-Zug-Brillant-Planer (Null-Verlust / Architect Mode)
+  if (architectMode && !skipSetup && (!isProgress || (best.depth || 0) >= 8)) {
+    if (brilliant) {
+      const readyPlan = evaluateLongHorizonPlan(fen, brilliant, best, {
+        maxMoves: 10,
+        maxLossCp: Math.max(clampedArchLoss, 15)
+      });
+      brilliant.architect = { ...readyPlan, phase: 'sacrifice_ready' };
+      architectPlan = brilliant.architect;
+    } else {
+      const bestPlan = evaluateLongHorizonPlan(fen, best, best, {
+        maxMoves: 10,
+        maxLossCp: clampedArchLoss,
+        baselineOwnDanger: null
+      });
+      best.architect = bestPlan;
+      best.setup = {
+        plannedSacrifice: bestPlan.plannedSacrifice,
+        rawScore: bestPlan.rawScore,
+        netScore: bestPlan.netScore,
+        reasons: bestPlan.goals,
+        isQueenTrade: !bestPlan.queensKept
+      };
+
+      const zeroLossPool = candidates.filter((c) => {
+        if (c === best) return true;
+        if (best.scoreType === 'mate' && best.mateIn > 0) {
+          return c.scoreType === 'mate' && c.mateIn > 0 && c.mateIn <= best.mateIn;
+        }
+        if (best.scoreType === 'cp' && c.scoreType === 'cp') {
+          const lossCp = best.cp - c.cp;
+          const winDrop = Math.max(0, bestWinProb - candidateMoverWinProb(c));
+          const evalFloorOk = best.cp >= -100 || lossCp <= 5;
+          return lossCp <= clampedArchLoss && winDrop <= 1.0 && evalFloorOk;
+        }
+        return false;
+      });
+
+      for (const c of zeroLossPool) {
+        if (c === best) continue;
+        c.architect = evaluateLongHorizonPlan(fen, c, best, {
+          maxMoves: 10,
+          maxLossCp: clampedArchLoss,
+          baselineOwnDanger: bestPlan.ownDangerIncrease
+        });
+        c.setup = {
+          plannedSacrifice: c.architect.plannedSacrifice,
+          rawScore: c.architect.rawScore,
+          netScore: c.architect.netScore,
+          reasons: c.architect.goals,
+          isQueenTrade: !c.architect.queensKept
+        };
+      }
+
+      const safePool = zeroLossPool.filter((c) => c === best || c.architect?.kingSafe !== false);
+      safePool.sort((a, b) => {
+        const aSac = a.architect?.plannedSacrifice || null;
+        const bSac = b.architect?.plannedSacrifice || null;
+        if (aSac && !bSac) return -1;
+        if (!aSac && bSac) return 1;
+        if (
+          aSac &&
+          bSac &&
+          Math.abs((a.architect?.netScore || 0) - (b.architect?.netScore || 0)) <= 25 &&
+          aSac.inMoves !== bSac.inMoves
+        ) {
+          return aSac.inMoves - bSac.inMoves;
+        }
+        return (b.architect?.netScore || 0) - (a.architect?.netScore || 0);
+      });
+
+      const topArch = safePool[0] || best;
+      const topSac = topArch.architect?.plannedSacrifice || null;
+      const bestSac = bestPlan.plannedSacrifice || null;
+      const improvesSac = Boolean(topSac && (!bestSac || topSac.inMoves < bestSac.inMoves));
+      const improvesScore = ((topArch.architect?.netScore || 0) - bestPlan.netScore) >= 12;
+      const winner = (topArch.move !== best.move && (improvesSac || improvesScore)) ? topArch : best;
+      architectPlan = winner.architect;
+
+      if (winner.move !== best.move || architectPlan.plannedSacrifice) {
+        setupChosen = winner;
+        plannedSacrifice = architectPlan.plannedSacrifice || null;
+        setupReasons = [...(architectPlan.goals || [])];
+      }
+
+      const lossTag = architectPlan.evalLossCp === 0
+        ? '±0.00'
+        : `-${(architectPlan.evalLossCp / 100).toFixed(2)}`;
+      if (plannedSacrifice) {
+        const zLabel = plannedSacrifice.inMoves === 1 ? 'Zug' : 'Zügen';
+        architectReason = `10-Zug-Plan (${lossTag}): bereitet Opfer ${plannedSacrifice.san}!! in ${plannedSacrifice.inMoves} ${zLabel} vor`;
+      } else if (setupChosen) {
+        architectReason = `10-Zug-Plan (${lossTag}): ${setupReasons.slice(0, 2).join(', ') || 'Schärft die Stellung ohne Verlust'}`;
+      } else {
+        architectReason = `10-Zug-Plan (${lossTag}): ${architectPlan.goals.slice(0, 2).join(', ') || 'Stärkster Zug hält alle Brillant-Optionen offen'}`;
+      }
+    }
+  }
+
+  const allowSetup = !architectMode && !skipSetup && (!isProgress || (best.depth || 0) >= 8);
   if (
     allowSetup &&
     !brilliant &&
@@ -469,6 +847,8 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
   let reason;
   if (brilliant) {
     reason = brilliant.sacrifice.reason || 'Starkes Opfer bei nahezu gleicher Bewertung';
+  } else if (architectReason) {
+    reason = architectReason;
   } else if (setupChosen) {
     if (plannedSacrifice) {
       const zLabel = plannedSacrifice.inMoves === 1 ? 'Zug' : 'Zügen';
@@ -499,6 +879,7 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
     isBrilliantSetup: Boolean(setupChosen),
     plannedSacrifice,
     setupReasons,
+    architectPlan: architectPlan || null,
     score: chosen.score,
     scoreType: chosen.scoreType,
     cp: chosen.cp,

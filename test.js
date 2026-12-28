@@ -13,8 +13,10 @@ import {
   cpToWinProb,
   detectTacticMotif,
   discoverLocalEngines,
+  evaluateLongHorizonPlan,
   evaluateSacrifice,
   fetchOnlineGames,
+  findPlannedSacrificeInPv,
   getBrilliantOrBestMove,
   getRecommendedHardware,
   isSacrifice,
@@ -1571,6 +1573,168 @@ test('HTTP-Server v3.3: Game Review nutzt Default multiPV 2 + skipSetupVerify be
     assert.equal(progress[2].ply.bestAnalysis?.candidates?.length, 2);
     assert.ok(Number.isFinite(done.summary.whiteAccuracy));
     assert.ok(Number.isFinite(done.summary.blackAccuracy));
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v3.4: findPlannedSacrificeInPv erkennt echtes Opfer 6 Züge (12 Halbzüge) im Voraus', () => {
+  const startFen = 'r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/5N2/PPP1BPPP/R1BQ1RK1 w - - 0 1';
+  const longPv = [
+    'c2c3', 'c7c5',
+    'a2a3', 'a7a6',
+    'h2h3', 'b7b6',
+    'c1e3', 'c8b7',
+    'f1e1', 'a8c8',
+    'e2d3', 'c5c4',
+    'd3h7', 'g8h8',
+    'f3g5', 'g7g6',
+    'd1g4'
+  ];
+
+  // Kurzhorizont (Default maxMoves: 3) sieht das Opfer auf Halbzug 12 noch nicht
+  assert.equal(findPlannedSacrificeInPv(startFen, longPv), null);
+
+  // Langhorizont (maxMoves: 10) erkennt d3h7!! genau in 6 Zügen (plyOffset 12)
+  const planned = findPlannedSacrificeInPv(startFen, longPv, { maxMoves: 10 });
+  assert.ok(planned, 'Erwartetes Opfer auf Halbzug 12 wurde nicht gefunden');
+  assert.equal(planned.inMoves, 6);
+  assert.equal(planned.plyOffset, 12);
+  assert.equal(planned.move, 'd3h7');
+  assert.equal(planned.san, 'Bxh7+');
+  assert.equal(planned.lineUci.length, 13);
+  assert.equal(planned.lineSan.length, 13);
+});
+
+test('v3.4: evaluateLongHorizonPlan & architectMode wählt -6 cp Plan mit 6-Zug-Opfer ohne Verlust', () => {
+  const startFen = 'r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/5N2/PPP1BPPP/R1BQ1RK1 w - - 0 1';
+  const longPv = [
+    'c2c3', 'c7c5',
+    'a2a3', 'a7a6',
+    'h2h3', 'b7b6',
+    'c1e3', 'c8b7',
+    'f1e1', 'a8c8',
+    'e2d3', 'c5c4',
+    'd3h7', 'g8h8',
+    'f3g5', 'g7g6',
+    'd1g4'
+  ];
+  const quietBest = makeCand('b2b3', ['b2b3', 'c7c5', 'c2c3', 'a7a6'], { cp: 126, pvIdx: 1 });
+  const archCand = makeCand('c2c3', longPv, { cp: 120, pvIdx: 2 });
+
+  const plan = evaluateLongHorizonPlan(startFen, archCand, quietBest, { maxMoves: 10, maxLossCp: 10 });
+  assert.equal(plan.evalLossCp, 6);
+  assert.equal(plan.zeroLossGuaranteed, true);
+  assert.ok(plan.horizonMoves >= 6);
+  assert.equal(plan.plannedSacrifice?.move, 'd3h7');
+
+  const sel = selectBrilliantOrBest(startFen, [quietBest, archCand], {
+    architectMode: true,
+    architectMaxLossCp: 10,
+    brilliantHunt: true
+  });
+  assert.equal(sel.move, 'c2c3');
+  assert.equal(sel.isBrilliantSetup, true);
+  assert.equal(sel.architectPlan?.zeroLossGuaranteed, true);
+  assert.equal(sel.architectPlan?.evalLossCp, 6);
+  assert.ok(sel.architectPlan?.horizonMoves >= 6);
+  assert.equal(sel.architectPlan?.plannedSacrifice?.inMoves, 6);
+  assert.match(sel.reason, /10-Zug-Plan/);
+});
+
+test('v3.4: architectMode blockiert -18 cp Verlust und unsicheren eigenen König', () => {
+  const startFen = 'r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/5N2/PPP1BPPP/R1BQ1RK1 w - - 0 1';
+  const longPv = [
+    'c2c3', 'c7c5',
+    'a2a3', 'a7a6',
+    'h2h3', 'b7b6',
+    'c1e3', 'c8b7',
+    'f1e1', 'a8c8',
+    'e2d3', 'c5c4',
+    'd3h7', 'g8h8',
+    'f3g5', 'g7g6',
+    'd1g4'
+  ];
+  const quietBest = makeCand('b2b3', ['b2b3', 'c7c5', 'c2c3', 'a7a6'], { cp: 126, pvIdx: 1 });
+  const tooCostlySac = makeCand('c2c3', longPv, { cp: 108, pvIdx: 2 });
+
+  const rejectedLoss = selectBrilliantOrBest(startFen, [quietBest, tooCostlySac], {
+    architectMode: true,
+    architectMaxLossCp: 10,
+    brilliantHunt: true
+  });
+  assert.equal(rejectedLoss.move, 'b2b3');
+  assert.equal(rejectedLoss.architectPlan?.evalLossCp, 0);
+
+  // Prüfe kingSafe Guard direkt über stark erhöhten gegnerischen Angriff auf eigenen König
+  const exposedFen = '2r1q1k1/5ppp/8/8/6b1/5N2/5PPP/R2Q2K1 w - - 0 1';
+  const exposedBest = makeCand('h2h3', ['h2h3', 'g4f3', 'd1f3', 'h7h6'], { cp: 50, pvIdx: 1 });
+  const exposedBad = makeCand('g2g3', ['g2g3', 'e8e4', 'f3g5', 'e4f5', 'h2h4', 'c8c2'], { cp: 48, pvIdx: 2 });
+  const exposedPlan = evaluateLongHorizonPlan(exposedFen, exposedBad, exposedBest, {
+    maxMoves: 10,
+    maxLossCp: 10,
+    baselineOwnDanger: 0
+  });
+  assert.equal(exposedPlan.kingSafe, false);
+  const guarded = selectBrilliantOrBest(exposedFen, [exposedBest, exposedBad], {
+    architectMode: true,
+    architectMaxLossCp: 10,
+    brilliantHunt: true
+  });
+  assert.equal(guarded.move, 'h2h3');
+});
+
+test('HTTP-Server v3.4: analyze-stream architectMode, Cache-Trennung & /api/move style architect', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // 1. SSE ohne architectMode
+    const normalText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.startpos)}&depth=8&multiPV=4&architectMode=false`
+    )).text();
+    const normalDone = JSON.parse(normalText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(normalDone.result?.architectPlan, null);
+
+    // 2. SSE mit architectMode=true -> eigener Cache-Key & architectPlan gesetzt
+    const archText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.startpos)}&depth=8&multiPV=4&architectMode=true`
+    )).text();
+    const archDone = JSON.parse(archText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(Boolean(archDone.result?.fromCache), false);
+    assert.ok(archDone.result?.architectPlan);
+    assert.equal(archDone.result.architectPlan.zeroLossGuaranteed, true);
+
+    // 3. Zweiter Aufruf mit architectMode=true kommt aus Cache
+    const archText2 = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.startpos)}&depth=8&multiPV=4&architectMode=true`
+    )).text();
+    const archDone2 = JSON.parse(archText2.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(archDone2.result?.fromCache, true);
+    assert.ok(archDone2.result?.architectPlan);
+
+    // 4. POST /api/move style=architect (Buchzug & Engine)
+    const bookMove = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.startpos, style: 'architect', useOpeningBook: true })
+    })).json();
+    assert.equal(bookMove.result?.isBook, true);
+
+    const engMove = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.startpos, style: 'architect', useOpeningBook: false, depth: 8, multiPV: 4 })
+    })).json();
+    assert.ok(engMove.result?.architectPlan);
+    assert.equal(engMove.result.architectPlan.zeroLossGuaranteed, true);
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

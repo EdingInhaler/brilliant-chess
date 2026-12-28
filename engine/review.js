@@ -220,7 +220,7 @@ export function pickMoveForStyle(fen, result, { style = 'tal', elo = 1600, rng =
   const candidates = result.candidates;
   const best = candidates[0];
 
-  if (style === 'tal') {
+  if (style === 'tal' || style === 'architect') {
     return result;
   }
 

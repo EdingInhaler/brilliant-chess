@@ -116,7 +116,8 @@ export function startAnalysisStream({ force = false, skipThreatPreFetch = false 
     brilliantToleranceCp: String(s.brilliantToleranceCp),
     brilliantHunt: String(s.brilliantHunt),
     deepVerify: String(s.deepVerify),
-    infinite: String(Boolean(s.infinite))
+    infinite: String(Boolean(s.infinite)),
+    architectMode: String(Boolean(s.architectMode))
   });
   if (uciMoves.length > 0) qs.set('moves', uciMoves.join(','));
 

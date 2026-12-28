@@ -222,8 +222,12 @@ export function createAppServer(options = {}) {
       brilliantToleranceCp: clampInt(src.brilliantToleranceCp, 0, 300, 30),
       brilliantHunt: src.brilliantHunt !== false && src.brilliantHunt !== 'false',
       deepVerify: src.deepVerify !== false && src.deepVerify !== 'false',
-      infinite: src.infinite === true || src.infinite === 'true'
+      infinite: src.infinite === true || src.infinite === 'true',
+      architectMode: src.architectMode === true || src.architectMode === 'true'
     };
+    if (src.architectMaxLossCp !== undefined && src.architectMaxLossCp !== null && src.architectMaxLossCp !== '') {
+      searchOpts.architectMaxLossCp = clampInt(src.architectMaxLossCp, 0, 25, 10);
+    }
     if (typeof src.baseFen === 'string' && src.baseFen.trim()) {
       searchOpts.baseFen = src.baseFen.trim();
     }
@@ -254,10 +258,11 @@ export function createAppServer(options = {}) {
 
     const style = typeof body.style === 'string' ? body.style : 'tal';
     const elo = clampInt(body.elo, 800, 2600, 1600);
+    const reqArchitect = body.architectMode === true || body.architectMode === 'true' || style === 'architect';
 
     // Optionales eingebautes / lokales Eröffnungsbuch für sofortige, abwechslungsreiche Partien
     if (isMove && body.useOpeningBook === true) {
-      const book = pickBookMove(fen, { style });
+      const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style });
       if (book) {
         return sendJson(res, 200, {
           gameOver: false,
@@ -301,12 +306,19 @@ export function createAppServer(options = {}) {
       preempt: isMove ? false : body.preempt !== false,
       signal: ac.signal
     };
+    if (reqArchitect) {
+      searchOpts.architectMode = true;
+      searchOpts.brilliantHunt = true;
+    }
     if (isMove) {
       searchOpts.deepVerify = body.deepVerify !== false;
       searchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 6000);
       searchOpts.fastForcedMove = true;
       searchOpts.smartStop = !searchOpts.movetime;
-      if (style === 'gm' || !searchOpts.brilliantHunt) {
+      if (searchOpts.architectMode) {
+        searchOpts.brilliantHunt = true;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, 5);
+      } else if (style === 'gm' || !searchOpts.brilliantHunt) {
         searchOpts.multiPV = Math.min(searchOpts.multiPV, 2);
       }
     }
@@ -350,9 +362,10 @@ export function createAppServer(options = {}) {
               : null;
             eng.prefetchPosition(pChess.fen(), {
               depth: Math.min(searchOpts.depth, 16),
-              multiPV: Math.min(searchOpts.multiPV, 4),
+              multiPV: searchOpts.architectMode ? Math.max(searchOpts.multiPV, 5) : Math.min(searchOpts.multiPV, 4),
               brilliantHunt: searchOpts.brilliantHunt,
               brilliantToleranceCp: searchOpts.brilliantToleranceCp,
+              architectMode: searchOpts.architectMode,
               baseFen: searchOpts.baseFen,
               uciMoves: nextMoves
             });
@@ -409,6 +422,8 @@ export function createAppServer(options = {}) {
       brilliantHunt: reqUrl.searchParams.get('brilliantHunt'),
       deepVerify: reqUrl.searchParams.get('deepVerify'),
       infinite: reqUrl.searchParams.get('infinite'),
+      architectMode: reqUrl.searchParams.get('architectMode'),
+      architectMaxLossCp: reqUrl.searchParams.get('architectMaxLossCp'),
       baseFen: reqUrl.searchParams.get('baseFen'),
       moves: reqUrl.searchParams.get('moves')
     };
@@ -417,6 +432,10 @@ export function createAppServer(options = {}) {
       preempt: true,
       signal: ac.signal
     };
+    if (searchOpts.architectMode) {
+      searchOpts.brilliantHunt = true;
+      searchOpts.multiPV = Math.max(searchOpts.multiPV, 5);
+    }
 
     try {
       const eng = await ensureEngine();
@@ -444,9 +463,10 @@ export function createAppServer(options = {}) {
               const nextMoves = Array.isArray(searchOpts.uciMoves) ? [...searchOpts.uciMoves, mv] : null;
               eng.prefetchPosition(pChess.fen(), {
                 depth: Math.min(searchOpts.depth, 16),
-                multiPV: Math.min(searchOpts.multiPV, 4),
+                multiPV: searchOpts.architectMode ? Math.max(searchOpts.multiPV, 5) : Math.min(searchOpts.multiPV, 4),
                 brilliantHunt: searchOpts.brilliantHunt,
                 brilliantToleranceCp: searchOpts.brilliantToleranceCp,
+                architectMode: searchOpts.architectMode,
                 baseFen: searchOpts.baseFen,
                 uciMoves: nextMoves
               });
@@ -865,7 +885,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v3.3 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v3.4 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

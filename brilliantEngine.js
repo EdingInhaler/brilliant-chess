@@ -1,4 +1,4 @@
-// Fassade für Brilliant Chess v3.2 (re-exportiert alle modularen Engine-Komponenten)
+// Fassade für Brilliant Chess v3.4 (re-exportiert alle modularen Engine-Komponenten)
 export {
   ATTACKER_ORDER,
   ENGINE_NAME_RE,
@@ -33,6 +33,7 @@ export {
 
 export {
   evaluateBrilliantSetup,
+  evaluateLongHorizonPlan,
   findPlannedSacrificeInPv,
   selectBrilliantOrBest
 } from './engine/setup.js';

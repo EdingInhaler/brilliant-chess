@@ -171,6 +171,7 @@ export const state = {
   threatMove: null,
   engineAutoPlay: false,
   infiniteMode: false,
+  architectMode: false,
   analysisPaused: false,
   useOpeningBook: true,
   muted: false,
@@ -248,6 +249,7 @@ export const el = {
   btnToggleArrows: document.getElementById('btn-toggle-arrows'),
   btnToggleHints: document.getElementById('btn-toggle-hints'),
   btnThreat: document.getElementById('btn-threat'),
+  btnArchitect: document.getElementById('btn-architect'),
   btnNewGame: document.getElementById('btn-new-game'),
   btnUndo: document.getElementById('btn-undo'),
   btnFlip: document.getElementById('btn-flip'),
@@ -261,6 +263,12 @@ export const el = {
   verdictBadge: document.getElementById('verdict-badge'),
   verdictSetupBadge: document.getElementById('verdict-setup-badge'),
   verdictReason: document.getElementById('verdict-reason'),
+  architectPlan: document.getElementById('architect-plan'),
+  architectTitle: document.getElementById('architect-title'),
+  architectLossChip: document.getElementById('architect-loss-chip'),
+  architectHorizonChip: document.getElementById('architect-horizon-chip'),
+  architectGoals: document.getElementById('architect-goals'),
+  architectRoadmap: document.getElementById('architect-roadmap'),
   btnPauseAnalysis: document.getElementById('btn-pause-analysis'),
   btnSaveBrilliant: document.getElementById('btn-save-brilliant'),
   btnApplyBest: document.getElementById('btn-apply-best'),
@@ -414,13 +422,14 @@ export function getSearchSettings() {
     deepVerify: Boolean(el.settingDeepVerify?.checked),
     useOpeningBook: Boolean(el.settingOpeningBook?.checked),
     infinite: Boolean(state.infiniteMode),
+    architectMode: Boolean(state.architectMode),
     style: state.style,
     elo: state.elo
   };
 }
 
 export function makeAnalysisCacheKey(fen, s) {
-  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}`;
+  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}|${s.architectMode ? 1 : 0}`;
 }
 
 export function getCachedAnalysis(key, minDepth = 0) {

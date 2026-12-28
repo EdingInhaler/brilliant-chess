@@ -114,6 +114,7 @@ function persistSettings() {
       ? parseInt(el.settingTolerance.value, 10)
       : 30,
     infiniteMode: Boolean(state.infiniteMode),
+    architectMode: Boolean(state.architectMode),
     useOpeningBook: Boolean(el.settingOpeningBook?.checked),
     brilliantHunt: Boolean(el.settingBrilliantHunt.checked),
     deepVerify: Boolean(el.settingDeepVerify?.checked),
@@ -167,6 +168,13 @@ function restoreSettings() {
     if (typeof s.infiniteMode === 'boolean') {
       state.infiniteMode = s.infiniteMode;
     }
+    if (typeof s.architectMode === 'boolean') {
+      state.architectMode = s.architectMode;
+      if (el.btnArchitect) {
+        el.btnArchitect.classList.toggle('active', s.architectMode);
+        el.btnArchitect.setAttribute('aria-pressed', String(s.architectMode));
+      }
+    }
     if (typeof s.useOpeningBook === 'boolean' && el.settingOpeningBook) {
       state.useOpeningBook = s.useOpeningBook;
       el.settingOpeningBook.checked = s.useOpeningBook;
@@ -187,7 +195,7 @@ function restoreSettings() {
   if (typeof s.brilliantHunt === 'boolean') {
     el.settingBrilliantHunt.checked = s.brilliantHunt;
   }
-  if (['tal', 'gm', 'trap', 'human'].includes(s.style)) {
+  if (['tal', 'architect', 'gm', 'trap', 'human'].includes(s.style)) {
     state.style = s.style;
     el.selectStyle.value = s.style;
   }
@@ -778,6 +786,23 @@ el.btnThreat.addEventListener('click', () => {
   }
 });
 
+if (el.btnArchitect) {
+  el.btnArchitect.addEventListener('click', () => {
+    state.architectMode = !state.architectMode;
+    el.btnArchitect.classList.toggle('active', state.architectMode);
+    el.btnArchitect.setAttribute('aria-pressed', String(state.architectMode));
+    persistSettings();
+    showToast(
+      state.architectMode
+        ? '10-Zug-Brillant-Planer aktiv (Null-Verlust)'
+        : '10-Zug-Brillant-Planer deaktiviert'
+    );
+    if (state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
+      startAnalysisStream({ force: true });
+    }
+  });
+}
+
 if (el.btnPauseAnalysis) {
   el.btnPauseAnalysis.addEventListener('click', () => {
     if (state.streaming) {
@@ -869,6 +894,13 @@ el.btnSideBlack.addEventListener('click', () => {
 el.selectStyle.addEventListener('change', () => {
   state.style = el.selectStyle.value;
   el.eloWrap.hidden = !(state.engineAutoPlay && state.style === 'human');
+  if (state.style === 'architect' && !state.architectMode) {
+    state.architectMode = true;
+    if (el.btnArchitect) {
+      el.btnArchitect.classList.add('active');
+      el.btnArchitect.setAttribute('aria-pressed', 'true');
+    }
+  }
   persistSettings();
 });
 
@@ -1183,6 +1215,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'a') el.btnToggleArrows.click();
   else if (e.key.toLowerCase() === 'e') el.btnToggleEnginePlay.click();
   else if (e.key.toLowerCase() === 'x') el.btnThreat.click();
+  else if (e.key.toLowerCase() === 'l' && state.mode !== 'trainer') el.btnArchitect?.click();
   else if (e.key.toLowerCase() === 'm') el.btnSound.click();
   else if (e.key.toLowerCase() === 'p' && state.mode !== 'trainer') el.btnPauseAnalysis?.click();
   else if (e.code === 'Space' && state.mode !== 'trainer') { e.preventDefault(); el.btnEngineMove.click(); }

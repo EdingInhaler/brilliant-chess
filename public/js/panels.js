@@ -184,6 +184,92 @@ export function renderVerdict() {
   } else {
     el.verdictMotif.hidden = true;
   }
+
+  if (el.architectPlan) {
+    const plan = r.architectPlan;
+    if (!plan) {
+      el.architectPlan.hidden = true;
+      el.architectRoadmap.onmouseenter = null;
+      el.architectRoadmap.onmouseleave = null;
+    } else {
+      el.architectPlan.hidden = false;
+      if (plan.phase === 'sacrifice_ready') {
+        el.architectTitle.textContent = 'Brillantes Opfer bereit!';
+      } else if (plan.plannedSacrifice) {
+        const ps = plan.plannedSacrifice;
+        el.architectTitle.textContent = `Geplantes Opfer: ${formatSanDe(ps.san)}!! in ${ps.inMoves} ${ps.inMoves === 1 ? 'Zug' : 'Zügen'}`;
+      } else {
+        el.architectTitle.textContent = '10-Zug-Aufbauplan (Null-Verlust)';
+      }
+
+      el.architectLossChip.textContent = plan.evalLossCp === 0
+        ? '±0.00 Verlust'
+        : `-${(plan.evalLossCp / 100).toFixed(2)} (${plan.winDropPct}%)`;
+      el.architectHorizonChip.textContent = `Horizont ${plan.horizonMoves}Z`;
+
+      const goalFrag = document.createDocumentFragment();
+      const goals = [...(plan.goals || [])];
+      if (plan.kingSafe && !goals.some((g) => /könig sicher/i.test(g))) {
+        goals.push('Eigener König sicher');
+      }
+      for (const g of goals) {
+        const pill = document.createElement('span');
+        pill.className = 'architect-goal-pill';
+        pill.textContent = g;
+        goalFrag.appendChild(pill);
+      }
+      el.architectGoals.innerHTML = '';
+      el.architectGoals.appendChild(goalFrag);
+
+      const rmFrag = document.createDocumentFragment();
+      const sans = Array.isArray(plan.roadmapSan) ? plan.roadmapSan : [];
+      const sacOffset = plan.plannedSacrifice ? plan.plannedSacrifice.plyOffset : -1;
+      for (let i = 0; i < sans.length; i += 2) {
+        const wrap = document.createElement('span');
+        wrap.className = 'roadmap-step';
+        const num = document.createElement('span');
+        num.textContent = `${Math.floor(i / 2) + 1}. `;
+        wrap.appendChild(num);
+
+        const own = document.createElement('span');
+        const isOwnBril = i === sacOffset;
+        own.className = isOwnBril ? 'roadmap-bril' : 'roadmap-own';
+        own.textContent = `${formatSanDe(sans[i])}${isOwnBril ? '!!' : ''}`;
+        wrap.appendChild(own);
+
+        if (i + 1 < sans.length) {
+          const sp = document.createElement('span');
+          sp.textContent = ' ';
+          const opp = document.createElement('span');
+          const isOppBril = (i + 1) === sacOffset;
+          if (isOppBril) opp.className = 'roadmap-bril';
+          opp.textContent = `${formatSanDe(sans[i + 1])}${isOppBril ? '!!' : ''}`;
+          wrap.append(sp, opp);
+        }
+        rmFrag.appendChild(wrap);
+      }
+      el.architectRoadmap.innerHTML = '';
+      if (sans.length > 0) {
+        el.architectRoadmap.appendChild(rmFrag);
+      } else {
+        const empty = document.createElement('span');
+        empty.textContent = 'Noch keine Folgevariante vorhanden.';
+        el.architectRoadmap.appendChild(empty);
+      }
+
+      const chosenCand = (r.candidates || []).find((c) => c.move === r.move) || (r.candidates || [])[0] || null;
+      el.architectRoadmap.onmouseenter = chosenCand
+        ? () => {
+            state.previewLine = buildPreviewLine(chosenCand, { maxPlies: 6 });
+            renderOverlay();
+          }
+        : null;
+      el.architectRoadmap.onmouseleave = () => {
+        state.previewLine = null;
+        renderOverlay();
+      };
+    }
+  }
 }
 
 export function renderMultiPV() {
@@ -197,8 +283,9 @@ export function renderMultiPV() {
   }
   const frag = document.createDocumentFragment();
   list.forEach((cand, idx) => {
+    const plannedSac = cand.architect?.plannedSacrifice || cand.setup?.plannedSacrifice || null;
     const isRowSetup = !cand.isBrilliantCandidate &&
-      (Boolean(cand.setup?.plannedSacrifice) || (chosenIsSetup && cand.move === chosenMove));
+      (Boolean(plannedSac) || (chosenIsSetup && cand.move === chosenMove));
     const row = document.createElement('div');
     row.className = `pv-row${cand.isBrilliantCandidate ? ' is-brilliant' : isRowSetup ? ' is-setup' : ''}`;
     row.tabIndex = 0;
@@ -215,10 +302,10 @@ export function renderMultiPV() {
       tag.className = 'tag-sac';
       tag.textContent = '!!';
       moveWrap.appendChild(tag);
-    } else if (cand.setup?.plannedSacrifice) {
+    } else if (plannedSac) {
       const tag = document.createElement('span');
       tag.className = 'tag-setup';
-      tag.textContent = '→!!';
+      tag.textContent = `→!! ${plannedSac.inMoves}Z`;
       moveWrap.appendChild(tag);
     } else if (isRowSetup) {
       const tag = document.createElement('span');

@@ -282,14 +282,16 @@ function drawBadge(square, symbol, color = '#1baca6') {
   el.overlayBadges.appendChild(g);
 }
 
-export function buildPreviewLine(cand) {
+export function buildPreviewLine(cand, { maxPlies = null } = {}) {
   const line = [];
-  const planned = cand.setup?.plannedSacrifice || null;
-  const maxPlies = planned ? Math.min(5, planned.plyOffset + 1) : 3;
-  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv.slice(0, maxPlies) : [cand.move];
+  const planned = cand?.architect?.plannedSacrifice || cand?.setup?.plannedSacrifice || null;
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+  const limit = maxPlies
+    ? Math.min(maxPlies, 10)
+    : (planned ? Math.min(6, planned.plyOffset + 1) : 3);
   let clone;
   try { clone = new Chess(state.chess.fen()); } catch { return line; }
-  for (let i = 0; i < pv.length; i++) {
+  for (let i = 0; i < Math.min(pv.length, limit); i++) {
     const uci = pv[i];
     if (!uci || uci.length < 4) break;
     let moved;
@@ -310,6 +312,28 @@ export function buildPreviewLine(cand) {
       isBrilliant: isBrilStep,
       labelPos: i % 2 === 0 ? 0.56 : 0.42
     });
+  }
+  if (planned && planned.plyOffset >= limit && planned.plyOffset < pv.length) {
+    let targetMove = null;
+    for (let i = limit; i <= planned.plyOffset; i++) {
+      const uci = pv[i];
+      if (!uci || uci.length < 4) { targetMove = null; break; }
+      try {
+        targetMove = clone.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+      } catch { targetMove = null; break; }
+      if (!targetMove) break;
+    }
+    if (targetMove) {
+      line.push({
+        from: targetMove.from,
+        to: targetMove.to,
+        label: `Z${planned.inMoves}: ${formatSanDe(planned.san)}!!`,
+        variant: 'brilliant',
+        dashed: true,
+        isBrilliant: true,
+        labelPos: 0.52
+      });
+    }
   }
   return line;
 }

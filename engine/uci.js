@@ -258,8 +258,8 @@ export class BrilliantEngine {
     this._analysisCache.clear();
   }
 
-  _makeCacheKey(fen, { multiPV, selectionOptions, deepVerify, skipSetup }) {
-    return `${fenCorePrefix(fen)}|mpv:${multiPV}|tol:${selectionOptions.brilliantToleranceCp}|hunt:${selectionOptions.brilliantHunt ? 1 : 0}|min:${selectionOptions.minEvalCp}|max:${selectionOptions.maxBestEvalCp}|md:${selectionOptions.maxMateDelay}|dv:${deepVerify ? 1 : 0}|ss:${skipSetup ? 1 : 0}`;
+  _makeCacheKey(fen, { multiPV, selectionOptions, deepVerify, skipSetup, architectMode = false, architectMaxLossCp = 10 }) {
+    return `${fenCorePrefix(fen)}|mpv:${multiPV}|tol:${selectionOptions.brilliantToleranceCp}|hunt:${selectionOptions.brilliantHunt ? 1 : 0}|min:${selectionOptions.minEvalCp}|max:${selectionOptions.maxBestEvalCp}|md:${selectionOptions.maxMateDelay}|dv:${deepVerify ? 1 : 0}|ss:${skipSetup ? 1 : 0}|arch:${architectMode ? 1 : 0}|aml:${architectMode ? architectMaxLossCp : 0}`;
   }
 
   _hasRepeatedPosition(baseFen, uciMoves) {
@@ -532,6 +532,10 @@ export class BrilliantEngine {
     const deepVerify = !infinite && Boolean(options.deepVerify);
     const skipSetup = Boolean(options.skipSetup);
     const skipSetupVerify = Boolean(options.skipSetupVerify);
+    const architectMode = Boolean(options.architectMode);
+    const architectMaxLossCp = Number.isFinite(options.architectMaxLossCp)
+      ? Math.max(0, Math.min(30, Number(options.architectMaxLossCp)))
+      : 10;
     const fastForcedMove = Boolean(options.fastForcedMove) && legalMoves.length === 1;
     const effDepth = fastForcedMove ? Math.min(depth, 8) : depth;
     const effMultiPV = fastForcedMove ? 1 : multiPV;
@@ -570,7 +574,9 @@ export class BrilliantEngine {
         : this.maxBestEvalCp,
       maxMateDelay: Number.isFinite(options.maxMateDelay)
         ? Number(options.maxMateDelay)
-        : this.maxMateDelay
+        : this.maxMateDelay,
+      architectMode,
+      architectMaxLossCp
     };
 
     const hasRepetition = !noCache && !infinite && !reqLimitEnabled && !movetime && !fastForcedMove
@@ -578,15 +584,18 @@ export class BrilliantEngine {
       : false;
     const canUseCache = !infinite && !reqLimitEnabled && !noCache && !movetime && !fastForcedMove && !hasRepetition;
     const cacheKey = canUseCache
-      ? this._makeCacheKey(fen, { multiPV: effMultiPV, selectionOptions, deepVerify: effDeepVerify, skipSetup })
+      ? this._makeCacheKey(fen, { multiPV: effMultiPV, selectionOptions, deepVerify: effDeepVerify, skipSetup, architectMode, architectMaxLossCp })
       : null;
+
+    const isCacheSufficient = (entry) => Boolean(
+      entry &&
+      entry.depth >= effDepth &&
+      (!effDeepVerify || entry.verified || (!entry.isBrilliant && !(!skipSetupVerify && (entry.isBrilliantSetup || architectMode) && entry.move !== entry.bestMove)))
+    );
 
     if (canUseCache) {
       const cached = this._analysisCache.get(cacheKey);
-      const cacheSufficient = cached &&
-        cached.depth >= effDepth &&
-        (!effDeepVerify || cached.verified || (!cached.isBrilliant && !(!skipSetupVerify && cached.isBrilliantSetup && cached.move !== cached.bestMove)));
-      if (cacheSufficient) {
+      if (isCacheSufficient(cached)) {
         if (preempt || (!isPrefetch && this._activeSearch?.isPrefetch)) {
           this._cancelActivePreemptible();
         }
@@ -610,10 +619,7 @@ export class BrilliantEngine {
       }
       if (canUseCache) {
         const cachedInner = this._analysisCache.get(cacheKey);
-        const cacheSufficientInner = cachedInner &&
-          cachedInner.depth >= effDepth &&
-          (!effDeepVerify || cachedInner.verified || (!cachedInner.isBrilliant && !(!skipSetupVerify && cachedInner.isBrilliantSetup && cachedInner.move !== cachedInner.bestMove)));
-        if (cacheSufficientInner) {
+        if (isCacheSufficient(cachedInner)) {
           this._analysisCache.delete(cacheKey);
           this._analysisCache.set(cacheKey, cachedInner);
           const hit = { ...cachedInner, fromCache: true };
@@ -1081,13 +1087,20 @@ export class BrilliantEngine {
         let finalResult = selectBrilliantOrBest(fen, sorted, finalSelectionOpts);
 
         // 2-Stufen Single-PV Deep-Check mit Depth-Guard und dynamischem Zeitbudget
-        const needsVerify = finalResult && (
+        const needsPvExtend = architectMode && effDeepVerify && !skipSetupVerify && (finalResult?.pv?.length || 0) < 14;
+        const needsMoveVerify = finalResult && (
           finalResult.isBrilliant ||
-          (!skipSetupVerify && finalResult.isBrilliantSetup && finalResult.move !== finalResult.bestMove)
+          (!skipSetupVerify && (finalResult.isBrilliantSetup || architectMode) && finalResult.move !== finalResult.bestMove)
         );
+        const needsVerify = finalResult && (needsMoveVerify || needsPvExtend);
         if (effDeepVerify && this.supportsMultiPV && !aborted && needsVerify) {
-          const verifyDepth = Math.min(28, Math.max((finalResult.depth || effDepth) + 2, effDepth + 2));
-          const mainVerifyMs = Math.max(1400, Math.min(4500, verifyDepth * 120));
+          const onlyPvExtend = !needsMoveVerify && needsPvExtend;
+          const verifyDepth = onlyPvExtend
+            ? Math.min(26, Math.max((finalResult.depth || effDepth) + 2, 18))
+            : Math.min(28, Math.max((finalResult.depth || effDepth) + 2, effDepth + 2));
+          const mainVerifyMs = onlyPvExtend
+            ? 1000
+            : Math.max(1400, Math.min(4500, verifyDepth * 120));
           const altVerifyMs = Math.max(1000, Math.min(3500, verifyDepth * 90));
           const patched = sorted.map((c) => ({ ...c }));
           let achievedVerifyDepth = 0;
@@ -1108,7 +1121,7 @@ export class BrilliantEngine {
           const vMove = await runSingleMoveVerify(finalResult.move, verifyDepth, mainVerifyMs);
           applyIfDeepEnough(finalResult.move, vMove);
 
-          if (!aborted) {
+          if (!aborted && !onlyPvExtend) {
             let altMoveToCheck = null;
             if (finalResult.move !== finalResult.bestMove) {
               altMoveToCheck = finalResult.bestMove;
@@ -1177,6 +1190,8 @@ export class BrilliantEngine {
       multiPV: Math.max(1, Number(options.multiPV) || 4),
       brilliantHunt: typeof options.brilliantHunt === 'boolean' ? options.brilliantHunt : this.brilliantHunt,
       brilliantToleranceCp: Number.isFinite(options.brilliantToleranceCp) ? options.brilliantToleranceCp : this.brilliantToleranceCp,
+      architectMode: Boolean(options.architectMode),
+      architectMaxLossCp: Number.isFinite(options.architectMaxLossCp) ? options.architectMaxLossCp : 10,
       deepVerify: Boolean(options.deepVerify),
       softTimeMs: Math.max(200, Number(options.softTimeMs) || 2500),
       preempt: true,

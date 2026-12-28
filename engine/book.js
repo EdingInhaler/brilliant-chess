@@ -64,9 +64,13 @@ export function pickBookMove(fen, { style = 'tal', rng = Math.random, bookPath =
   const map = getBuiltBookIndex().get(fenCorePrefix(fen));
   if (!map || map.size === 0) return null;
 
+  const dubiousGambitEcos = new Set(['C33', 'C21', 'A52', 'B21']);
   const entries = [...map.values()].map((e) => {
     let w = e.weight;
-    if (style === 'tal' || style === 'trap') {
+    if (style === 'architect') {
+      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.25));
+      else if (e.sharp) w *= 3;
+    } else if (style === 'tal' || style === 'trap') {
       if (e.sharp) w *= 3;
     } else if (style === 'gm') {
       if (e.sharp) w = Math.max(1, Math.round(w * 0.6));

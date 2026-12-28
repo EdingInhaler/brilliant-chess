@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v3.3 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v3.4 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -105,6 +105,7 @@
             <button id="btn-toggle-arrows" class="btn btn-secondary btn-xs btn-toggle active" type="button" aria-pressed="true" title="Zugpfeile (A)">Pfeile</button>
             <button id="btn-toggle-hints" class="btn btn-secondary btn-xs btn-toggle active" type="button" aria-pressed="true" title="Live-Vorschläge im Spielmodus">Vorschläge</button>
             <button id="btn-threat" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="Gegnerische Drohung anzeigen (X)">Drohung</button>
+            <button id="btn-architect" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="10-Zug-Brillant-Planer ohne Positionsverlust (L)">10-Zug-Plan</button>
             <button id="btn-new-game" class="btn btn-secondary btn-xs" type="button">Neues Spiel</button>
             <button id="btn-undo" class="btn btn-secondary btn-xs" type="button">Zurück</button>
             <button id="btn-flip" class="btn btn-secondary btn-xs" type="button" title="Brett drehen (F)">Drehen</button>
@@ -156,6 +157,17 @@
           <p id="verdict-reason" class="verdict-reason">
             Spiele frei beide Seiten oder schalte auf „Engine spielt: An“ um.
           </p>
+          <div id="architect-plan" class="architect-plan" hidden>
+            <div class="architect-head">
+              <span id="architect-title" class="architect-title">10-Zug-Brillant-Plan</span>
+              <div class="architect-chips">
+                <span id="architect-loss-chip" class="chip chip-safe">±0.00 Verlust</span>
+                <span id="architect-horizon-chip" class="chip">Horizont 10Z</span>
+              </div>
+            </div>
+            <div id="architect-goals" class="architect-goals"></div>
+            <div id="architect-roadmap" class="architect-roadmap mono" title="Maus drüberfahren für Brett-Vorschau"></div>
+          </div>
         </section>
 
         <!-- Spielen-Steuerung -->
@@ -188,6 +200,7 @@
               <label for="select-style" class="section-label">Spielstil</label>
               <select id="select-style" class="select-compact">
                 <option value="tal">Mikhail Tal (Opfer)</option>
+                <option value="architect">Brillant-Architekt (10 Züge, 0 Verlust)</option>
                 <option value="gm">Großmeister (Objektiv)</option>
                 <option value="trap">Taktik-Falle (Scharf)</option>
                 <option value="human">Mensch (Elo-Regler)</option>
