@@ -8,12 +8,27 @@ import {
   parseUciMove
 } from './utils.js';
 
+const SACRIFICE_CACHE_MAX = 512;
+const SACRIFICE_CACHE = new Map();
+
+function setCachedSacrifice(key, result) {
+  if (SACRIFICE_CACHE.size >= SACRIFICE_CACHE_MAX) {
+    const oldestKey = SACRIFICE_CACHE.keys().next().value;
+    if (oldestKey !== undefined) SACRIFICE_CACHE.delete(oldestKey);
+  }
+  SACRIFICE_CACHE.set(key, result);
+  return { ...result };
+}
+
 /**
  * Legale rekursive Static Exchange Evaluation (SEE) aus Sicht der Seite am Zug.
  * Schließt Umwandlungszüge aus, damit Bauernumwandlungen nicht als Opfer fehlgezählt werden.
  * Sortiert Angreifer nach ATTACKER_ORDER (König zuletzt, da PIECE_VALUES.k === 0).
  */
 export function staticExchangeGainForMover(chess, targetSquare) {
+  if (typeof chess.attackers === 'function' && chess.attackers(targetSquare, chess.turn()).length === 0) {
+    return 0;
+  }
   const captures = chess
     .moves({ verbose: true })
     .filter((m) => m.to === targetSquare && Boolean(m.captured) && !m.promotion);
@@ -59,6 +74,10 @@ function hasSafeEscape(chessBefore, square) {
 
 function evaluateSquareBeforeMove(chessBefore, fen, square) {
   if (chessBefore.inCheck()) return 0;
+  const oppColor = chessBefore.turn() === 'w' ? 'b' : 'w';
+  if (typeof chessBefore.attackers === 'function' && chessBefore.attackers(square, oppColor).length === 0) {
+    return 0;
+  }
   const oppFen = makeOpponentTurnFen(fen);
   if (!oppFen) return 0;
   try {
@@ -186,6 +205,14 @@ export function evaluateSacrifice(fen, pvMoves) {
   const parsedFirst = parseUciMove(pvMoves[0]);
   if (!parsedFirst) return emptyResult;
 
+  const cacheKey = `${fen}|${pvMoves.slice(0, 5).join(',')}`;
+  const cached = SACRIFICE_CACHE.get(cacheKey);
+  if (cached) {
+    SACRIFICE_CACHE.delete(cacheKey);
+    SACRIFICE_CACHE.set(cacheKey, cached);
+    return { ...cached };
+  }
+
   let chessBefore;
   let chessAfterM1;
   try {
@@ -206,7 +233,7 @@ export function evaluateSacrifice(fen, pvMoves) {
 
   // Direktes Matt in 1 ist kein Opfer, sondern das Spielende
   if (chessAfterM1.isCheckmate()) {
-    return emptyResult;
+    return setCachedSacrifice(cacheKey, emptyResult);
   }
 
   const capturedValue = moveObj.captured ? (PIECE_VALUES[moveObj.captured] || 0) : 0;
@@ -237,7 +264,7 @@ export function evaluateSacrifice(fen, pvMoves) {
 
     if (!immediateFullRecovery) {
       const netRisk = Math.max(netRiskOnTo, pvSacOnTo ? pvSacOnTo.pvNetLoss : 0);
-      return {
+      return setCachedSacrifice(cacheKey, {
         isSacrifice: true,
         accepted,
         sacrificedPiece: pieceType,
@@ -246,12 +273,14 @@ export function evaluateSacrifice(fen, pvMoves) {
         reason: accepted
           ? `${pieceName} auf ${moveObj.to} geopfert (angenommen, Risiko ~${netRisk} Bauern)`
           : `${pieceName} auf ${moveObj.to} angeboten (abgelehnt, Risiko ~${netRisk} Bauern)`
-      };
+      });
     }
   }
 
   // Prüfung 2: Andere eigene Figur (Wert >= 3) wird neu entblößt oder trotz Fluchtfeld stehen gelassen
   const board = chessAfterM1.board();
+  const oppColor = chessAfterM1.turn();
+  const hasAttackersFn = typeof chessAfterM1.attackers === 'function';
   let bestExposure = null;
 
   for (const row of board) {
@@ -259,6 +288,7 @@ export function evaluateSacrifice(fen, pvMoves) {
       if (!sq || sq.color !== myColor) continue;
       if (sq.square === moveObj.to) continue;
       if ((PIECE_VALUES[sq.type] || 0) < 3) continue;
+      if (hasAttackersFn && chessAfterM1.attackers(sq.square, oppColor).length === 0) continue;
 
       const seeAfter = staticExchangeGainForMover(chessAfterM1, sq.square);
       const netRisk = seeAfter - capturedValue - promotionGain;
@@ -343,7 +373,7 @@ export function evaluateSacrifice(fen, pvMoves) {
     }
   }
 
-  return bestExposure || emptyResult;
+  return setCachedSacrifice(cacheKey, bestExposure || emptyResult);
 }
 
 /**

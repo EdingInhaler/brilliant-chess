@@ -30,7 +30,7 @@ export const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/i;
 export function getRecommendedHardware() {
   const cpuCount = Math.max(1, (os.cpus() || []).length || 1);
   const totalMemMb = Math.max(512, Math.round(os.totalmem() / (1024 * 1024)));
-  const threads = Math.max(1, Math.min(16, cpuCount >= 4 ? cpuCount - 2 : cpuCount));
+  const threads = Math.max(1, Math.min(16, cpuCount >= 4 ? cpuCount - 1 : cpuCount));
   const hash = totalMemMb >= 16000 ? 512 : totalMemMb >= 8000 ? 256 : 128;
   return { cpuCount, totalMemMb, threads, hash };
 }

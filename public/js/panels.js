@@ -143,8 +143,11 @@ export function renderVerdict() {
   el.verdictDepth.textContent = depthText;
   el.verdictVerified.hidden = !r.verified;
   const telText = formatTelemetry(r.telemetry);
-  if (telText) {
-    el.verdictNps.textContent = telText;
+  const npsText = r.fromCache
+    ? (telText ? `⚡ Cache · ${telText}` : '⚡ Cache')
+    : telText;
+  if (npsText) {
+    el.verdictNps.textContent = npsText;
     el.verdictNps.hidden = false;
   } else {
     el.verdictNps.hidden = true;

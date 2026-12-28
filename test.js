@@ -1468,6 +1468,115 @@ test('HTTP-Server v3.2: /api/import/games und /js/onlineImport.js funktionieren'
   }
 });
 
+test('v3.3: evaluateSacrifice Memoisierung liefert identische Ergebnisse in < 150 ms', () => {
+  const pv = ['d3h7', 'g8h8', 'f3g5', 'g7g6', 'd1g4'];
+  const first = evaluateSacrifice(FENS.greekGiftDeclined, pv);
+  assert.equal(first.isSacrifice, true);
+  const t0 = Date.now();
+  let last = null;
+  for (let i = 0; i < 200; i++) {
+    last = evaluateSacrifice(FENS.greekGiftDeclined, pv);
+  }
+  const elapsed = Date.now() - t0;
+  assert.deepEqual(last, first);
+  assert.ok(elapsed < 150, `Erwartet < 150 ms, erhalten ${elapsed} ms`);
+});
+
+test('v3.3: BrilliantEngine Analyse-Cache liefert fromCache und wird bei configure() geleert', async () => {
+  const engine = new BrilliantEngine({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    hash: 64
+  });
+  try {
+    const r1 = await engine.analyze(FENS.startpos, { depth: 8, multiPV: 4 });
+    assert.equal(Boolean(r1.fromCache), false);
+    const r2 = await engine.analyze(FENS.startpos, { depth: 8, multiPV: 4 });
+    assert.equal(r2.fromCache, true);
+    assert.equal(r2.move, r1.move);
+    assert.equal(r2.scoreWhite, r1.scoreWhite);
+
+    await engine.configure({ hash: 128 });
+    const r3 = await engine.analyze(FENS.startpos, { depth: 8, multiPV: 4 });
+    assert.equal(Boolean(r3.fromCache), false);
+    assert.equal(r3.move, r1.move);
+  } finally {
+    await engine.close();
+  }
+});
+
+test('v3.3: fastForcedMove und Forced-Mate Early-Stop beenden Suche vor Tiefe 20', async () => {
+  const forcedFen = '8/8/8/8/8/6k1/7r/7K w - - 0 1';
+  const engine = new BrilliantEngine({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI, '--stream-delay', '15'],
+    defaultDepth: 20,
+    defaultMultiPV: 5
+  });
+  try {
+    const forced = await engine.analyze(forcedFen, {
+      depth: 20,
+      multiPV: 4,
+      fastForcedMove: true
+    });
+    assert.equal(forced.move, 'h1g1');
+    assert.ok(forced.depth <= 8);
+    assert.equal(forced.candidates.length, 1);
+
+    const mate = await engine.analyze(FENS.smotheredMate, {
+      depth: 20,
+      multiPV: 5
+    });
+    assert.equal(mate.move, 'd5g8');
+    assert.equal(mate.isBrilliant, true);
+    assert.ok(mate.depth < 20, `Erwartet Early-Stop < 20, erhalten Tiefe ${mate.depth}`);
+  } finally {
+    await engine.close();
+  }
+});
+
+test('HTTP-Server v3.3: Game Review nutzt Default multiPV 2 + skipSetupVerify bei voller Genauigkeit', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const c = new Chess(FENS.startpos);
+    const fens = [c.fen()];
+    const moves = [];
+    for (const uci of ['e2e4', 'e7e5', 'a2a3']) {
+      const m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) });
+      moves.push(m.from + m.to);
+      fens.push(c.fen());
+    }
+    const revText = await (await fetch(`${baseUrl}/api/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fens, moves, depth: 8 })
+    })).text();
+    const lines = revText.trim().split('\n').map((l) => JSON.parse(l));
+    const progress = lines.filter((l) => l.type === 'progress');
+    const done = lines.find((l) => l.type === 'done');
+    assert.equal(progress[0].ply.classification.type, 'book');
+    assert.equal(progress[1].ply.classification.type, 'book');
+    assert.notEqual(progress[2].ply.classification.type, 'book');
+    assert.equal(progress[2].ply.bestAnalysis?.isBrilliantSetup, false);
+    assert.equal(progress[2].ply.bestAnalysis?.candidates?.length, 2);
+    assert.ok(Number.isFinite(done.summary.whiteAccuracy));
+    assert.ok(Number.isFinite(done.summary.blackAccuracy));
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
 // Optionaler Integrationstest mit echter nativer Reckless-Binary
 const nativeBinaryCandidate = resolveEnginePath();
 const isRunnableOnThisPlatform =

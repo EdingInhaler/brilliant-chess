@@ -374,7 +374,7 @@ rl.on('line', (raw) => {
       return;
     }
 
-    const depths = [...new Set([2, 4, 8, targetDepth].filter((d) => d <= targetDepth))].sort((a, b) => a - b);
+    const depths = [...new Set([2, 4, 8, 12, targetDepth].filter((d) => d <= targetDepth))].sort((a, b) => a - b);
     if (depths.length === 0) depths.push(targetDepth);
 
     if (streamDelayMs <= 0) {

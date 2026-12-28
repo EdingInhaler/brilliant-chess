@@ -75,6 +75,20 @@ function renderAll(animateMove = null) {
   updateStatusPill();
 }
 
+let _progressRaf = 0;
+function renderProgress() {
+  if (_progressRaf) return;
+  _progressRaf = requestAnimationFrame(() => {
+    _progressRaf = 0;
+    renderEvalBar();
+    renderVerdict();
+    renderMultiPV();
+    renderOverlay();
+    renderEvalChart();
+    updateStatusPill();
+  });
+}
+
 function syncStrengthPresetButtons() {
   const d = parseInt(el.settingDepth.value, 10) || 20;
   const m = parseInt(el.settingMultiPV.value, 10) || 4;
@@ -490,21 +504,21 @@ async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
   renderAll();
   persistGameState();
 
-  try {
-    await fetch('/api/new-game', { method: 'POST' });
-    await fetchStatus();
-  } catch { /* ignore */ }
-
-  if (state.chess.isGameOver()) return;
-  if (state.mode === 'play') {
-    if (state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
-      requestEngineMove();
-    } else if (state.showHintArrows) {
-      startAnalysisStream();
-    }
-  } else if (state.mode === 'analyze') {
-    startAnalysisStream();
-  }
+  const reqId = state.requestId;
+  fetch('/api/new-game', { method: 'POST' })
+    .catch(() => {})
+    .finally(() => {
+      if (reqId !== state.requestId || state.chess.isGameOver()) return;
+      if (state.mode === 'play') {
+        if (state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
+          requestEngineMove();
+        } else if (state.showHintArrows) {
+          startAnalysisStream();
+        }
+      } else if (state.mode === 'analyze') {
+        startAnalysisStream();
+      }
+    });
 }
 
 function setMode(mode) {
@@ -607,6 +621,7 @@ setEditorCallbacks({
 setTrainerCallbacks({ renderAll, stopStream: stopAnalysisStream });
 setEngineCallbacks({
   renderAll,
+  renderProgress,
   renderOverlay,
   updateStatusPill,
   renderEvalChart,

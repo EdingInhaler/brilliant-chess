@@ -13,6 +13,7 @@ import { getClockRemainingMs } from './clock.js';
 
 let cbs = {
   renderAll: () => {},
+  renderProgress: () => {},
   renderOverlay: () => {},
   updateStatusPill: () => {},
   renderEvalChart: () => {},
@@ -80,7 +81,7 @@ export function startAnalysisStream({ force = false, skipThreatPreFetch = false 
     const cached = getCachedAnalysis(cacheKey, s.depth);
     if (cached) {
       stopAnalysisStream();
-      state.analysis = cached;
+      state.analysis = { ...cached, fromCache: true };
       const ev = {
         scoreType: cached.scoreType,
         scoreWhite: cached.scoreWhite,
@@ -150,8 +151,10 @@ export function startAnalysisStream({ force = false, skipThreatPreFetch = false 
       es.close();
       if (state.eventSource === es) state.eventSource = null;
       state.streaming = false;
+      cbs.renderAll();
+    } else {
+      cbs.renderProgress();
     }
-    cbs.renderAll();
   };
 
   es.addEventListener('progress', (e) => {
@@ -266,8 +269,8 @@ export async function runGameReview() {
   const fens = [state.baseFen, ...state.moves.map((m) => m.fenAfter)];
   const moves = state.moves.map((m) => m.uci);
   const s = getSearchSettings();
-  const reviewDepth = Math.max(14, Math.min(20, s.depth));
-  const reviewMultiPV = Math.max(4, s.multiPV);
+  const reviewDepth = Math.max(14, Math.min(18, s.depth));
+  const reviewMultiPV = 2;
   const ac = new AbortController();
   state.reviewAbort = ac;
 

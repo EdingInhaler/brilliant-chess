@@ -1,9 +1,11 @@
 import { spawn } from 'child_process';
 import { Chess } from 'chess.js';
 import {
+  START_FEN,
   buildPositionCommand,
   compareCandidates,
   createAbortError,
+  fenCorePrefix,
   getRecommendedHardware,
   makeOpponentTurnFen,
   parseInfoLine,
@@ -241,6 +243,8 @@ export class BrilliantEngine {
     this._closed = false;
     this._preemptGen = 0;
     this._activeSearch = null;
+    this._analysisCache = new Map();
+    this._analysisCacheMax = 200;
 
     this.engineName = null;
     this.supportsMultiPV = false;
@@ -248,6 +252,37 @@ export class BrilliantEngine {
     this.supportsLimitStrength = false;
     this.supportsSyzygy = false;
     this.uciOptions = new Map();
+  }
+
+  clearCache() {
+    this._analysisCache.clear();
+  }
+
+  _makeCacheKey(fen, { multiPV, selectionOptions, deepVerify, skipSetup }) {
+    return `${fenCorePrefix(fen)}|mpv:${multiPV}|tol:${selectionOptions.brilliantToleranceCp}|hunt:${selectionOptions.brilliantHunt ? 1 : 0}|min:${selectionOptions.minEvalCp}|max:${selectionOptions.maxBestEvalCp}|md:${selectionOptions.maxMateDelay}|dv:${deepVerify ? 1 : 0}|ss:${skipSetup ? 1 : 0}`;
+  }
+
+  _hasRepeatedPosition(baseFen, uciMoves) {
+    if (!Array.isArray(uciMoves) || uciMoves.length < 4) return false;
+    try {
+      const replay = new Chess(baseFen || START_FEN);
+      const seen = new Set([fenCorePrefix(replay.fen())]);
+      for (const uci of uciMoves) {
+        if (typeof uci !== 'string' || uci.length < 4) return false;
+        const m = replay.move({
+          from: uci.slice(0, 2),
+          to: uci.slice(2, 4),
+          ...(uci[4] ? { promotion: uci[4] } : {})
+        });
+        if (!m) return false;
+        const key = fenCorePrefix(replay.fen());
+        if (seen.has(key)) return true;
+        seen.add(key);
+      }
+      return false;
+    } catch {
+      return false;
+    }
   }
 
   _clampOption(name, value) {
@@ -409,6 +444,7 @@ export class BrilliantEngine {
         syzygyChanged = true;
       }
       if (changed && this._session && this._session.isAlive()) {
+        this.clearCache();
         const session = this._session;
         session.clearPending();
         const readyOk = session.waitFor((line) => line === 'readyok', {
@@ -421,6 +457,8 @@ export class BrilliantEngine {
         }
         session.send('isready');
         await readyOk;
+      } else if (changed) {
+        this.clearCache();
       }
       const out = { threads: this.threads, hash: this.hash };
       if (syzygyPath !== undefined) out.syzygyPath = this.syzygyPath;
@@ -434,6 +472,7 @@ export class BrilliantEngine {
     }
     this._cancelActivePreemptible();
     return this._enqueue(async () => {
+      this.clearCache();
       this.enginePath = newEnginePath;
       this.engineArgs = [];
       if (this._session) {
@@ -491,6 +530,16 @@ export class BrilliantEngine {
       ? Math.max(100, Number(options.softTimeMs))
       : null;
     const deepVerify = !infinite && Boolean(options.deepVerify);
+    const skipSetup = Boolean(options.skipSetup);
+    const skipSetupVerify = Boolean(options.skipSetupVerify);
+    const fastForcedMove = Boolean(options.fastForcedMove) && legalMoves.length === 1;
+    const effDepth = fastForcedMove ? Math.min(depth, 8) : depth;
+    const effMultiPV = fastForcedMove ? 1 : multiPV;
+    const effDeepVerify = fastForcedMove ? false : deepVerify;
+    const effSoftTimeMs = fastForcedMove ? 250 : softTimeMs;
+    const smartStop = Boolean(options.smartStop) && Boolean(effSoftTimeMs);
+    const isPrefetch = Boolean(options.isPrefetch);
+    const noCache = Boolean(options.noCache);
     const baseFen = options.baseFen || null;
     const uciMoves = Array.isArray(options.uciMoves) ? options.uciMoves : null;
     const preempt = Boolean(options.preempt);
@@ -508,8 +557,6 @@ export class BrilliantEngine {
       throw createAbortError();
     }
 
-    const myGen = preempt ? this._cancelActivePreemptible() : this._preemptGen;
-
     const selectionOptions = {
       brilliantHunt: typeof options.brilliantHunt === 'boolean'
         ? options.brilliantHunt
@@ -526,9 +573,55 @@ export class BrilliantEngine {
         : this.maxMateDelay
     };
 
+    const hasRepetition = !noCache && !infinite && !reqLimitEnabled && !movetime && !fastForcedMove
+      ? this._hasRepeatedPosition(baseFen, uciMoves)
+      : false;
+    const canUseCache = !infinite && !reqLimitEnabled && !noCache && !movetime && !fastForcedMove && !hasRepetition;
+    const cacheKey = canUseCache
+      ? this._makeCacheKey(fen, { multiPV: effMultiPV, selectionOptions, deepVerify: effDeepVerify, skipSetup })
+      : null;
+
+    if (canUseCache) {
+      const cached = this._analysisCache.get(cacheKey);
+      const cacheSufficient = cached &&
+        cached.depth >= effDepth &&
+        (!effDeepVerify || cached.verified || (!cached.isBrilliant && !(!skipSetupVerify && cached.isBrilliantSetup && cached.move !== cached.bestMove)));
+      if (cacheSufficient) {
+        if (preempt || (!isPrefetch && this._activeSearch?.isPrefetch)) {
+          this._cancelActivePreemptible();
+        }
+        this._analysisCache.delete(cacheKey);
+        this._analysisCache.set(cacheKey, cached);
+        const hit = { ...cached, fromCache: true };
+        if (onProgress) {
+          try { onProgress(hit); } catch { /* ignore */ }
+        }
+        return hit;
+      }
+    }
+
+    const myGen = (preempt || (!isPrefetch && this._activeSearch?.isPrefetch))
+      ? this._cancelActivePreemptible()
+      : this._preemptGen;
+
     return this._enqueue(async () => {
-      if ((preempt && myGen !== this._preemptGen) || signal?.aborted) {
+      if (((preempt || isPrefetch) && myGen !== this._preemptGen) || signal?.aborted) {
         throw createAbortError();
+      }
+      if (canUseCache) {
+        const cachedInner = this._analysisCache.get(cacheKey);
+        const cacheSufficientInner = cachedInner &&
+          cachedInner.depth >= effDepth &&
+          (!effDeepVerify || cachedInner.verified || (!cachedInner.isBrilliant && !(!skipSetupVerify && cachedInner.isBrilliantSetup && cachedInner.move !== cachedInner.bestMove)));
+        if (cacheSufficientInner) {
+          this._analysisCache.delete(cacheKey);
+          this._analysisCache.set(cacheKey, cachedInner);
+          const hit = { ...cachedInner, fromCache: true };
+          if (onProgress) {
+            try { onProgress(hit); } catch { /* ignore */ }
+          }
+          return hit;
+        }
       }
 
       await this.init();
@@ -572,7 +665,7 @@ export class BrilliantEngine {
       };
 
       let strengthWasEnabled = false;
-      await setMultiPV(multiPV);
+      await setMultiPV(effMultiPV);
       if (reqLimitEnabled && this.supportsLimitStrength) {
         strengthWasEnabled = await setStrengthLimit(true, reqLimitElo);
       } else if (this._currentLimitStrength) {
@@ -584,7 +677,7 @@ export class BrilliantEngine {
         ? 'go infinite'
         : movetime
           ? `go movetime ${movetime}`
-          : `go depth ${depth}`;
+          : `go depth ${effDepth}`;
       let sorted = [];
       let aborted = false;
       let stopSent = false;
@@ -637,7 +730,8 @@ export class BrilliantEngine {
 
       this._activeSearch = {
         gen: myGen,
-        preemptible: preempt,
+        preemptible: preempt || isPrefetch,
+        isPrefetch,
         cancel: sendStopOnce
       };
 
@@ -708,9 +802,17 @@ export class BrilliantEngine {
       try {
         if (this.supportsMultiPV) {
           const byDepth = new Map();
-          const targetCount = Math.min(multiPV, legalMoves.length);
-          const minProgressDepth = infinite ? 2 : (depth <= 6 ? 2 : 4);
+          const targetCount = Math.min(effMultiPV, legalMoves.length);
+          const minProgressDepth = infinite ? 2 : (effDepth <= 6 ? 2 : 3);
+          const searchStartMs = Date.now();
           let lastEmittedDepth = 0;
+          let lastEmitMs = 0;
+          let earlyStopSent = false;
+          let lastCompletedDepth = 0;
+          let lastTopMove = null;
+          let lastTopScore = null;
+          let stableDepths = 0;
+          let lastStableKind = null;
 
           const armSoftTimer = (ms) => {
             clearSoftTimer();
@@ -745,18 +847,80 @@ export class BrilliantEngine {
                 }
                 pvMap.set(parsed.pvIdx, parsed);
 
+                if (pvMap.size < targetCount) return;
+
+                let sortedEntries = null;
+                const getEntries = () => {
+                  if (!sortedEntries) {
+                    sortedEntries = [...pvMap.values()].sort(compareCandidates);
+                  }
+                  return sortedEntries;
+                };
+
+                // Early-Stop: erzwungenes Matt (<=5) oder stabile Top-Linie bei smartStop
+                if (!infinite && !movetime && !earlyStopSent && parsed.depth > lastCompletedDepth) {
+                  lastCompletedDepth = parsed.depth;
+                  const entries = getEntries();
+                  const top = entries[0];
+                  if (
+                    effDepth > 12 &&
+                    top &&
+                    top.scoreType === 'mate' &&
+                    top.mateIn > 0 &&
+                    top.mateIn <= 5 &&
+                    parsed.depth >= Math.max(12, top.mateIn * 2 + 6)
+                  ) {
+                    earlyStopSent = true;
+                    session.send('stop');
+                  } else if (smartStop && top) {
+                    const topScore = top.scoreType === 'cp' ? (top.cp ?? top.score ?? 0) : null;
+                    const scoreStable = lastTopScore !== null && topScore !== null && Math.abs(topScore - lastTopScore) < 15;
+                    if (top.move === lastTopMove && scoreStable) {
+                      stableDepths += 1;
+                    } else {
+                      stableDepths = 1;
+                    }
+                    lastTopMove = top.move;
+                    lastTopScore = topScore;
+
+                    let flip = false;
+                    if (parsed.depth >= Math.min(effDepth, 16) - 4) {
+                      try {
+                        const checkRes = selectBrilliantOrBest(fen, entries, { ...selectionOptions, isProgress: true, skipSetup });
+                        const curKind = checkRes
+                          ? `${checkRes.move}|${checkRes.isBrilliant ? 1 : 0}|${checkRes.isBrilliantSetup ? 1 : 0}`
+                          : '';
+                        if (lastStableKind !== null && curKind !== lastStableKind) flip = true;
+                        lastStableKind = curKind;
+                      } catch { /* ignore */ }
+                    }
+                    if (flip) stableDepths = 1;
+                    if (
+                      !flip &&
+                      parsed.depth >= Math.min(effDepth, 16) &&
+                      (Date.now() - searchStartMs) >= 1400 &&
+                      stableDepths >= 4
+                    ) {
+                      earlyStopSent = true;
+                      session.send('stop');
+                    }
+                  }
+                }
+
+                const now = Date.now();
                 if (
                   onProgress &&
                   parsed.depth >= minProgressDepth &&
                   parsed.depth > lastEmittedDepth &&
-                  pvMap.size >= targetCount
+                  (lastEmittedDepth === 0 || (now - lastEmitMs) >= 30 || parsed.depth >= effDepth - 1)
                 ) {
                   lastEmittedDepth = parsed.depth;
+                  lastEmitMs = now;
                   try {
                     const partial = selectBrilliantOrBest(
                       fen,
-                      [...pvMap.values()].sort(compareCandidates),
-                      selectionOptions
+                      getEntries(),
+                      { ...selectionOptions, isProgress: true, skipSetup }
                     );
                     if (partial) {
                       onProgress({ ...partial, telemetry: { ...telemetry } });
@@ -771,8 +935,8 @@ export class BrilliantEngine {
 
           session.send(posCmd);
           session.send(goCmd);
-          if (softTimeMs) {
-            armSoftTimer(softTimeMs);
+          if (effSoftTimeMs) {
+            armSoftTimer(effSoftTimeMs);
           }
 
           let bestLine = null;
@@ -808,7 +972,7 @@ export class BrilliantEngine {
             return null;
           }
 
-          sorted = selectBestDepthCandidates(byDepth, bestMove, multiPV, legalMoves.length);
+          sorted = selectBestDepthCandidates(byDepth, bestMove, effMultiPV, legalMoves.length);
           if (sorted.length === 0 && bestMove && bestMove !== '(none)') {
             sorted = [{
               pvIdx: 1,
@@ -826,7 +990,7 @@ export class BrilliantEngine {
           let remainingMoves = legalMoves.map(toUci);
           const found = [];
 
-          for (let i = 0; i < multiPV && remainingMoves.length > 0; i++) {
+          for (let i = 0; i < effMultiPV && remainingMoves.length > 0; i++) {
             if (aborted) throw createAbortError();
 
             let lastInfo = null;
@@ -889,7 +1053,11 @@ export class BrilliantEngine {
 
             if (onProgress && found.length > 0) {
               try {
-                const partial = selectBrilliantOrBest(fen, [...found].sort(compareCandidates), selectionOptions);
+                const partial = selectBrilliantOrBest(
+                  fen,
+                  [...found].sort(compareCandidates),
+                  { ...selectionOptions, isProgress: true, skipSetup }
+                );
                 if (partial) onProgress({ ...partial, telemetry: { ...telemetry } });
               } catch {
                 // ignore
@@ -909,19 +1077,18 @@ export class BrilliantEngine {
           sorted = found.sort(compareCandidates);
         }
 
-        let finalResult = selectBrilliantOrBest(fen, sorted, selectionOptions);
+        const finalSelectionOpts = { ...selectionOptions, skipSetup };
+        let finalResult = selectBrilliantOrBest(fen, sorted, finalSelectionOpts);
 
         // 2-Stufen Single-PV Deep-Check mit Depth-Guard und dynamischem Zeitbudget
-        if (
-          deepVerify &&
-          this.supportsMultiPV &&
-          !aborted &&
-          finalResult &&
-          (finalResult.isBrilliant || (finalResult.isBrilliantSetup && finalResult.move !== finalResult.bestMove))
-        ) {
-          const verifyDepth = Math.min(28, Math.max((finalResult.depth || depth) + 3, depth + 2));
-          const mainVerifyMs = Math.max(2200, Math.min(8000, verifyDepth * 150));
-          const altVerifyMs = Math.max(1800, Math.min(6000, verifyDepth * 120));
+        const needsVerify = finalResult && (
+          finalResult.isBrilliant ||
+          (!skipSetupVerify && finalResult.isBrilliantSetup && finalResult.move !== finalResult.bestMove)
+        );
+        if (effDeepVerify && this.supportsMultiPV && !aborted && needsVerify) {
+          const verifyDepth = Math.min(28, Math.max((finalResult.depth || effDepth) + 2, effDepth + 2));
+          const mainVerifyMs = Math.max(1400, Math.min(4500, verifyDepth * 120));
+          const altVerifyMs = Math.max(1000, Math.min(3500, verifyDepth * 90));
           const patched = sorted.map((c) => ({ ...c }));
           let achievedVerifyDepth = 0;
 
@@ -955,7 +1122,7 @@ export class BrilliantEngine {
           }
 
           if (!aborted && achievedVerifyDepth > 0) {
-            const verifiedRes = selectBrilliantOrBest(fen, patched, selectionOptions);
+            const verifiedRes = selectBrilliantOrBest(fen, patched, finalSelectionOpts);
             if (verifiedRes) {
               finalResult = {
                 ...verifiedRes,
@@ -972,6 +1139,15 @@ export class BrilliantEngine {
             nativeEloActive: strengthWasEnabled,
             telemetry: { ...telemetry }
           };
+          if (canUseCache && !aborted && finalResult.depth >= 1) {
+            const toCache = { ...finalResult };
+            delete toCache.fromCache;
+            if (this._analysisCache.size >= this._analysisCacheMax) {
+              const oldestKey = this._analysisCache.keys().next().value;
+              if (oldestKey !== undefined) this._analysisCache.delete(oldestKey);
+            }
+            this._analysisCache.set(cacheKey, toCache);
+          }
         }
         return finalResult;
       } finally {
@@ -992,6 +1168,22 @@ export class BrilliantEngine {
         }
       }
     });
+  }
+
+  prefetchPosition(fen, options = {}) {
+    if (this._closed || this._activeSearch) return Promise.resolve(null);
+    return this.analyze(fen, {
+      depth: Math.max(1, Number(options.depth) || 14),
+      multiPV: Math.max(1, Number(options.multiPV) || 4),
+      brilliantHunt: typeof options.brilliantHunt === 'boolean' ? options.brilliantHunt : this.brilliantHunt,
+      brilliantToleranceCp: Number.isFinite(options.brilliantToleranceCp) ? options.brilliantToleranceCp : this.brilliantToleranceCp,
+      deepVerify: Boolean(options.deepVerify),
+      softTimeMs: Math.max(200, Number(options.softTimeMs) || 2500),
+      preempt: true,
+      isPrefetch: true,
+      baseFen: options.baseFen || null,
+      uciMoves: Array.isArray(options.uciMoves) ? options.uciMoves : null
+    }).catch(() => null);
   }
 
   async analyze(fen, options = {}) {

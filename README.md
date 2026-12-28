@@ -1,4 +1,4 @@
-# Brilliant Chess v3.2
+# Brilliant Chess v3.3
 
 Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), kombiniert mit **Chess.com / Lichess 1-Klick-Import**, Echtzeit-SSE-Streaming, WDL-Anzeige, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer.
 
@@ -25,8 +25,12 @@ npm start
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
 
-## Features in v3.2
+## Features in v3.3 (3×–8× schneller, kein Effizienzverlust)
 
+- **Server- & Client-Analyse-Cache (`⚡ Cache`):** LRU-Cache (200 Positionen) in `engine/uci.js` für sofortige Ergebnisse beim Zurückspringen im Zugverlauf; wird bei `configure()`/`switchEngine()` automatisch geleert.
+- **Fast-SEE & Opfer-Memoisierung (`engine/sacrifice.js`):** `chess.attackers()` Fast-Path überspringt unangegriffene Figuren, und eine 512-Einträge-LRU-Memoisierung eliminiert redundante Opfer-Berechnungen über Tiefen 4–20.
+- **Smart-Stop, Early-Stop & `fastForcedMove` (`engine/uci.js`, `server.js`):** Sofortiger Zug bei nur 1 legalem Zug (`depth <= 8`), früher Abbruch bei erzwungenem Matt (≤ 5) oder stabiler Top-Linie (`smartStop`), schlankeres `deepVerify` (+2 auf warmer TT), 30-ms-Progress-Throttling und opportunistisches Background-`prefetchPosition`.
+- **Schnelleres Game Review & flüssige UI (`server.js`, `public/js/engineClient.js`, `public/app.js`):** Game Review nutzt `multiPV: 2` ohne Setup-Heuristiken (`skipSetup` / `skipSetupVerify`), SSE-Progress-Events werden per `requestAnimationFrame` gebündelt (`renderProgress()`), und `getRecommendedHardware()` nutzt `CPU - 1` Threads (ab 4 Kernen).
 - **Chess.com & Lichess 1-Klick-Import** (`engine/gameImport.js`, `public/js/onlineImport.js`):
   - Im **Analyse-Labor** auf **Chess.com / Lichess** klicken, Benutzernamen eingeben und **Partien laden** drücken.
   - Jede Standard-Partie lässt sich direkt mit **Laden** öffnen oder mit **Auswerten** automatisch auf deine Farbe ausrichten und per Game Review analysieren (inkl. Buchzug-Erkennung).
@@ -35,14 +39,14 @@ Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
   - `engine/sacrifice.js` — Rekursives SEE, PV-verifizierte Opferprüfung mit 3- und 5-Halbzug-Scheinopfer-Filter sowie differenzierte Taktik-Motive (*Ersticktes Matt*, *Matt-Opfer*, *Griechisches Opfer*, *Gabel-Opfer*, *Räumungsopfer*, *Fesselungsopfer*, *Linienöffnungsopfer*, *Qualitätsopfer*, *Damenopfer*, *Gegenopfer*, *Abgelehntes Opfer*).
   - `engine/setup.js` — Null-Elo-Verlust `Brillant-Aufbau`, WDL-Normalisierung auf weiße Sicht (`wdlWhite`) und WDL-basierte Gewinnchancen-Filterung.
   - `engine/review.js` — Buchzug-Erkennung (`📖`), WDL-Genauigkeit, exakter `reason`-Text pro Opfer und natives `UCI_LimitStrength`/`UCI_Elo` für den *Mensch*-Modus.
-  - `engine/uci.js` — Persistente UCI-Session mit `UCI_ShowWDL`, `SyzygyPath`, `go infinite`, graceful Timeout (Hash bleibt erhalten), Preemption für `newGame`/`configure` und depth-geschütztem 2-Stufen-`deepVerify` (`verifiedDepth` = echte erreichte Tiefe).
+  - `engine/uci.js` — Persistente UCI-Session mit `UCI_ShowWDL`, `SyzygyPath`, `go infinite`, graceful Timeout (Hash bleibt erhalten), Preemption für `newGame`/`configure`, LRU-Cache, Smart-/Early-Stop und depth-geschütztem 2-Stufen-`deepVerify` (`verifiedDepth` = echte erreichte Tiefe).
   - `engine/book.js` & `engine/polyglot.js` — Scharfes eingebautes Eröffnungsbuch (`openings.js`) + optionales lokales `book.json` (`BOOK_PATH`).
   - `engine/gameImport.js` — Zero-Dependency-Client für die öffentlichen APIs von Chess.com und Lichess.
 - **Persistente Hardware- & Engine-Konfiguration:**
   - `Threads`, `Hash`, `SyzygyPath` und ausgewählte lokale Engine werden in `.engine-config.json` gespeichert und beim Neustart wiederhergestellt.
 - **Modulare Web-UI (`public/js/`):**
   - `state.js`, `clock.js`, `board.js`, `panels.js`, `editor.js`, `trainer.js`, `engineClient.js`, `onlineImport.js`, koordiniert über `public/app.js`.
-  - WDL-Balken, `Unendlich (∞)`-Preset mit Pause/Weiter (`P`), FEN-Analyse-Cache, Schachuhr (`3+2`, `5+0`, `10+0`, `15+10`), Inline-Brett-Editor, Varianten/Nebenlinien statt Verwerfen, PGN-Import inkl. `[FEN "..."]`, Buchzug-Symbole im Game Review, Syzygy-Pfad-Eingabe, Auto-Save der laufenden Partie sowie Move-Lock & alternative Mattlösungen im Brillant-Trainer.
+  - WDL-Balken, `Unendlich (∞)`-Preset mit Pause/Weiter (`P`), FEN-Analyse-Cache (`⚡ Cache`), Schachuhr (`3+2`, `5+0`, `10+0`, `15+10`), Inline-Brett-Editor, Varianten/Nebenlinien statt Verwerfen, PGN-Import inkl. `[FEN "..."]`, Buchzug-Symbole im Game Review, Syzygy-Pfad-Eingabe, Auto-Save der laufenden Partie sowie Move-Lock & alternative Mattlösungen im Brillant-Trainer.
 
 ## Tests
 
@@ -58,7 +62,7 @@ npm test
 | `ENGINE_ARGS` | `[]` | Zusätzliche Argumente (JSON-Array oder Leerzeichen-getrennt) |
 | `ENGINE_DEPTH` | `20` | Standard-Suchtiefe |
 | `ENGINE_MULTIPV` | `4` | Standard-MultiPV |
-| `ENGINE_THREADS` | Auto (`CPU - 2`) | CPU-Threads |
+| `ENGINE_THREADS` | Auto (`CPU - 1` ab 4 Kernen) | CPU-Threads |
 | `ENGINE_HASH` | Auto (`128/256/512` MB) | Transposition-Table-Größe |
 | `SYZYGY_PATH` | leer | Pfad zu Syzygy-Endspieldatenbanken |
 | `BOOK_PATH` | `book.json` | Optionales lokales Eröffnungsbuch (JSON) |

@@ -280,7 +280,9 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
     brilliantToleranceCp = 30,
     minEvalCp = -60,
     maxBestEvalCp = 450,
-    maxMateDelay = 0
+    maxMateDelay = 0,
+    isProgress = false,
+    skipSetup = false
   } = options;
 
   const effectiveTolerance = brilliantHunt ? brilliantToleranceCp : Math.min(brilliantToleranceCp, 25);
@@ -345,10 +347,20 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
 
     const sacrifice = closeEnough
       ? evaluateSacrifice(fen, pv)
-      : {
-          ...evaluateSacrifice(fen, pv),
-          _suppressedByFilter: true
-        };
+      : isProgress
+        ? {
+            isSacrifice: false,
+            accepted: false,
+            sacrificedPiece: null,
+            sacrificedSquare: null,
+            netMaterialRisk: 0,
+            reason: null,
+            _suppressedByFilter: true
+          }
+        : {
+            ...evaluateSacrifice(fen, pv),
+            _suppressedByFilter: true
+          };
 
     const isBrilliantCandidate = closeEnough && sacrifice.isSacrifice;
 
@@ -375,7 +387,7 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
         sacrificedSquare: sacrifice.sacrificedSquare,
         netMaterialRisk: sacrifice.netMaterialRisk,
         reason: sacrifice.reason,
-        motif: detectTacticMotif(fen, pv, sacrifice)
+        motif: (!isProgress || closeEnough) ? detectTacticMotif(fen, pv, sacrifice) : null
       },
       isBrilliantCandidate,
       setup: null
@@ -402,7 +414,9 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
     (best.cp - second.cp) >= 45
   );
 
+  const allowSetup = !skipSetup && (!isProgress || (best.depth || 0) >= 8);
   if (
+    allowSetup &&
     !brilliant &&
     !isCriticalOnlyMove &&
     brilliantHunt &&

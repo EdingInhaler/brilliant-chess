@@ -304,6 +304,11 @@ export function createAppServer(options = {}) {
     if (isMove) {
       searchOpts.deepVerify = body.deepVerify !== false;
       searchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 6000);
+      searchOpts.fastForcedMove = true;
+      searchOpts.smartStop = !searchOpts.movetime;
+      if (style === 'gm' || !searchOpts.brilliantHunt) {
+        searchOpts.multiPV = Math.min(searchOpts.multiPV, 2);
+      }
     }
 
     try {
@@ -333,6 +338,28 @@ export function createAppServer(options = {}) {
           elo,
           nativeEloActive: Boolean(result.nativeEloActive)
         });
+      }
+      if (isMove && !options.enginePath && options.enablePrefetch !== false && result && !result.isBook && result.pv?.length >= 2) {
+        try {
+          const pChess = new Chess(fen);
+          const m1 = pChess.move({ from: result.pv[0].slice(0, 2), to: result.pv[0].slice(2, 4), ...(result.pv[0][4] ? { promotion: result.pv[0][4] } : {}) });
+          const m2 = m1 ? pChess.move({ from: result.pv[1].slice(0, 2), to: result.pv[1].slice(2, 4), ...(result.pv[1][4] ? { promotion: result.pv[1][4] } : {}) }) : null;
+          if (m2 && !pChess.isGameOver()) {
+            const nextMoves = Array.isArray(searchOpts.uciMoves)
+              ? [...searchOpts.uciMoves, result.pv[0], result.pv[1]]
+              : null;
+            eng.prefetchPosition(pChess.fen(), {
+              depth: Math.min(searchOpts.depth, 16),
+              multiPV: Math.min(searchOpts.multiPV, 4),
+              brilliantHunt: searchOpts.brilliantHunt,
+              brilliantToleranceCp: searchOpts.brilliantToleranceCp,
+              baseFen: searchOpts.baseFen,
+              uciMoves: nextMoves
+            });
+          }
+        } catch {
+          // Prefetch ist rein opportunistisch
+        }
       }
       lastError = null;
       return sendJson(res, 200, {
@@ -408,6 +435,26 @@ export function createAppServer(options = {}) {
           engineName: eng.engineName,
           supportsMultiPV: eng.supportsMultiPV
         });
+        if (!options.enginePath && !searchOpts.infinite && options.enablePrefetch !== false && finalResult?.pv?.length >= 1) {
+          try {
+            const pChess = new Chess(fen);
+            const mv = finalResult.pv[0];
+            const m1 = pChess.move({ from: mv.slice(0, 2), to: mv.slice(2, 4), ...(mv[4] ? { promotion: mv[4] } : {}) });
+            if (m1 && !pChess.isGameOver()) {
+              const nextMoves = Array.isArray(searchOpts.uciMoves) ? [...searchOpts.uciMoves, mv] : null;
+              eng.prefetchPosition(pChess.fen(), {
+                depth: Math.min(searchOpts.depth, 16),
+                multiPV: Math.min(searchOpts.multiPV, 4),
+                brilliantHunt: searchOpts.brilliantHunt,
+                brilliantToleranceCp: searchOpts.brilliantToleranceCp,
+                baseFen: searchOpts.baseFen,
+                uciMoves: nextMoves
+              });
+            }
+          } catch {
+            // Prefetch ist rein opportunistisch
+          }
+        }
       }
     } catch (err) {
       if (err?.name !== 'AbortError' && !ac.signal.aborted) {
@@ -470,7 +517,7 @@ export function createAppServer(options = {}) {
     }
 
     const reviewDepth = clampInt(body.depth, 4, 24, 16);
-    const reviewMultiPV = clampInt(body.multiPV, 2, 10, 4);
+    const reviewMultiPV = clampInt(body.multiPV, 2, 6, 2);
     const startsFromStandard = fenCore4(fens[0]) === fenCore4(START_FEN);
 
     res.writeHead(200, {
@@ -509,6 +556,9 @@ export function createAppServer(options = {}) {
           baseFen: fens[0],
           uciMoves: moves.slice(0, idx),
           deepVerify: reviewDepth >= 10,
+          skipSetup: true,
+          skipSetupVerify: true,
+          softTimeMs: 1200,
           brilliantHunt: true,
           preempt: false,
           signal: ac.signal
@@ -815,7 +865,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v3.2 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v3.3 läuft unter http://${host}:${port}`);
     warmUp();
   });
 
