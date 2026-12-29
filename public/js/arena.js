@@ -10,6 +10,7 @@ import {
 import { PLAY_MODE_META, el, showToast, state } from './state.js';
 import { pickArenaStartPosition } from './arenaPresets.js';
 import { recordArenaGameResult, saveGameToArchive } from './archive.js';
+import { buildLiveSummary, waitForLiveEvalDrain } from './liveEval.js';
 
 let cbs = {
   executeMoveObject: () => false,
@@ -560,17 +561,21 @@ async function handleArenaGameEnded(token) {
   const { result, reason } = getCurrentGameResult();
   const wMeta = resolveModelMeta(a.whiteModel);
   const bMeta = resolveModelMeta(a.blackModel);
-  const brilliants = state.moves.filter((m) => m.isBrilliant).length;
+  await waitForLiveEvalDrain(state.gameId, 2500);
+  const summary = buildLiveSummary(state.moves, state.reviewByPly);
+  const archiveId = `arena-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
   recordArenaGameResult({
     whiteModel: a.whiteModel,
     blackModel: a.blackModel,
     whiteLabel: wMeta.label,
     blackLabel: bMeta.label,
-    result
+    result,
+    whiteBrilliants: summary.whiteBrilliants,
+    blackBrilliants: summary.blackBrilliants
   });
   saveGameToArchive({
-    id: `arena-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: archiveId,
     source: 'arena',
     whiteLabel: wMeta.label,
     blackLabel: bMeta.label,
@@ -579,10 +584,21 @@ async function handleArenaGameEnded(token) {
     result,
     reason,
     plyCount: state.moves.length,
-    brilliants,
+    brilliants: summary.totalBrilliants,
+    whiteBrilliants: summary.whiteBrilliants,
+    blackBrilliants: summary.blackBrilliants,
+    accuracyW: summary.whiteAccuracy,
+    accuracyB: summary.blackAccuracy,
+    counts: summary.counts,
     baseFen: state.baseFen,
     moves: [...state.moves]
   });
+  state.lastArchivedGameId = archiveId;
+  state.lastArchivedSource = 'arena';
+  state.lastArchivedModels = { w: a.whiteModel, b: a.blackModel };
+  state.recordedArenaBrilliants = { w: summary.whiteBrilliants, b: summary.blackBrilliants };
+
+  const statsTag = `${summary.totalBrilliants}!! (W ${Math.round(summary.whiteAccuracy)}% · S ${Math.round(summary.blackAccuracy)}%)`;
 
   if (result === '1/2-1/2') a.seriesScore.draws += 1;
   else {
@@ -606,7 +622,7 @@ async function handleArenaGameEnded(token) {
     if (nextMatch) {
       const nextW = resolveModelMeta(nextMatch.whiteId).label;
       const nextB = resolveModelMeta(nextMatch.blackId).label;
-      showToast(`${wMeta.label} vs. ${bMeta.label}: ${result} — Als Nächstes: ${nextW} vs. ${nextB}`);
+      showToast(`${wMeta.label} vs. ${bMeta.label}: ${result} · ${statsTag} — Nächstes: ${nextW} vs. ${nextB}`);
       await startTournamentMatch(nextMatch, token, { isTiebreak: nextMatch.tiebreakAttempt > 0 });
       return;
     }
@@ -614,7 +630,7 @@ async function handleArenaGameEnded(token) {
     const champName = prog.champion?.label || 'Unbekannt';
     stopArena();
     openTournamentModal('standings');
-    showToast(`🏆 ${a.tournament.label} beendet! Sieger: ${champName}`);
+    showToast(`🏆 ${a.tournament.label} beendet! Sieger: ${champName} · Letztes Match: ${statsTag}`);
     cbs.renderAll();
     return;
   }
@@ -627,7 +643,7 @@ async function handleArenaGameEnded(token) {
     const nextPack = a.startPack === 'current' ? 'gambits' : a.startPack;
     const start = pickArenaStartPosition(nextPack, Math.floor(a.seriesPlayed / 2));
     a.currentStartName = start.name;
-    showToast(`${wMeta.label} vs. ${bMeta.label}: ${result} (${reason}) — Farbtausch!`);
+    showToast(`${wMeta.label} vs. ${bMeta.label}: ${result} (${reason}) · ${statsTag} — Farbtausch!`);
     await cbs.startNewGame(start.fen, { preserveArena: true });
     renderArenaPanel();
     clearArenaTimer();
@@ -636,7 +652,7 @@ async function handleArenaGameEnded(token) {
   }
 
   stopArena();
-  showToast(`Arena beendet: ${wMeta.label} vs. ${bMeta.label} → ${result} (${reason})`);
+  showToast(`Arena beendet: ${wMeta.label} vs. ${bMeta.label} → ${result} (${reason}) · ${statsTag}`);
   cbs.renderAll();
 }
 

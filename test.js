@@ -3396,6 +3396,80 @@ test('HTTP-Server v6.1: GET /tournament.js, /api/status (20 playModes), POST /ap
   }
 });
 
+test('HTTP-Server v6.2: POST /api/classify-move (Buchzug, Brillant-Opfer, Cache, isKnownBrilliant & Validierung)', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 3,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // 1. Buchzug Fast-Path (0 ms, ohne Engine)
+    const bookRes = await (await fetch(`${baseUrl}/api/classify-move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fenBefore: FENS.startpos,
+        playedUci: 'e2e4',
+        baseFen: FENS.startpos,
+        sanHistory: ['e4']
+      })
+    })).json();
+    assert.equal(bookRes.ok, true);
+    assert.equal(bookRes.isBook, true);
+    assert.equal(bookRes.classification?.type, 'book');
+
+    // 2. Klassifizierung auf Greek Gift Declined (d3h7 = Bxh7+!! Brillant)
+    const brilRes = await (await fetch(`${baseUrl}/api/classify-move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fenBefore: FENS.greekGiftDeclined,
+        playedUci: 'd3h7',
+        baseFen: FENS.greekGiftDeclined,
+        sanHistory: [],
+        depth: 8,
+        multiPV: 3
+      })
+    })).json();
+    assert.equal(brilRes.ok, true);
+    assert.equal(brilRes.isBook, false);
+    assert.equal(brilRes.classification?.type, 'brilliant');
+    assert.equal(brilRes.classification?.symbol, '!!');
+    assert.ok(brilRes.bestAnalysis);
+
+    // 3. isKnownBrilliant bleibt erhalten bei Folgezug-Check / geringer Abweichung
+    const keepRes = await (await fetch(`${baseUrl}/api/classify-move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fenBefore: FENS.greekGiftDeclined,
+        playedUci: 'd3h7',
+        baseFen: FENS.greekGiftDeclined,
+        sanHistory: [],
+        depth: 8,
+        multiPV: 3,
+        isKnownBrilliant: true
+      })
+    })).json();
+    assert.equal(keepRes.classification?.type, 'brilliant');
+
+    // 4. Ungültiger Zug -> 400
+    const badRes = await fetch(`${baseUrl}/api/classify-move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fenBefore: FENS.startpos, playedUci: 'z9z9' })
+    });
+    assert.equal(badRes.status, 400);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
 // Optionaler Integrationstest mit echter nativer Reckless-Binary
 const nativeBinaryCandidate = resolveEnginePath();
 const isRunnableOnThisPlatform =

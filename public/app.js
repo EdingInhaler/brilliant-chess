@@ -4,10 +4,20 @@ import { playSound, setMuted, unlockAudio } from '/sounds.js';
 import { generateChess960Fen } from '/chess960.js';
 import { buildAnnotatedPgn, downloadPgnFile } from './js/pgnExport.js';
 import {
+  addArenaBrilliantsDelta,
+  addPersonalBrilliantsDelta,
   recordPersonalGameResult,
   renderArchiveModal,
-  saveGameToArchive
+  saveGameToArchive,
+  updateArchiveGame
 } from './js/archive.js';
+import {
+  buildLiveSummary,
+  enqueueMoveClassification,
+  initLiveEval,
+  pruneLiveEvalAfterPly,
+  resetLiveEval
+} from './js/liveEval.js';
 import {
   CUSTOM_MODELS_KEY,
   PLAY_MODE_META,
@@ -110,6 +120,7 @@ function renderAll(animateMove = null) {
   renderTrainerPanel();
   renderTurnAndControls();
   updateStatusPill();
+  renderGameOverOverlay();
 }
 
 let _progressRaf = 0;
@@ -168,7 +179,8 @@ function persistSettings() {
     estimatedWdl: Boolean(state.estimatedWdl),
     reviewSpeed: state.reviewSpeed || 'standard',
     pieceSet: state.pieceSet || 'neo',
-    autoQueen: Boolean(state.autoQueen)
+    autoQueen: Boolean(state.autoQueen),
+    autoLiveEval: Boolean(state.autoLiveEval)
   });
 }
 
@@ -250,6 +262,9 @@ function restoreSettings() {
     if (typeof s.autoQueen === 'boolean') {
       state.autoQueen = s.autoQueen;
     }
+    if (typeof s.autoLiveEval === 'boolean') {
+      state.autoLiveEval = s.autoLiveEval;
+    }
   } else {
     el.settingDepth.value = '20';
     el.valDepth.textContent = '20';
@@ -267,6 +282,7 @@ function restoreSettings() {
     state.reviewSpeed = 'standard';
     state.pieceSet = 'neo';
     state.autoQueen = false;
+    state.autoLiveEval = true;
     if (el.settingOpeningBook) el.settingOpeningBook.checked = true;
     if (el.settingSacrificeProbe) el.settingSacrificeProbe.checked = true;
     if (el.settingDeepVerify) el.settingDeepVerify.checked = true;
@@ -275,6 +291,7 @@ function restoreSettings() {
   setPieceSet(state.pieceSet || 'neo');
   if (el.selectPieceSet) el.selectPieceSet.value = state.pieceSet || 'neo';
   if (el.settingAutoQueen) el.settingAutoQueen.checked = Boolean(state.autoQueen);
+  if (el.settingAutoLiveEval) el.settingAutoLiveEval.checked = Boolean(state.autoLiveEval);
   if (el.settingCompactArrows) el.settingCompactArrows.checked = Boolean(state.compactArrows);
   if (el.settingEstWdl) el.settingEstWdl.checked = Boolean(state.estimatedWdl);
   if (el.selectReviewSpeed) el.selectReviewSpeed.value = state.reviewSpeed || 'standard';
@@ -459,8 +476,11 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
     state.moves = prefixMoves;
     state.reviewSummary = null;
     state.reviewByPly.clear();
+    resetLiveEval();
   }
 
+  const uciMovesBefore = state.moves.map((m) => m.uci);
+  const sanHistoryAfter = [...state.moves.map((m) => m.san), moved.san];
   state.moves.push({
     uci,
     san: moved.san,
@@ -490,6 +510,21 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
     return true;
   }
 
+  enqueueMoveClassification({
+    gameId: state.gameId,
+    ply: state.moves.length,
+    color: moverColor,
+    uci,
+    san: moved.san,
+    fenBefore,
+    fenAfter: state.chess.fen(),
+    baseFen: state.baseFen,
+    sanHistory: sanHistoryAfter,
+    uciMovesBefore,
+    isKnownBrilliant: Boolean(brilliantFlag),
+    fromEngine
+  });
+
   handleMoveSound(moved, Boolean(brilliantFlag));
   onMoveCompleted(moverColor);
   renderAll({ from: moved.from, to: moved.to });
@@ -515,9 +550,10 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
       const engLabel = PLAY_MODE_META[state.style]?.label || state.style;
       const wLbl = state.engineAutoPlay ? (state.playerColor === 'w' ? 'Du' : engLabel) : 'Weiß';
       const bLbl = state.engineAutoPlay ? (state.playerColor === 'b' ? 'Du' : engLabel) : 'Schwarz';
-      const brilliants = state.moves.filter((m) => m.isBrilliant).length;
+      const summary = buildLiveSummary(state.moves, state.reviewByPly);
+      const archiveId = state.gameId || `g-${Date.now()}`;
       saveGameToArchive({
-        id: state.gameId || `g-${Date.now()}`,
+        id: archiveId,
         source: 'play',
         whiteLabel: wLbl,
         blackLabel: bLbl,
@@ -526,15 +562,30 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
         result,
         reason,
         plyCount: state.moves.length,
-        brilliants,
+        brilliants: summary.totalBrilliants,
+        whiteBrilliants: summary.whiteBrilliants,
+        blackBrilliants: summary.blackBrilliants,
+        accuracyW: summary.whiteAccuracy,
+        accuracyB: summary.blackAccuracy,
+        counts: summary.counts,
         baseFen: state.baseFen,
         moves: [...state.moves]
       });
+      state.lastArchivedGameId = archiveId;
+      state.lastArchivedSource = 'play';
+      state.lastArchivedModels = { w: null, b: null };
       if (state.engineAutoPlay) {
         const myOutcome = result === '1/2-1/2'
           ? 'draw'
           : ((result === '1-0' && state.playerColor === 'w') || (result === '0-1' && state.playerColor === 'b') ? 'win' : 'loss');
-        recordPersonalGameResult({ model: state.style, outcome: myOutcome, brilliants });
+        const myBrilliants = state.playerColor === 'w' ? summary.whiteBrilliants : summary.blackBrilliants;
+        state.recordedPersonalBrilliants = myBrilliants;
+        recordPersonalGameResult({
+          model: state.style,
+          outcome: myOutcome,
+          brilliants: myBrilliants,
+          accuracy: state.playerColor === 'w' ? summary.whiteAccuracy : summary.blackAccuracy
+        });
       }
     }
     return true;
@@ -602,6 +653,52 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
   return true;
 }
 
+function syncLiveSummaryToArchiveAndStats(summary) {
+  if (!summary) return;
+  const wBril = summary.whiteBrilliants ?? summary.counts?.w?.brilliant ?? 0;
+  const bBril = summary.blackBrilliants ?? summary.counts?.b?.brilliant ?? 0;
+  const totalBril = summary.totalBrilliants ?? (wBril + bBril);
+  if (state.lastArchivedGameId) {
+    updateArchiveGame(state.lastArchivedGameId, {
+      brilliants: totalBril,
+      whiteBrilliants: wBril,
+      blackBrilliants: bBril,
+      accuracyW: summary.whiteAccuracy,
+      accuracyB: summary.blackAccuracy,
+      counts: summary.counts
+    });
+  }
+  if (state.lastArchivedSource === 'play' && state.engineAutoPlay) {
+    const myBril = state.playerColor === 'w' ? wBril : bBril;
+    const delta = myBril - (state.recordedPersonalBrilliants || 0);
+    if (delta > 0) {
+      state.recordedPersonalBrilliants = myBril;
+      addPersonalBrilliantsDelta(delta);
+    }
+  } else if (state.lastArchivedSource === 'arena' && state.lastArchivedModels) {
+    const dw = wBril - (state.recordedArenaBrilliants?.w || 0);
+    const db = bBril - (state.recordedArenaBrilliants?.b || 0);
+    if (dw > 0 || db > 0) {
+      state.recordedArenaBrilliants = {
+        w: Math.max(state.recordedArenaBrilliants?.w || 0, wBril),
+        b: Math.max(state.recordedArenaBrilliants?.b || 0, bBril)
+      };
+      addArenaBrilliantsDelta(state.lastArchivedModels.w, state.lastArchivedModels.b, dw, db);
+    }
+  }
+}
+
+const GAMEOVER_CLS_ROWS = [
+  ['brilliant', '!!', 'Brillant', '#1baca6'],
+  ['great', '!', 'Großartig', '#5c8bb0'],
+  ['best', '★', 'Bester Zug', '#81b64c'],
+  ['excellent', '✓', 'Exzellent', '#96bc4b'],
+  ['inaccuracy', '?!', 'Ungenauigkeit', '#f7c631'],
+  ['mistake', '?', 'Fehler', '#e58f2a'],
+  ['miss', '✕', 'Verpasst', '#ff7769'],
+  ['blunder', '??', 'Patzer', '#ca3431']
+];
+
 function renderGameOverOverlay() {
   if (!el.gameoverOverlay) return;
   const over = state.chess.isGameOver() || Boolean(state.clock.flagged);
@@ -629,6 +726,82 @@ function renderGameOverOverlay() {
   }
   if (el.gameoverTitle) el.gameoverTitle.textContent = title;
   if (el.gameoverSub) el.gameoverSub.textContent = sub;
+
+  if (el.gameoverLiveNote && el.gameoverStats) {
+    if (state.moves.length === 0) {
+      el.gameoverLiveNote.hidden = true;
+      el.gameoverStats.hidden = true;
+    } else {
+      const summary = buildLiveSummary(state.moves, state.reviewByPly);
+      const engLabel = PLAY_MODE_META[state.style]?.label || state.style;
+      let wName = 'Weiß';
+      let bName = 'Schwarz';
+      if (state.mode === 'arena') {
+        wName = PLAY_MODE_META[state.arena.whiteModel]?.label || state.arena.whiteModel || 'Weiß';
+        bName = PLAY_MODE_META[state.arena.blackModel]?.label || state.arena.blackModel || 'Schwarz';
+      } else if (state.mode === 'play' && state.engineAutoPlay) {
+        wName = state.playerColor === 'w' ? 'Du' : engLabel;
+        bName = state.playerColor === 'b' ? 'Du' : engLabel;
+      }
+
+      el.gameoverLiveNote.hidden = false;
+      if (summary.pending && state.autoLiveEval) {
+        el.gameoverLiveNote.textContent = `⏳ Bewerte Züge im Hintergrund (${summary.evaluatedCount}/${summary.totalMoves})…`;
+      } else {
+        el.gameoverLiveNote.textContent = `✓ ${summary.evaluatedCount}/${summary.totalMoves} Züge bewertet · ${summary.totalBrilliants}!! Brillant`;
+      }
+
+      el.gameoverStats.innerHTML = '';
+      const accRow = document.createElement('div');
+      accRow.className = 'gameover-acc-row';
+      for (const [name, acc] of [[wName, summary.whiteAccuracy], [bName, summary.blackAccuracy]]) {
+        const pill = document.createElement('div');
+        pill.className = 'gameover-acc-pill';
+        const nm = document.createElement('span');
+        nm.textContent = name;
+        const val = document.createElement('strong');
+        val.className = 'mono';
+        val.textContent = `${acc.toFixed(1)}%`;
+        pill.append(nm, val);
+        accRow.appendChild(pill);
+      }
+      el.gameoverStats.appendChild(accRow);
+
+      const tbl = document.createElement('div');
+      tbl.className = 'gameover-cls-table';
+      for (const [key, sym, label, color] of GAMEOVER_CLS_ROWS) {
+        const cw = summary.counts?.w?.[key] || 0;
+        const cb = summary.counts?.b?.[key] || 0;
+        if (key !== 'brilliant' && cw + cb === 0) continue;
+        const row = document.createElement('div');
+        row.className = `gameover-cls-row${key === 'brilliant' ? ' is-brilliant' : ''}`;
+
+        const wEl = document.createElement('span');
+        wEl.className = 'mono';
+        wEl.textContent = String(cw);
+
+        const mid = document.createElement('span');
+        mid.className = 'gameover-cls-mid';
+        const badge = document.createElement('span');
+        badge.className = 'gameover-cls-sym';
+        badge.style.background = color;
+        if (key === 'inaccuracy') badge.style.color = '#1e1d1a';
+        badge.textContent = sym;
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        mid.append(badge, lbl);
+
+        const bEl = document.createElement('span');
+        bEl.className = 'mono';
+        bEl.textContent = String(cb);
+
+        row.append(wEl, mid, bEl);
+        tbl.appendChild(row);
+      }
+      el.gameoverStats.appendChild(tbl);
+      el.gameoverStats.hidden = false;
+    }
+  }
   el.gameoverOverlay.hidden = false;
 }
 
@@ -676,12 +849,18 @@ function jumpToPly(targetPly) {
 async function startNewGame(fen = START_FEN, { resetEval = true, preserveArena = false } = {}) {
   if (!preserveArena) stopArena();
   stopAnalysisStream();
+  resetLiveEval();
   stopClock();
   state.premove = null;
   state.premoveQueue = [];
   state.premoveFrom = null;
   state.gameoverDismissed = false;
   state.gameSavedForCurrentId = false;
+  state.lastArchivedGameId = null;
+  state.lastArchivedSource = null;
+  state.lastArchivedModels = { w: null, b: null };
+  state.recordedPersonalBrilliants = 0;
+  state.recordedArenaBrilliants = { w: 0, b: 0 };
   state.gameId = `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   if (el.gameoverOverlay) el.gameoverOverlay.hidden = true;
   state.showMoves = null;
@@ -897,7 +1076,39 @@ setEngineCallbacks({
   renderEvalChart,
   renderMoveHistory,
   executeMoveObject,
-  onEnginesLoaded: () => populateArenaEngineSelects()
+  onEnginesLoaded: () => populateArenaEngineSelects(),
+  onReviewComplete: (summary) => {
+    syncLiveSummaryToArchiveAndStats(summary);
+    if (state.chess.isGameOver() || state.clock.flagged) {
+      renderGameOverOverlay();
+    }
+  }
+});
+
+initLiveEval({
+  onMoveClassified: ({ ply, wasNewBrilliant, fromEngine, summary }) => {
+    if (wasNewBrilliant && !fromEngine) {
+      playSound('brilliant');
+    }
+    renderMoveHistory();
+    renderEvalChart();
+    renderReviewSummary();
+    if (ply === state.viewPly) {
+      renderOverlay();
+      renderCoachCard();
+    }
+    if (state.chess.isGameOver() || state.clock.flagged) {
+      renderGameOverOverlay();
+      syncLiveSummaryToArchiveAndStats(summary);
+    }
+  },
+  onQueueDrained: ({ summary }) => {
+    if (state.chess.isGameOver() || state.clock.flagged) {
+      renderGameOverOverlay();
+      renderReviewSummary();
+      syncLiveSummaryToArchiveAndStats(summary);
+    }
+  }
 });
 
 function canQueuePremove() {
@@ -1330,6 +1541,7 @@ el.btnUndo.addEventListener('click', () => {
   const steps = state.mode === 'play' && state.engineAutoPlay && state.chess.turn() === state.playerColor && state.viewPly >= 2 ? 2 : 1;
   state.moves = state.moves.slice(0, Math.max(0, state.viewPly - steps));
   state.viewPly = state.moves.length;
+  pruneLiveEvalAfterPly(state.moves.length);
   syncChessToViewPly();
   state.reviewSummary = null;
   state.reviewByPly.clear();
@@ -1720,7 +1932,14 @@ function loadPgnIntoBoard(raw, { orientation = null, autoReview = false, toastMs
   const replay = new Chess(detectedBaseFen);
 
   stopAnalysisStream();
+  resetLiveEval();
   stopClock();
+  state.gameId = `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  state.lastArchivedGameId = null;
+  state.lastArchivedSource = null;
+  state.lastArchivedModels = { w: null, b: null };
+  state.recordedPersonalBrilliants = 0;
+  state.recordedArenaBrilliants = { w: 0, b: 0 };
   state.requestId += 1;
   state.busy = false;
   state.analysisPaused = false;
@@ -1955,6 +2174,12 @@ el.settingAutoQueen?.addEventListener('change', () => {
   state.autoQueen = Boolean(el.settingAutoQueen.checked);
   persistSettings();
 });
+el.settingAutoLiveEval?.addEventListener('change', () => {
+  state.autoLiveEval = Boolean(el.settingAutoLiveEval.checked);
+  if (!state.autoLiveEval) resetLiveEval();
+  persistSettings();
+  if (state.chess.isGameOver() || state.clock.flagged) renderGameOverOverlay();
+});
 el.selectPieceSet?.addEventListener('change', () => {
   state.pieceSet = setPieceSet(el.selectPieceSet.value || 'neo');
   persistSettings();
@@ -1983,8 +2208,13 @@ el.btnGameoverRematch?.addEventListener('click', () => {
 el.btnGameoverReview?.addEventListener('click', () => {
   state.gameoverDismissed = true;
   if (el.gameoverOverlay) el.gameoverOverlay.hidden = true;
+  state.analyzeSubtab = 'review';
   setMode('analyze');
-  runGameReview();
+  if (state.moves.length > 0 && state.reviewByPly.size < state.moves.length) {
+    runGameReview();
+  } else {
+    renderAll();
+  }
 });
 
 // Review → Puzzle speichern
@@ -2042,7 +2272,14 @@ const loadArchivedGame = (game, autoReview = false) => {
   closeArchiveModal();
   stopArena();
   stopAnalysisStream();
+  resetLiveEval();
   stopClock();
+  state.gameId = `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  state.lastArchivedGameId = game.id || null;
+  state.lastArchivedSource = game.source || null;
+  state.lastArchivedModels = { w: game.whiteModel || null, b: game.blackModel || null };
+  state.recordedPersonalBrilliants = game.source === 'play' ? (game.brilliants || 0) : 0;
+  state.recordedArenaBrilliants = { w: game.whiteBrilliants || 0, b: game.blackBrilliants || 0 };
   state.baseFen = game.baseFen || START_FEN;
   state.moves = [...game.moves];
   state.variations = [];

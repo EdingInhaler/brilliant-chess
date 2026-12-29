@@ -6,7 +6,7 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 15;
+export const SETTINGS_REV = 16;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
@@ -456,6 +456,12 @@ export const state = {
   gameoverDismissed: false,
   gameSavedForCurrentId: false,
   gameId: `g-${Date.now()}`,
+  autoLiveEval: true,
+  lastArchivedGameId: null,
+  lastArchivedSource: null,
+  lastArchivedModels: { w: null, b: null },
+  recordedPersonalBrilliants: 0,
+  recordedArenaBrilliants: { w: 0, b: 0 },
   archiveTab: 'games',
   arena: {
     running: false,
@@ -511,6 +517,7 @@ export const el = {
   settingCompactArrows: document.getElementById('setting-compact-arrows'),
   settingEstWdl: document.getElementById('setting-est-wdl'),
   settingAutoQueen: document.getElementById('setting-auto-queen'),
+  settingAutoLiveEval: document.getElementById('setting-auto-live-eval'),
   selectPieceSet: document.getElementById('select-piece-set'),
   selectReviewSpeed: document.getElementById('select-review-speed'),
   btnChess960: document.getElementById('btn-chess960'),
@@ -519,6 +526,8 @@ export const el = {
   gameoverOverlay: document.getElementById('gameover-overlay'),
   gameoverTitle: document.getElementById('gameover-title'),
   gameoverSub: document.getElementById('gameover-sub'),
+  gameoverLiveNote: document.getElementById('gameover-live-note'),
+  gameoverStats: document.getElementById('gameover-stats'),
   btnGameoverRematch: document.getElementById('btn-gameover-rematch'),
   btnGameoverReview: document.getElementById('btn-gameover-review'),
   btnGameoverClose: document.getElementById('btn-gameover-close'),

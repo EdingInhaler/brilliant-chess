@@ -268,6 +268,159 @@ export function createAppServer(options = {}) {
     return sub;
   }
 
+  let bgEngine = null;
+  let bgEngineInitPromise = null;
+  const bgEvalCache = new Map();
+  const MAX_BG_CACHE = 320;
+
+  async function getBgEngine() {
+    if (bgEngine) {
+      await bgEngine.init();
+      return bgEngine;
+    }
+    if (!bgEngineInitPromise) {
+      bgEngineInitPromise = (async () => {
+        const sub = new BrilliantEngine({
+          enginePath: engine.enginePath,
+          engineArgs: engine.engineArgs,
+          defaultDepth: 12,
+          defaultMultiPV: 3,
+          timeoutMs,
+          threads: Math.max(1, Math.min(2, Math.floor((engine.threads || 1) / 2) || 1)),
+          hash: Math.min(64, engine.hash || 64),
+          syzygyPath: engine.syzygyPath
+        });
+        await sub.init();
+        bgEngine = sub;
+        return sub;
+      })().catch((err) => {
+        bgEngineInitPromise = null;
+        throw err;
+      });
+    }
+    return bgEngineInitPromise;
+  }
+
+  async function analyzeForBg(fen, { depth = 12, multiPV = 3, baseFen = START_FEN, uciMoves = [], signal = null } = {}) {
+    const cached = bgEvalCache.get(fen);
+    if (cached && (cached.depth || 0) >= depth) {
+      return cached;
+    }
+    const worker = await getBgEngine();
+    const res = await worker.analyze(fen, {
+      depth,
+      multiPV,
+      baseFen,
+      uciMoves,
+      deepVerify: false,
+      skipSetup: true,
+      skipSetupVerify: true,
+      softTimeMs: 450,
+      brilliantHunt: true,
+      preempt: false,
+      signal
+    });
+    if (res) {
+      if (bgEvalCache.size >= MAX_BG_CACHE) {
+        const oldestKey = bgEvalCache.keys().next().value;
+        if (oldestKey !== undefined) bgEvalCache.delete(oldestKey);
+      }
+      bgEvalCache.set(fen, res);
+    }
+    return res;
+  }
+
+  async function handleClassifyMove(req, res) {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return sendJson(res, 400, { error: 'Ungültiger JSON-Body' });
+    }
+    const fenBefore = typeof body.fenBefore === 'string' ? body.fenBefore.trim() : '';
+    const playedUci = typeof body.playedUci === 'string' ? body.playedUci.trim().toLowerCase() : '';
+    if (!fenBefore || !/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(playedUci)) {
+      return sendJson(res, 400, { error: 'fenBefore und gültiges playedUci erforderlich' });
+    }
+    let fenAfter = typeof body.fenAfter === 'string' ? body.fenAfter.trim() : '';
+    let afterGameOver = false;
+    try {
+      const c = new Chess(fenBefore);
+      const mv = c.move({
+        from: playedUci.slice(0, 2),
+        to: playedUci.slice(2, 4),
+        ...(playedUci[4] ? { promotion: playedUci[4] } : {})
+      });
+      if (!mv) return sendJson(res, 400, { error: `Illegaler Zug: ${playedUci}` });
+      if (!fenAfter) fenAfter = c.fen();
+      afterGameOver = c.isGameOver();
+    } catch (err) {
+      return sendJson(res, 400, { error: `Ungültige Stellung: ${err.message}` });
+    }
+
+    const baseFen = typeof body.baseFen === 'string' && body.baseFen.trim() ? body.baseFen.trim() : START_FEN;
+    const sanHistory = Array.isArray(body.sanHistory) ? body.sanHistory : [];
+    const uciMovesBefore = Array.isArray(body.uciMovesBefore) ? body.uciMovesBefore : [];
+    const reqDepth = clampInt(body.depth, 6, 16, 12);
+    const reqMultiPV = clampInt(body.multiPV, 2, 5, 3);
+    const startsFromStandard = !baseFen || baseFen === START_FEN;
+    const isBook = startsFromStandard && sanHistory.length > 0 && isBookPosition(sanHistory);
+
+    if (isBook) {
+      const cls = classifyMove({ fenBefore, playedUci, analysisBefore: null, analysisAfter: null, isBook: true });
+      return sendJson(res, 200, {
+        ok: true,
+        isBook: true,
+        classification: cls,
+        scoreWhite: 0,
+        mateWhite: null,
+        wdlWhite: null,
+        bestAnalysis: null
+      });
+    }
+
+    try {
+      const analysisBefore = await analyzeForBg(fenBefore, {
+        depth: reqDepth,
+        multiPV: reqMultiPV,
+        baseFen,
+        uciMoves: uciMovesBefore
+      });
+      const analysisAfter = afterGameOver
+        ? null
+        : await analyzeForBg(fenAfter, {
+            depth: reqDepth,
+            multiPV: reqMultiPV,
+            baseFen,
+            uciMoves: [...uciMovesBefore, playedUci]
+          });
+      let cls = classifyMove({ fenBefore, playedUci, analysisBefore, analysisAfter, isBook: false });
+      if (body.isKnownBrilliant === true && cls && cls.type !== 'brilliant' && (cls.winLoss ?? 0) <= 5.0) {
+        cls = {
+          ...cls,
+          type: 'brilliant',
+          symbol: '!!',
+          label: 'Brillant',
+          reason: cls.reason || analysisBefore?.reason || 'Brillantes Opfer'
+        };
+      }
+      const scoreWhite = analysisAfter ? analysisAfter.scoreWhite : (analysisBefore?.scoreWhite ?? 0);
+      const mateWhite = analysisAfter ? analysisAfter.mateWhite : null;
+      const wdlWhite = analysisBefore?.wdlWhite || null;
+      return sendJson(res, 200, {
+        ok: true,
+        isBook: false,
+        classification: cls,
+        scoreWhite,
+        mateWhite,
+        wdlWhite,
+        bestAnalysis: analysisBefore
+      });
+    } catch (err) {
+      return sendJson(res, 500, { error: `Klassifizierung fehlgeschlagen: ${err.message}` });
+    }
+  }
+
   function validateFenPayload(body) {
     const fen = typeof body.fen === 'string' ? body.fen.trim() : '';
     if (!fen) {
@@ -1097,6 +1250,10 @@ export function createAppServer(options = {}) {
       return handleReview(req, res);
     }
 
+    if (req.method === 'POST' && pathname === '/api/classify-move') {
+      return handleClassifyMove(req, res);
+    }
+
     if (req.method === 'GET' && pathname === '/api/book') {
       const fenParam = (reqUrl.searchParams.get('fen') || '').trim() || START_FEN;
       const { fen, error } = validateFenPayload({ fen: fenParam });
@@ -1245,6 +1402,12 @@ export function createAppServer(options = {}) {
 
   const shutdown = async () => {
     const closers = [engine.close()];
+    if (bgEngine) {
+      closers.push(bgEngine.close());
+      bgEngine = null;
+      bgEngineInitPromise = null;
+    }
+    bgEvalCache.clear();
     for (const sub of extraEngines.values()) {
       closers.push(sub.close());
     }
@@ -1262,7 +1425,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v6.1 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v6.2 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

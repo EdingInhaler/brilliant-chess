@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v6.1 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v6.2 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -107,6 +107,8 @@
                 <button id="btn-gameover-close" class="gameover-close" type="button" title="Schließen">✕</button>
                 <div id="gameover-title" class="gameover-title">Partie beendet</div>
                 <div id="gameover-sub" class="gameover-sub muted-meta"></div>
+                <div id="gameover-live-note" class="gameover-live-note muted-meta mono" hidden></div>
+                <div id="gameover-stats" class="gameover-stats" hidden></div>
                 <div class="gameover-actions">
                   <button id="btn-gameover-rematch" class="btn btn-accent btn-xs" type="button">🔄 Neues Spiel / Revanche</button>
                   <button id="btn-gameover-review" class="btn btn-secondary btn-xs" type="button">📊 Partie auswerten</button>
@@ -755,6 +757,10 @@
           <label class="hunt-toggle" for="setting-auto-queen" title="Verwandelt Bauern automatisch zur Dame (ohne Popup)">
             <input id="setting-auto-queen" type="checkbox" />
             <span>Auto-Dame</span>
+          </label>
+          <label class="hunt-toggle" for="setting-auto-live-eval" title="Bewertet jeden gespielten Zug automatisch im Hintergrund (!!, !, ?, ??) und zeigt am Partieende sofort die Übersicht">
+            <input id="setting-auto-live-eval" type="checkbox" checked />
+            <span>Auto-Live-Bewertung</span>
           </label>
         </div>
         <div class="hw-row">

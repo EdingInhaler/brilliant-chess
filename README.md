@@ -1,6 +1,6 @@
-# Brilliant Chess v6.1
+# Brilliant Chess v6.2
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **20 eingebauten Modellen inkl. `Dirtyless` (dreckiges Straßen-Schach)**, **Turnier-Manager (Schweizer System, Jeder gegen Jeden, K.O., King of the Hill & Gauntlet)**, **Arena 2.0**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **automatischer Hintergrund-Zugbewertung (`!!`, `!`, `?!`, `?`, `??`) für alle Züge**, **sofortiger Abschluss-Auswertung am Partieende (Overlay + Brillant-Statistiken)**, **20 eingebauten Modellen inkl. `Dirtyless`**, **5 Turnier-Modi (Schweizer System, Jeder gegen Jeden, K.O., King of the Hill & Gauntlet)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,13 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v6.2 (Auto-Live-Bewertung & Abschluss-Übersicht)
+
+- **Dedizierter Hintergrund-Worker (`POST /api/classify-move`):** Bewertet **jeden gespielten Zug** (Mensch, Engine & Arena) automatisch im Hintergrund über eine eigene leichte UCI-Engine-Instanz mit FEN-Cache (`bgEvalCache`), ohne die aktive Partie oder Streaming-Analyse zu blockieren. Buchzüge werden in `0 ms` erkannt.
+- **Live-Queue (`public/js/liveEval.js`):** Setzt Badges (`!!`, `!`, `★`, `?!`, `?`, `✕`, `??`) in Echtzeit auf Zugliste, Brett und Eval-Graph (abschaltbar unter *⚙ Einstellungen → Auto-Live-Bewertung*).
+- **Sofortige Abschluss-Übersicht (`#gameover-overlay`):** Zeigt am Partieende direkt Genauigkeit % sowie die komplette Kategorie-Tabelle mit hervorgehobenen **`!! Brillant`-Zügen** für Weiß und Schwarz.
+- **Korrekte Brillant-Statistiken (`public/js/archive.js`):** Zählt `!!`-Züge getrennt und gemeinsam für **Eigene Partien**, **Arena-Partien** & **Archiv**, ergänzt die Spalte **`!!`** im Arena-Leaderboard und aktualisiert Einträge per Delta-Sync nach Abschluss der Hintergrund-Prüfung.
 
 ## Features in v6.1 (Dirtyless & Turnier-Manager)
 

@@ -10,6 +10,7 @@ import {
   state
 } from './state.js';
 import { getClockRemainingMs } from './clock.js';
+import { resetLiveEval } from './liveEval.js';
 
 let cbs = {
   renderAll: () => {},
@@ -264,6 +265,7 @@ export async function requestEngineMove() {
 
 export async function runGameReview() {
   if (state.reviewing || state.moves.length === 0) return;
+  resetLiveEval();
   stopAnalysisStream();
   state.showMoves = null;
   state.retryMode = null;
@@ -307,6 +309,12 @@ export async function runGameReview() {
         const pct = Math.round(((msg.index + 1) / msg.total) * 100);
         el.reviewProgressBar.style.width = `${pct}%`;
         el.reviewProgressText.textContent = `${msg.index + 1} / ${msg.total}`;
+        const mvRef = state.moves[msg.ply.ply - 1];
+        if (mvRef && msg.ply.classification) {
+          mvRef.classification = msg.ply.classification.type;
+          mvRef.symbol = msg.ply.classification.symbol;
+          if (msg.ply.classification.type === 'brilliant') mvRef.isBrilliant = true;
+        }
         state.reviewByPly.set(msg.ply.ply, {
           ply: msg.ply.ply,
           color: msg.ply.color,
@@ -330,6 +338,7 @@ export async function runGameReview() {
         cbs.renderMoveHistory();
       } else if (msg.type === 'done') {
         state.reviewSummary = msg.summary;
+        cbs.onReviewComplete?.(msg.summary);
       } else if (msg.type === 'error') {
         showToast(msg.error);
       }
