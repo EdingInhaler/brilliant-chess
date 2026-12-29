@@ -4,6 +4,7 @@ import {
   PIECE_NAMES_DE,
   PIECE_VALUES,
   findKingSquareOnBoard,
+  isDeadMinorEndgame,
   makeOpponentTurnFen,
   manhattanDist,
   parseUciMove,
@@ -300,6 +301,10 @@ export function evaluateSacrifice(fen, pvMoves, options = {}) {
     return setCachedSacrifice(cacheKey, emptyResult);
   }
 
+  if (isDeadMinorEndgame(chessBefore) || chessAfterM1.isInsufficientMaterial()) {
+    return setCachedSacrifice(cacheKey, emptyResult);
+  }
+
   const capturedValue = moveObj.captured ? (PIECE_VALUES[moveObj.captured] || 0) : 0;
   const promotionGain = moveObj.promotion
     ? (PIECE_VALUES[moveObj.promotion] - PIECE_VALUES.p)
@@ -390,7 +395,9 @@ export function evaluateSacrifice(fen, pvMoves, options = {}) {
 
         if (oppCaps.length > 0) {
           const oppCap = clone.move(oppCaps[0]);
-          if (oppCap && !clone.isCheckmate() && clone.turn() === myColor) {
+          if (oppCap && !clone.isCheckmate() && (clone.isInsufficientMaterial() || isDeadMinorEndgame(clone))) {
+            isSimpleCounterAttack = true;
+          } else if (oppCap && !clone.isCheckmate() && clone.turn() === myColor) {
             const myCaps = clone
               .moves({ verbose: true })
               .filter((m) => Boolean(m.captured) && !m.promotion);

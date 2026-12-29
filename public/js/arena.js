@@ -625,6 +625,108 @@ export function renderArenaPanel() {
   syncMultiBoardLayout();
 }
 
+function makeEmptyAdjudicationStreak() {
+  return { side: null, plies: 0, drawPlies: 0, deadDrawPlies: 0 };
+}
+
+function getHalfmoveClock(chess) {
+  if (!chess) return 0;
+  const parts = String(chess.fen() || '').trim().split(/\s+/);
+  const n = parseInt(parts[4], 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function isDeadMinorEndgameArena(chess) {
+  if (!chess) return false;
+  if (typeof chess.isInsufficientMaterial === 'function' && chess.isInsufficientMaterial()) return true;
+  let wMinor = 0;
+  let bMinor = 0;
+  let wBishops = 0;
+  let bBishops = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type === 'k') continue;
+      if (sq.type === 'p' || sq.type === 'r' || sq.type === 'q') return false;
+      if (sq.color === 'w') {
+        wMinor += 1;
+        if (sq.type === 'b') wBishops += 1;
+      } else {
+        bMinor += 1;
+        if (sq.type === 'b') bBishops += 1;
+      }
+    }
+  }
+  if (wMinor <= 1 && bMinor <= 1) return true;
+  if ((wMinor === 2 && wBishops === 0 && bMinor === 0) || (bMinor === 2 && bBishops === 0 && wMinor === 0)) {
+    return true;
+  }
+  return false;
+}
+
+function checkArenaAdjudication(chess, resultData, streak, { adjudicate = true, plyCount = 0 } = {}) {
+  const s = streak || makeEmptyAdjudicationStreak();
+  const sw = resultData?.scoreWhite;
+  const mw = resultData?.mateWhite;
+  const hasMate = mw !== null && mw !== undefined;
+  const hmc = getHalfmoveClock(chess);
+
+  // 1. Totes Leichtfiguren-Endspiel (immer aktiv)
+  if (isDeadMinorEndgameArena(chess) && !hasMate && Math.abs(Number(sw) || 0) <= 80) {
+    s.deadDrawPlies = (s.deadDrawPlies || 0) + 1;
+    if (s.deadDrawPlies >= 4) {
+      return { adjudicatedResult: '1/2-1/2', adjudicatedReason: 'Totes Endspiel (Remis)' };
+    }
+  } else {
+    s.deadDrawPlies = 0;
+  }
+
+  // 2. Hartes Sicherheitslimit (immer aktiv)
+  if (hmc >= 100) {
+    return { adjudicatedResult: '1/2-1/2', adjudicatedReason: '50-Züge-Regel' };
+  }
+  if (plyCount >= 360) {
+    return { adjudicatedResult: '1/2-1/2', adjudicatedReason: 'Zuglimit (180 Züge)' };
+  }
+
+  if (!adjudicate || resultData?.isBook) {
+    return null;
+  }
+
+  // 3. TCEC-Sieg-Entscheidung (≥ +6.0 oder Matt > 4 über 6 HZ)
+  const hasBigCp = resultData?.scoreType === 'cp' && Number.isFinite(sw) && Math.abs(sw) >= 600;
+  const hasLongMate = hasMate && Math.abs(mw) > 4;
+  if (hasBigCp || hasLongMate) {
+    const winSide = (hasMate ? mw > 0 : sw > 0) ? 'w' : 'b';
+    if (s.side === winSide) s.plies = (s.plies || 0) + 1;
+    else {
+      s.side = winSide;
+      s.plies = 1;
+    }
+    if (s.plies >= 6) {
+      return {
+        adjudicatedResult: winSide === 'w' ? '1-0' : '0-1',
+        adjudicatedReason: 'TCEC-Entscheidung (≥ +6.0)'
+      };
+    }
+  } else {
+    s.side = null;
+    s.plies = 0;
+  }
+
+  // 4. TCEC-Remis-Entscheidung (±0.12 über 16 HZ nach Zug 35 oder 12 Zügen ohne Fortschritt)
+  const isFlatDraw = resultData?.scoreType === 'cp' && !hasMate && Number.isFinite(sw) && Math.abs(sw) <= 12;
+  if ((plyCount >= 70 || hmc >= 24) && isFlatDraw) {
+    s.drawPlies = (s.drawPlies || 0) + 1;
+    if (s.drawPlies >= 16) {
+      return { adjudicatedResult: '1/2-1/2', adjudicatedReason: 'TCEC-Remis (0.00)' };
+    }
+  } else {
+    s.drawPlies = 0;
+  }
+
+  return null;
+}
+
 function getCurrentGameResult() {
   if (state.chess.isCheckmate()) {
     return {
@@ -634,6 +736,9 @@ function getCurrentGameResult() {
   }
   if (state.chess.isStalemate()) return { result: '1/2-1/2', reason: 'Patt' };
   if (state.chess.isThreefoldRepetition()) return { result: '1/2-1/2', reason: 'Zugwiederholung' };
+  if (typeof state.chess.isDrawByFiftyMoves === 'function' && state.chess.isDrawByFiftyMoves()) {
+    return { result: '1/2-1/2', reason: '50-Züge-Regel' };
+  }
   if (state.chess.isInsufficientMaterial()) return { result: '1/2-1/2', reason: 'Materialmangel' };
   return { result: '1/2-1/2', reason: 'Remis' };
 }
@@ -646,7 +751,7 @@ async function startTournamentMatch(match, token, { isTiebreak = false } = {}) {
   a.blackModel = match.blackId;
   a.baseWhiteModel = match.whiteId;
   a.baseBlackModel = match.blackId;
-  a.adjudicationStreak = { side: null, plies: 0 };
+  a.adjudicationStreak = makeEmptyAdjudicationStreak();
   const pack = isTiebreak
     ? 'tcec_battle'
     : (a.startPack === 'current' ? 'tcec_battle' : a.startPack);
@@ -666,7 +771,7 @@ async function handleArenaGameEnded(token, override = null) {
   const baseRes = getCurrentGameResult();
   const result = override?.adjudicatedResult || baseRes.result;
   const reason = override?.adjudicatedReason || baseRes.reason;
-  a.adjudicationStreak = { side: null, plies: 0 };
+  a.adjudicationStreak = makeEmptyAdjudicationStreak();
   const wMeta = resolveModelMeta(a.whiteModel);
   const bMeta = resolveModelMeta(a.blackModel);
   await waitForLiveEvalDrain(state.gameId, 2500);
@@ -830,29 +935,13 @@ async function stepArenaMove(token) {
       await handleArenaGameEnded(token);
       return;
     }
-    // TCEC-Gewinnentscheidung bei >= +6.0 (oder Matt > 4) über 6 aufeinanderfolgende Halbzüge
-    if (a.adjudicate && !data.result.isBook) {
-      const sw = data.result.scoreWhite;
-      const mw = data.result.mateWhite;
-      const hasBigCp = data.result.scoreType === 'cp' && Number.isFinite(sw) && Math.abs(sw) >= 600;
-      const hasLongMate = mw !== null && mw !== undefined && Math.abs(mw) > 4;
-      if (hasBigCp || hasLongMate) {
-        const winSide = (mw !== null && mw !== undefined ? mw > 0 : sw > 0) ? 'w' : 'b';
-        if (a.adjudicationStreak?.side === winSide) {
-          a.adjudicationStreak.plies += 1;
-        } else {
-          a.adjudicationStreak = { side: winSide, plies: 1 };
-        }
-        if (a.adjudicationStreak.plies >= 6) {
-          await handleArenaGameEnded(token, {
-            adjudicatedResult: winSide === 'w' ? '1-0' : '0-1',
-            adjudicatedReason: 'TCEC-Entscheidung (≥ +6.0)'
-          });
-          return;
-        }
-      } else {
-        a.adjudicationStreak = { side: null, plies: 0 };
-      }
+    const adj = checkArenaAdjudication(state.chess, data.result, a.adjudicationStreak, {
+      adjudicate: Boolean(a.adjudicate),
+      plyCount: state.moves.length
+    });
+    if (adj) {
+      await handleArenaGameEnded(token, adj);
+      return;
     }
     renderArenaPanel();
     clearArenaTimer();
@@ -874,6 +963,9 @@ function getGameResultForChess(chess) {
   }
   if (chess.isStalemate()) return { result: '1/2-1/2', reason: 'Patt' };
   if (chess.isThreefoldRepetition()) return { result: '1/2-1/2', reason: 'Zugwiederholung' };
+  if (typeof chess.isDrawByFiftyMoves === 'function' && chess.isDrawByFiftyMoves()) {
+    return { result: '1/2-1/2', reason: '50-Züge-Regel' };
+  }
   if (chess.isInsufficientMaterial()) return { result: '1/2-1/2', reason: 'Materialmangel' };
   return { result: '1/2-1/2', reason: 'Remis' };
 }
@@ -903,7 +995,7 @@ function createSlotState(slotIndex) {
     displayedEval: null,
     lastAnalysis: null,
     reviewByPly: new Map(),
-    adjudicationStreak: { side: null, plies: 0 },
+    adjudicationStreak: makeEmptyAdjudicationStreak(),
     status: 'idle',
     result: null,
     reason: '',
@@ -1247,7 +1339,7 @@ function assignMatchToSlot(slot, match, { isTiebreak = false } = {}) {
   slot.displayedEval = null;
   slot.lastAnalysis = null;
   slot.reviewByPly = new Map();
-  slot.adjudicationStreak = { side: null, plies: 0 };
+  slot.adjudicationStreak = makeEmptyAdjudicationStreak();
   slot.status = 'starting';
   slot.result = null;
   slot.reason = '';
@@ -1295,7 +1387,7 @@ async function handleSlotGameEnded(slot, token, override = null) {
   slot.status = 'finished';
   slot.result = result;
   slot.reason = reason;
-  slot.adjudicationStreak = { side: null, plies: 0 };
+  slot.adjudicationStreak = makeEmptyAdjudicationStreak();
   clearSlotTimer(slot);
 
   const wMeta = resolveModelMeta(slot.whiteModel);
@@ -1568,28 +1660,13 @@ async function stepSlotMove(slot, token) {
       return;
     }
 
-    if (a.adjudicate && !data.result.isBook) {
-      const sw = data.result.scoreWhite;
-      const mw = data.result.mateWhite;
-      const hasBigCp = data.result.scoreType === 'cp' && Number.isFinite(sw) && Math.abs(sw) >= 600;
-      const hasLongMate = mw !== null && mw !== undefined && Math.abs(mw) > 4;
-      if (hasBigCp || hasLongMate) {
-        const winSide = (mw !== null && mw !== undefined ? mw > 0 : sw > 0) ? 'w' : 'b';
-        if (slot.adjudicationStreak?.side === winSide) {
-          slot.adjudicationStreak.plies += 1;
-        } else {
-          slot.adjudicationStreak = { side: winSide, plies: 1 };
-        }
-        if (slot.adjudicationStreak.plies >= 6) {
-          await handleSlotGameEnded(slot, token, {
-            adjudicatedResult: winSide === 'w' ? '1-0' : '0-1',
-            adjudicatedReason: 'TCEC-Entscheidung (≥ +6.0)'
-          });
-          return;
-        }
-      } else {
-        slot.adjudicationStreak = { side: null, plies: 0 };
-      }
+    const adj = checkArenaAdjudication(slot.chess, data.result, slot.adjudicationStreak, {
+      adjudicate: Boolean(a.adjudicate),
+      plyCount: slot.moves.length
+    });
+    if (adj) {
+      await handleSlotGameEnded(slot, token, adj);
+      return;
     }
 
     if (a.viewMode === 'grid') {
@@ -1795,7 +1872,7 @@ export function initArena(callbacks) {
       syncMultiBoardLayout();
       a.inTournament = false;
       a.activeMatchId = null;
-      a.adjudicationStreak = { side: null, plies: 0 };
+      a.adjudicationStreak = makeEmptyAdjudicationStreak();
       a.baseWhiteModel = a.whiteModel;
       a.baseBlackModel = a.blackModel;
       a.seriesPlayed = 0;

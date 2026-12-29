@@ -4,6 +4,7 @@ import {
   compareCandidates,
   fenCorePrefix,
   findKingSquareOnBoard,
+  isDeadMinorEndgame,
   manhattanDist,
   parseUciMove
 } from './utils.js';
@@ -1018,8 +1019,19 @@ function isOppositeBishopsLocal(chess) {
   return other === 0 && bishops.w.length === 1 && bishops.b.length === 1 && bishops.w[0] !== bishops.b[0];
 }
 
+function getFenHalfmoveClock(fen) {
+  const parts = String(fen || '').trim().split(/\s+/);
+  const n = parseInt(parts[4], 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
 function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, maxLossCp = 45, contemptLevel = 0, isPure = false } = {}) {
   if (!Array.isArray(candidates) || candidates.length < 2) return { candidates, avoided: false };
+  if (getFenHalfmoveClock(fen) >= 40) return { candidates, avoided: false };
+  try {
+    const startChess = new Chess(fen);
+    if (isDeadMinorEndgame(startChess)) return { candidates, avoided: false };
+  } catch { /* ignore */ }
   const recentFens = buildRecentFenCounts(baseFen, uciMoves);
   if (recentFens.size === 0) return { candidates, avoided: false };
   const best = candidates[0];
@@ -1105,6 +1117,9 @@ function applyContemptFightingOrder(fen, candidates, { contemptLevel = 0, normSt
   if (normStyle === 'pure' && contemptLevel < 2) {
     return { candidates, contemptPicked: false, reasonTag: null };
   }
+  if (getFenHalfmoveClock(fen) >= 40) {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
   const best = candidates[0];
   if (!best || best.scoreType !== 'cp') {
     return { candidates, contemptPicked: false, reasonTag: null };
@@ -1132,6 +1147,9 @@ function applyContemptFightingOrder(fen, candidates, { contemptLevel = 0, normSt
   try {
     chessStart = new Chess(fen);
   } catch {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+  if (isDeadMinorEndgame(chessStart)) {
     return { candidates, contemptPicked: false, reasonTag: null };
   }
   const myColor = chessStart.turn();

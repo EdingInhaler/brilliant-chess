@@ -15,6 +15,7 @@ export {
   findKingSquareOnBoard,
   getMaxHardware,
   getRecommendedHardware,
+  isDeadMinorEndgame,
   makeOpponentTurnFen,
   manhattanDist,
   parseInfoLine,

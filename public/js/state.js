@@ -476,7 +476,7 @@ export const state = {
     antiDraw: true,
     contemptLevel: 1,
     adjudicate: true,
-    adjudicationStreak: { side: null, plies: 0 },
+    adjudicationStreak: { side: null, plies: 0, drawPlies: 0, deadDrawPlies: 0 },
     startPack: 'tcec_battle',
     currentStartName: '',
     seriesTotal: 4,

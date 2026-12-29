@@ -389,3 +389,36 @@ export function estimateWdlFromCp(scoreWhite, mateWhite = null, fen = null) {
   const loss = Math.max(0, 1000 - win - draw);
   return { win, draw, loss, estimated: true };
 }
+
+/**
+ * Erkennt tote Leichtfiguren-Endspiele (wie K+L vs K+S, K+S vs K+S, K+L vs K+L, K+SS vs K),
+ * die in chess.js wegen theoretischer Eck-Hilfsmatts nicht als insufficientMaterial gelten.
+ */
+export function isDeadMinorEndgame(chess) {
+  if (!chess) return false;
+  if (typeof chess.isInsufficientMaterial === 'function' && chess.isInsufficientMaterial()) {
+    return true;
+  }
+  let wMinor = 0;
+  let bMinor = 0;
+  let wBishops = 0;
+  let bBishops = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type === 'k') continue;
+      if (sq.type === 'p' || sq.type === 'r' || sq.type === 'q') return false;
+      if (sq.color === 'w') {
+        wMinor += 1;
+        if (sq.type === 'b') wBishops += 1;
+      } else {
+        bMinor += 1;
+        if (sq.type === 'b') bBishops += 1;
+      }
+    }
+  }
+  if (wMinor <= 1 && bMinor <= 1) return true;
+  if ((wMinor === 2 && wBishops === 0 && bMinor === 0) || (bMinor === 2 && bBishops === 0 && wMinor === 0)) {
+    return true;
+  }
+  return false;
+}

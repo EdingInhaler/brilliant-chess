@@ -30,6 +30,7 @@ import {
   getMaxHardware,
   getModeConfig,
   getRecommendedHardware,
+  isDeadMinorEndgame,
   isSacrifice,
   listBookMoves,
   listPlayModes,
@@ -3713,6 +3714,53 @@ test('HTTP-Server v6.4: Paralleler Arena-Worker-Pool (4 gleichzeitige POST /api/
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));
   }
+});
+
+test('v6.4: Totes Endspiel (K+L vs K+S) blockiert Fake-Brillant, deaktiviert Anti-Remis/Contempt & respektiert Halfmove-Limit', () => {
+  // 1. isDeadMinorEndgame Deckung
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2B5/3k4/8/1Kn5/8 b - - 60 154')), true); // K+B vs K+N (User-Screenshot!)
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2N5/3k4/8/1Kn5/8 w - - 0 1')), true); // K+N vs K+N
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2B5/3k4/8/1Kb5/8 w - - 0 1')), true); // K+B vs K+B
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2NN4/3k4/8/1K6/8 w - - 0 1')), true); // K+NN vs K
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2BB4/3k4/8/1K6/8 w - - 0 1')), false); // K+BB vs K
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2BN4/3k4/8/1K6/8 w - - 0 1')), false); // K+BN vs K
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/4P3/3k4/8/1K6/8 w - - 0 1')), false); // K+P vs K
+  assert.equal(isDeadMinorEndgame(new Chess('8/8/8/2R5/3k4/8/1Kr5/8 w - - 0 1')), false); // K+R vs K+R
+
+  // 2. Kein Fake-Brillant auf hängendem Springer im K+L vs K+S Endspiel (Ke5!?)
+  const deadFen = '8/8/8/2B5/3k4/8/1Kn5/8 b - - 60 154';
+  const sacRes = evaluateSacrifice(deadFen, ['d4e5', 'b2c2']);
+  assert.equal(sacRes.isSacrifice, false);
+
+  // 3. Anti-Remis & Kampf-Contempt sind in totem Endspiel deaktiviert (#1 bleibt erhalten)
+  const deadCands = [
+    makeCand('d4d5', ['d4d5', 'b2c2'], { cp: 0, pvIdx: 1, san: 'Kd5' }),
+    makeCand('d4e5', ['d4e5', 'b2c2'], { cp: -1, pvIdx: 2, san: 'Ke5' }),
+    makeCand('d4c5', ['d4c5', 'b2c2'], { cp: -1, pvIdx: 3, san: 'Kxc5' })
+  ];
+  const deadPicked = selectMoveByMode(
+    deadFen,
+    { move: 'd4d5', candidates: deadCands },
+    { style: 'brilliant', baseFen: deadFen, uciMoves: ['d4e5', 'b2c2'], avoidRepetition: true, contemptLevel: 2, rng: () => 0.5 }
+  );
+  assert.equal(deadPicked.move, 'd4d5');
+  assert.ok(!deadPicked.modeReasons?.includes('Anti-Remis'));
+  assert.ok(!deadPicked.modeReasons?.includes('Blutbad-Modus'));
+
+  // 4. Ab halfmove >= 40 (20 Züge ohne Fortschritt) wird Anti-Remis abgeschaltet
+  const stalledFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 40 50';
+  const stalledHist = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+  const stalledCands = [
+    makeCand('g1f3', ['g1f3', 'g8f6', 'f3g1', 'f6g8'], { cp: 15, pvIdx: 1, san: 'Nf3' }),
+    makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3', 'b8c6'], { cp: 0, pvIdx: 2, san: 'e4' })
+  ];
+  const stalledPicked = selectMoveByMode(
+    stalledFen,
+    { move: 'g1f3', candidates: stalledCands },
+    { style: 'aggressive', baseFen: FENS.startpos, uciMoves: stalledHist, avoidRepetition: true, contemptLevel: 2, rng: () => 0.5 }
+  );
+  assert.equal(stalledPicked.move, 'g1f3');
+  assert.ok(!stalledPicked.modeReasons?.includes('Anti-Remis'));
 });
 
 // Optionaler Integrationstest mit echter nativer Reckless-Binary
