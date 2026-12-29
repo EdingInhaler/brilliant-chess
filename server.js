@@ -6,11 +6,19 @@ import { Chess } from 'chess.js';
 import {
   BrilliantEngine,
   START_FEN,
+  buildKeyMoments,
   classifyMove,
   computeAccuracy,
+  computePhaseRatings,
+  createEmptyCounts,
   discoverLocalEngines,
+  estimateGameRating,
   fetchOnlineGames,
+  getMaxHardware,
+  getModeConfig,
   getRecommendedHardware,
+  listPlayModes,
+  normalizeModeId,
   pickBookMove,
   pickMoveForStyle,
   resolveEnginePath
@@ -51,6 +59,8 @@ function parseEngineArgs(raw) {
 }
 
 function clampInt(value, min, max, fallback) {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'string' && value.trim() === '') return fallback;
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(min, Math.min(max, Math.round(num)));
@@ -90,7 +100,8 @@ function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
   });
   res.end(body);
 }
@@ -100,20 +111,52 @@ function writeSse(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function serveFile(res, filePath) {
+function serveFile(req, res, filePath) {
   const ext = path.extname(filePath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  fs.readFile(filePath, (err, content) => {
-    if (err) {
-      if (err.code === 'ENOENT') {
+  fs.stat(filePath, (statErr, stat) => {
+    if (statErr) {
+      if (statErr.code === 'ENOENT') {
         sendJson(res, 404, { error: 'Datei nicht gefunden' });
       } else {
         sendJson(res, 500, { error: 'Fehler beim Lesen der Datei' });
       }
       return;
     }
-    res.writeHead(200, { 'Content-Type': contentType });
-    res.end(content);
+    if (!stat.isFile()) {
+      sendJson(res, 403, { error: 'Zugriff verweigert' });
+      return;
+    }
+    const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+    const headers = {
+      'Content-Type': contentType,
+      'Cache-Control': 'no-cache',
+      ETag: etag,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer'
+    };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+      res.end();
+      return;
+    }
+    fs.readFile(filePath, (err, content) => {
+      if (err) {
+        if (err.code === 'ENOENT') {
+          sendJson(res, 404, { error: 'Datei nicht gefunden' });
+        } else {
+          sendJson(res, 500, { error: 'Fehler beim Lesen der Datei' });
+        }
+        return;
+      }
+      res.writeHead(200, { ...headers, 'Content-Length': content.length });
+      res.end(content);
+    });
   });
 }
 
@@ -158,11 +201,11 @@ export function createAppServer(options = {}) {
   }
 
   const engineArgs = parseEngineArgs(options.engineArgs ?? process.env.ENGINE_ARGS);
-  const defaultDepth = clampInt(options.defaultDepth ?? process.env.ENGINE_DEPTH, 1, 30, 20);
-  const defaultMultiPV = clampInt(options.defaultMultiPV ?? process.env.ENGINE_MULTIPV, 1, 12, 4);
+  const defaultDepth = clampInt(options.defaultDepth ?? process.env.ENGINE_DEPTH, 1, 35, 20);
+  const defaultMultiPV = clampInt(options.defaultMultiPV ?? process.env.ENGINE_MULTIPV, 1, 20, 6);
   const timeoutMs = clampInt(options.timeoutMs ?? process.env.ENGINE_TIMEOUT_MS, 500, 120000, 60000);
-  const initThreads = clampInt(process.env.ENGINE_THREADS ?? persisted.threads, 1, 64, hw.threads);
-  const initHash = clampInt(process.env.ENGINE_HASH ?? persisted.hash, 1, 4096, hw.hash);
+  const initThreads = clampInt(process.env.ENGINE_THREADS ?? persisted.threads, 1, 128, hw.threads);
+  const initHash = clampInt(process.env.ENGINE_HASH ?? persisted.hash, 1, 16384, hw.hash);
   const initSyzygy = typeof (process.env.SYZYGY_PATH ?? persisted.syzygyPath) === 'string'
     ? String(process.env.SYZYGY_PATH ?? persisted.syzygyPath).trim()
     : '';
@@ -217,14 +260,53 @@ export function createAppServer(options = {}) {
 
   function buildSearchOpts(src) {
     const searchOpts = {
-      depth: clampInt(src.depth, 1, 30, defaultDepth),
-      multiPV: clampInt(src.multiPV, 1, 12, defaultMultiPV),
-      brilliantToleranceCp: clampInt(src.brilliantToleranceCp, 0, 300, 30),
+      depth: clampInt(src.depth, 1, 50, defaultDepth),
+      multiPV: clampInt(src.multiPV, 1, 20, defaultMultiPV),
+      brilliantToleranceCp: clampInt(src.brilliantToleranceCp, 0, 300, 35),
       brilliantHunt: src.brilliantHunt !== false && src.brilliantHunt !== 'false',
       deepVerify: src.deepVerify !== false && src.deepVerify !== 'false',
       infinite: src.infinite === true || src.infinite === 'true',
-      architectMode: src.architectMode === true || src.architectMode === 'true'
+      architectMode: src.architectMode === true || src.architectMode === 'true',
+      sacrificeProbe: src.sacrificeProbe !== false && src.sacrificeProbe !== 'false',
+      brilliantLookahead: src.brilliantLookahead !== false && src.brilliantLookahead !== 'false'
     };
+    const normStyle = normalizeModeId(src.style);
+    const isPure = src.pureMode === true || src.pureMode === 'true' || normStyle === 'pure';
+    if (isPure) {
+      searchOpts.pureMode = true;
+      searchOpts.style = 'pure';
+      searchOpts.multiPV = clampInt(src.multiPV, 1, 5, 1);
+      searchOpts.brilliantHunt = false;
+      searchOpts.architectMode = false;
+      searchOpts.sacrificeProbe = false;
+      searchOpts.brilliantLookahead = false;
+      searchOpts.deepVerify = false;
+      searchOpts.brilliantToleranceCp = 0;
+    } else if (normStyle) {
+      searchOpts.style = normStyle;
+      const mcfg = getModeConfig(normStyle);
+      if (normStyle === 'architect') {
+        searchOpts.architectMode = true;
+        searchOpts.brilliantHunt = true;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'crazy' || normStyle === 'trickieless' || normStyle === 'gambitless') {
+        searchOpts.brilliantHunt = true;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'aggressive' || normStyle === 'brilliant' || normStyle === 'trap') {
+        searchOpts.brilliantHunt = true;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'drawless' || normStyle === 'endgameless' || normStyle === 'fortressless') {
+        searchOpts.brilliantHunt = false;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'gm' || normStyle === 'precise') {
+        if (src.architectMode !== true && src.architectMode !== 'true') {
+          searchOpts.architectMode = false;
+        }
+      }
+    }
     if (src.architectMaxLossCp !== undefined && src.architectMaxLossCp !== null && src.architectMaxLossCp !== '') {
       searchOpts.architectMaxLossCp = clampInt(src.architectMaxLossCp, 0, 25, 10);
     }
@@ -256,14 +338,16 @@ export function createAppServer(options = {}) {
       return sendJson(res, 200, { gameOver: true, result: null });
     }
 
-    const style = typeof body.style === 'string' ? body.style : 'tal';
+    const style = normalizeModeId(body.style) || 'brilliant';
+    const isPureMove = body.pureMode === true || body.pureMode === 'true' || style === 'pure';
     const elo = clampInt(body.elo, 800, 2600, 1600);
-    const reqArchitect = body.architectMode === true || body.architectMode === 'true' || style === 'architect';
+    const reqArchitect = !isPureMove && (body.architectMode === true || body.architectMode === 'true' || style === 'architect');
 
     // Optionales eingebautes / lokales Eröffnungsbuch für sofortige, abwechslungsreiche Partien
-    if (isMove && body.useOpeningBook === true) {
+    if (isMove && body.useOpeningBook === true && !isPureMove) {
       const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style });
       if (book) {
+        const modeCfg = getModeConfig(reqArchitect ? 'architect' : style);
         return sendJson(res, 200, {
           gameOver: false,
           result: {
@@ -287,6 +371,9 @@ export function createAppServer(options = {}) {
             pvSan: [book.san],
             reason: `Eröffnungsbuch: ${book.eco ? `${book.eco} ` : ''}${book.openingName}`,
             bestMove: book.move,
+            mode: modeCfg.id,
+            modeLabel: modeCfg.label,
+            modeAccent: modeCfg.accent,
             candidates: []
           },
           engineName: engine.engineName,
@@ -306,20 +393,55 @@ export function createAppServer(options = {}) {
       preempt: isMove ? false : body.preempt !== false,
       signal: ac.signal
     };
+    if (style === 'human') {
+      delete searchOpts.style;
+    } else if (!searchOpts.style) {
+      searchOpts.style = style;
+    }
     if (reqArchitect) {
       searchOpts.architectMode = true;
       searchOpts.brilliantHunt = true;
+      searchOpts.style = 'architect';
     }
     if (isMove) {
-      searchOpts.deepVerify = body.deepVerify !== false;
-      searchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 6000);
-      searchOpts.fastForcedMove = true;
-      searchOpts.smartStop = !searchOpts.movetime;
-      if (searchOpts.architectMode) {
-        searchOpts.brilliantHunt = true;
-        searchOpts.multiPV = Math.max(searchOpts.multiPV, 5);
-      } else if (style === 'gm' || !searchOpts.brilliantHunt) {
-        searchOpts.multiPV = Math.min(searchOpts.multiPV, 2);
+      if (isPureMove) {
+        searchOpts.pureMode = true;
+        searchOpts.style = 'pure';
+        searchOpts.multiPV = 1;
+        searchOpts.deepVerify = false;
+        searchOpts.smartStop = false;
+        searchOpts.fastForcedMove = false;
+        searchOpts.brilliantHunt = false;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.softTimeMs = clampInt(body.softTimeMs, 1000, 60000, 15000);
+      } else {
+        searchOpts.deepVerify = body.deepVerify !== false;
+        searchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 8000);
+        searchOpts.fastForcedMove = true;
+        searchOpts.smartStop = !searchOpts.movetime;
+        if (searchOpts.architectMode || style === 'crazy' || style === 'trickieless' || style === 'gambitless') {
+          searchOpts.brilliantHunt = true;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
+        } else if (style === 'drawless') {
+          searchOpts.brilliantHunt = false;
+          searchOpts.sacrificeProbe = false;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
+        } else if (style === 'endgameless' || style === 'fortressless') {
+          searchOpts.brilliantHunt = false;
+          searchOpts.sacrificeProbe = false;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 6);
+        } else if ((style === 'brilliant' || style === 'aggressive' || style === 'tal' || style === 'trap') && searchOpts.brilliantHunt) {
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 6);
+          if (style === 'trap') {
+            searchOpts.brilliantToleranceCp = Math.max(searchOpts.brilliantToleranceCp, 45);
+          }
+        } else if (style === 'gm' || style === 'precise' || !searchOpts.brilliantHunt) {
+          searchOpts.multiPV = Math.min(searchOpts.multiPV, 3);
+        }
       }
     }
 
@@ -344,7 +466,7 @@ export function createAppServer(options = {}) {
       }
 
       let result = await eng.analyze(fen, searchOpts);
-      if (isMove && result) {
+      if (isMove && result && !result.pureMode && (style === 'human' || style === 'tal' || result.mode !== style)) {
         result = pickMoveForStyle(fen, result, {
           style,
           elo,
@@ -361,11 +483,15 @@ export function createAppServer(options = {}) {
               ? [...searchOpts.uciMoves, result.pv[0], result.pv[1]]
               : null;
             eng.prefetchPosition(pChess.fen(), {
-              depth: Math.min(searchOpts.depth, 16),
-              multiPV: searchOpts.architectMode ? Math.max(searchOpts.multiPV, 5) : Math.min(searchOpts.multiPV, 4),
+              depth: Math.min(searchOpts.depth, isPureMove ? 22 : 18),
+              multiPV: isPureMove ? 1 : ((searchOpts.architectMode || ['crazy', 'trickieless', 'drawless', 'gambitless'].includes(style)) ? Math.max(searchOpts.multiPV, 8) : Math.min(searchOpts.multiPV, 6)),
               brilliantHunt: searchOpts.brilliantHunt,
               brilliantToleranceCp: searchOpts.brilliantToleranceCp,
               architectMode: searchOpts.architectMode,
+              sacrificeProbe: searchOpts.sacrificeProbe,
+              brilliantLookahead: searchOpts.brilliantLookahead,
+              style: searchOpts.style,
+              pureMode: Boolean(searchOpts.pureMode),
               baseFen: searchOpts.baseFen,
               uciMoves: nextMoves
             });
@@ -414,6 +540,12 @@ export function createAppServer(options = {}) {
     res.on('close', () => {
       if (!res.writableEnded) ac.abort();
     });
+    const keepalive = setInterval(() => {
+      if (!res.writableEnded && !ac.signal.aborted) {
+        res.write(': keepalive\n\n');
+      }
+    }, 15000);
+    keepalive.unref?.();
 
     const params = {
       depth: reqUrl.searchParams.get('depth'),
@@ -424,6 +556,10 @@ export function createAppServer(options = {}) {
       infinite: reqUrl.searchParams.get('infinite'),
       architectMode: reqUrl.searchParams.get('architectMode'),
       architectMaxLossCp: reqUrl.searchParams.get('architectMaxLossCp'),
+      sacrificeProbe: reqUrl.searchParams.get('sacrificeProbe'),
+      brilliantLookahead: reqUrl.searchParams.get('brilliantLookahead'),
+      style: reqUrl.searchParams.get('style'),
+      pureMode: reqUrl.searchParams.get('pureMode'),
       baseFen: reqUrl.searchParams.get('baseFen'),
       moves: reqUrl.searchParams.get('moves')
     };
@@ -432,9 +568,15 @@ export function createAppServer(options = {}) {
       preempt: true,
       signal: ac.signal
     };
-    if (searchOpts.architectMode) {
+    if (searchOpts.style === 'human') {
+      delete searchOpts.style;
+    }
+    if (searchOpts.pureMode) {
+      searchOpts.architectMode = false;
+      searchOpts.brilliantHunt = false;
+    } else if (searchOpts.architectMode) {
       searchOpts.brilliantHunt = true;
-      searchOpts.multiPV = Math.max(searchOpts.multiPV, 5);
+      searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
     }
 
     try {
@@ -462,11 +604,15 @@ export function createAppServer(options = {}) {
             if (m1 && !pChess.isGameOver()) {
               const nextMoves = Array.isArray(searchOpts.uciMoves) ? [...searchOpts.uciMoves, mv] : null;
               eng.prefetchPosition(pChess.fen(), {
-                depth: Math.min(searchOpts.depth, 16),
-                multiPV: searchOpts.architectMode ? Math.max(searchOpts.multiPV, 5) : Math.min(searchOpts.multiPV, 4),
+                depth: Math.min(searchOpts.depth, searchOpts.pureMode ? 22 : 18),
+                multiPV: searchOpts.pureMode ? 1 : ((searchOpts.architectMode || ['crazy', 'trickieless', 'drawless', 'gambitless'].includes(searchOpts.style)) ? Math.max(searchOpts.multiPV, 8) : Math.min(searchOpts.multiPV, 6)),
                 brilliantHunt: searchOpts.brilliantHunt,
                 brilliantToleranceCp: searchOpts.brilliantToleranceCp,
                 architectMode: searchOpts.architectMode,
+                sacrificeProbe: searchOpts.sacrificeProbe,
+                brilliantLookahead: searchOpts.brilliantLookahead,
+                style: searchOpts.style,
+                pureMode: Boolean(searchOpts.pureMode),
                 baseFen: searchOpts.baseFen,
                 uciMoves: nextMoves
               });
@@ -482,6 +628,7 @@ export function createAppServer(options = {}) {
         writeSse(res, 'error', { error: lastError });
       }
     } finally {
+      clearInterval(keepalive);
       if (!res.writableEnded) res.end();
     }
   }
@@ -561,11 +708,12 @@ export function createAppServer(options = {}) {
       const whiteLosses = [];
       const blackLosses = [];
       const counts = {
-        w: { book: 0, brilliant: 0, great: 0, best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 },
-        b: { book: 0, brilliant: 0, great: 0, best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 }
+        w: createEmptyCounts(),
+        b: createEmptyCounts()
       };
       const brilliants = [];
       const missedBrilliants = [];
+      const plyEntries = [];
 
       const evalCache = new Map();
       const evalPos = async (idx) => {
@@ -670,33 +818,42 @@ export function createAppServer(options = {}) {
           prevAnalysis = nextAnalysis;
         }
 
+        const plyObj = {
+          ply: i + 1,
+          color: moverColor,
+          move: playedUci,
+          san,
+          fenBefore,
+          fenAfter,
+          scoreWhite: isBook
+            ? 0
+            : (nextAnalysis ? nextAnalysis.scoreWhite : (analysisForRow?.scoreWhite ?? 0)),
+          mateWhite: isBook ? null : (nextAnalysis ? nextAnalysis.mateWhite : null),
+          classification: cls,
+          bestAnalysis: analysisForRow
+        };
+        plyEntries.push(plyObj);
+
         writeLine({
           type: 'progress',
           index: i,
           total: moves.length,
-          ply: {
-            ply: i + 1,
-            color: moverColor,
-            move: playedUci,
-            san,
-            fenBefore,
-            fenAfter,
-            scoreWhite: isBook
-              ? 0
-              : (nextAnalysis ? nextAnalysis.scoreWhite : (analysisForRow?.scoreWhite ?? 0)),
-            mateWhite: isBook ? null : (nextAnalysis ? nextAnalysis.mateWhite : null),
-            classification: cls,
-            bestAnalysis: analysisForRow
-          }
+          ply: plyObj
         });
       }
 
       if (!ac.signal.aborted) {
+        const whiteAccuracy = computeAccuracy(whiteLosses);
+        const blackAccuracy = computeAccuracy(blackLosses);
         writeLine({
           type: 'done',
           summary: {
-            whiteAccuracy: computeAccuracy(whiteLosses),
-            blackAccuracy: computeAccuracy(blackLosses),
+            whiteAccuracy,
+            blackAccuracy,
+            whiteRating: estimateGameRating({ accuracy: whiteAccuracy, counts: counts.w, moveCount: whiteLosses.length }),
+            blackRating: estimateGameRating({ accuracy: blackAccuracy, counts: counts.b, moveCount: blackLosses.length }),
+            phases: computePhaseRatings(plyEntries),
+            keyMoments: buildKeyMoments(plyEntries),
             counts,
             brilliants,
             missedBrilliants
@@ -714,11 +871,17 @@ export function createAppServer(options = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    let reqUrl;
+    try {
+      reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    } catch {
+      return sendJson(res, 400, { error: 'Ungültige Anfrage-URL' });
+    }
     const pathname = reqUrl.pathname;
 
     // API-Routen
     if (req.method === 'GET' && pathname === '/api/status') {
+      const availableEngines = discoverLocalEngines(__dirname);
       return sendJson(res, 200, {
         ready: engine.ready,
         engineName: engine.engineName,
@@ -727,11 +890,15 @@ export function createAppServer(options = {}) {
         supportsWDL: engine.supportsWDL,
         supportsLimitStrength: engine.supportsLimitStrength,
         supportsSyzygy: engine.supportsSyzygy,
+        supportsClearHash: engine.supportsClearHash,
         threads: engine.threads,
         hash: engine.hash,
         syzygyPath: engine.syzygyPath,
         hardware: hw,
-        availableEngines: discoverLocalEngines(__dirname),
+        maxHardware: getMaxHardware(),
+        availableEngines,
+        recklessEngine: availableEngines.find((e) => /reckless/i.test(e.name)) || null,
+        playModes: listPlayModes(),
         error: lastError
       });
     }
@@ -812,7 +979,8 @@ export function createAppServer(options = {}) {
                 supportsMultiPV: switched.supportsMultiPV,
                 supportsWDL: switched.supportsWDL,
                 supportsLimitStrength: switched.supportsLimitStrength,
-                supportsSyzygy: switched.supportsSyzygy
+                supportsSyzygy: switched.supportsSyzygy,
+                supportsClearHash: switched.supportsClearHash
               }
             : {})
         });
@@ -833,6 +1001,18 @@ export function createAppServer(options = {}) {
       }
     }
 
+    if (req.method === 'POST' && pathname === '/api/clear-hash') {
+      try {
+        const eng = await ensureEngine();
+        const info = await eng.clearHash();
+        lastError = null;
+        return sendJson(res, 200, { ok: true, ...info });
+      } catch (err) {
+        lastError = err.message || String(err);
+        return sendJson(res, 503, { ok: false, error: lastError });
+      }
+    }
+
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       return sendJson(res, 405, { error: 'Methode nicht erlaubt' });
     }
@@ -845,13 +1025,13 @@ export function createAppServer(options = {}) {
     }
 
     if (pathname === '/vendor/chess.js') {
-      return serveFile(res, CHESS_JS_ESM);
+      return serveFile(req, res, CHESS_JS_ESM);
     }
     if (pathname === '/openings.js') {
-      return serveFile(res, OPENINGS_JS);
+      return serveFile(req, res, OPENINGS_JS);
     }
     if (pathname === '/puzzles.js') {
-      return serveFile(res, PUZZLES_JS);
+      return serveFile(req, res, PUZZLES_JS);
     }
 
     const safePath = pathname === '/' ? '/index.html' : pathname;
@@ -859,7 +1039,7 @@ export function createAppServer(options = {}) {
     if (!resolved.startsWith(PUBLIC_DIR + path.sep) && resolved !== PUBLIC_DIR) {
       return sendJson(res, 403, { error: 'Zugriff verweigert' });
     }
-    return serveFile(res, resolved);
+    return serveFile(req, res, resolved);
   });
 
   const warmUp = async () => {
@@ -885,7 +1065,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v3.4 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v4.0 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

@@ -5,7 +5,9 @@ import {
   PIECE_VALUES,
   findKingSquareOnBoard,
   makeOpponentTurnFen,
-  parseUciMove
+  manhattanDist,
+  parseUciMove,
+  toUci
 } from './utils.js';
 
 const SACRIFICE_CACHE_MAX = 512;
@@ -92,46 +94,99 @@ function evaluatePvVerifiedCapture(chessAfterM1, pvMoves, targetSquare, captured
   // 3. Halbzug (pvMoves[2]) ist nötig, um zu belegen, dass der Zuggeber nicht sofort zurückschlägt
   if (!pvMoves || pvMoves.length < 3) return null;
   const parsedM2 = parseUciMove(pvMoves[1]);
-  if (!parsedM2 || parsedM2.to !== targetSquare) return null;
+  if (!parsedM2) return null;
 
-  const clone = new Chess(chessAfterM1.fen());
-  let m2Obj;
-  try {
-    m2Obj = clone.move(parsedM2);
-  } catch {
-    return null;
-  }
-  if (!m2Obj || !m2Obj.captured || m2Obj.promotion) return null;
+  if (parsedM2.to === targetSquare) {
+    const clone = new Chess(chessAfterM1.fen());
+    let m2Obj;
+    try {
+      m2Obj = clone.move(parsedM2);
+    } catch {
+      return null;
+    }
+    if (!m2Obj || !m2Obj.captured || m2Obj.promotion) return null;
 
-  const lossAfter2 = (PIECE_VALUES[m2Obj.captured] || 0) - capturedValue - promotionGain;
-  if (lossAfter2 < 2) return null;
+    const lossAfter2 = (PIECE_VALUES[m2Obj.captured] || 0) - capturedValue - promotionGain;
+    if (lossAfter2 < 2) return null;
 
-  let m3Recovery = 0;
-  if (pvMoves.length >= 3) {
-    const parsedM3 = parseUciMove(pvMoves[2]);
-    if (parsedM3) {
-      try {
-        const m3Obj = clone.move(parsedM3);
-        if (m3Obj) {
-          m3Recovery = (m3Obj.captured ? (PIECE_VALUES[m3Obj.captured] || 0) : 0) +
-            (m3Obj.promotion ? (PIECE_VALUES[m3Obj.promotion] - PIECE_VALUES.p) : 0);
+    let m3Recovery = 0;
+    if (pvMoves.length >= 3) {
+      const parsedM3 = parseUciMove(pvMoves[2]);
+      if (parsedM3) {
+        try {
+          const m3Obj = clone.move(parsedM3);
+          if (m3Obj) {
+            m3Recovery = (m3Obj.captured ? (PIECE_VALUES[m3Obj.captured] || 0) : 0) +
+              (m3Obj.promotion ? (PIECE_VALUES[m3Obj.promotion] - PIECE_VALUES.p) : 0);
+          }
+        } catch {
+          // Ignorieren, falls PV[2] nicht legal ausführbar ist
         }
-      } catch {
-        // Ignorieren, falls PV[2] nicht legal ausführbar ist
       }
+    }
+
+    const pvNetLoss = lossAfter2 - m3Recovery;
+    if (pvNetLoss < 2) return null;
+
+    return {
+      pieceType: m2Obj.captured,
+      pvNetLoss
+    };
+  }
+
+  // Verzögerte Annahme auf Halbzug 4 (z. B. nach Zwischenzug pv[1]/pv[2])
+  if (pvMoves.length >= 5) {
+    const parsedM3 = parseUciMove(pvMoves[2]);
+    const parsedM4 = parseUciMove(pvMoves[3]);
+    const parsedM5 = parseUciMove(pvMoves[4]);
+    if (!parsedM3 || !parsedM4 || parsedM3.from === targetSquare || parsedM4.to !== targetSquare) {
+      return null;
+    }
+
+    const clone = new Chess(chessAfterM1.fen());
+    try {
+      const m2Obj = clone.move(parsedM2);
+      if (!m2Obj) return null;
+      const m3Obj = clone.move(parsedM3);
+      if (!m3Obj) return null;
+      const m4Obj = clone.move(parsedM4);
+      if (!m4Obj || !m4Obj.captured || m4Obj.promotion) return null;
+
+      let m5Gain = 0;
+      if (parsedM5) {
+        try {
+          const m5Obj = clone.move(parsedM5);
+          if (m5Obj) {
+            m5Gain = (m5Obj.captured ? (PIECE_VALUES[m5Obj.captured] || 0) : 0) +
+              (m5Obj.promotion ? (PIECE_VALUES[m5Obj.promotion] - PIECE_VALUES.p) : 0);
+          }
+        } catch {
+          // ignorieren
+        }
+      }
+
+      const m2Gain = (m2Obj.captured ? (PIECE_VALUES[m2Obj.captured] || 0) : 0) +
+        (m2Obj.promotion ? (PIECE_VALUES[m2Obj.promotion] - PIECE_VALUES.p) : 0);
+      const m3Gain = (m3Obj.captured ? (PIECE_VALUES[m3Obj.captured] || 0) : 0) +
+        (m3Obj.promotion ? (PIECE_VALUES[m3Obj.promotion] - PIECE_VALUES.p) : 0);
+      const m4Loss = PIECE_VALUES[m4Obj.captured] || 0;
+      const lossAfter5 = m4Loss - m5Gain;
+      const netAfter5 = capturedValue + promotionGain - m2Gain + m3Gain - m4Loss + m5Gain;
+      if (lossAfter5 >= 2 && netAfter5 <= -2) {
+        return {
+          pieceType: m4Obj.captured,
+          pvNetLoss: Math.min(lossAfter5, -netAfter5)
+        };
+      }
+    } catch {
+      return null;
     }
   }
 
-  const pvNetLoss = lossAfter2 - m3Recovery;
-  if (pvNetLoss < 2) return null;
-
-  return {
-    pieceType: m2Obj.captured,
-    pvNetLoss
-  };
+  return null;
 }
 
-function hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotionGain) {
+function hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotionGain, options = {}) {
   if (!Array.isArray(pvMoves) || pvMoves.length < 3) return false;
   const m2Parsed = parseUciMove(pvMoves[1]);
   const m3Parsed = parseUciMove(pvMoves[2]);
@@ -161,7 +216,11 @@ function hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotio
 
   // 5-Halbzug-Filter: 2-zügige Standard-Zwischenschach-/Gabel-Rückgewinn-Taktiken
   if (pvMoves.length >= 5) {
-    const m3WasForcing = clone.isCheck() || Boolean(m3.captured);
+    // Ausnahme 1: Ein Opfer, das in ein erzwungenes Matt mündet, ist niemals ein Scheinopfer
+    if (options?.isForcedMate) return false;
+
+    const m3WasCheck = clone.isCheck();
+    const m3WasForcing = m3WasCheck || Boolean(m3.captured);
     if (!m3WasForcing) return false;
     const m4Parsed = parseUciMove(pvMoves[3]);
     const m5Parsed = parseUciMove(pvMoves[4]);
@@ -171,6 +230,10 @@ function hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotio
       if (!m4 || clone.isCheckmate()) return false;
       const m5 = clone.move(m5Parsed);
       if (!m5 || clone.isCheckmate()) return false;
+      // Ausnahme 2: Gegnerisches Verzweiflungs-Zwischenopfer (Spite-Sacrifice) auf Schachgebot
+      if (m3WasCheck && m4.piece !== 'k' && m5.to === m4.to && (PIECE_VALUES[m5.captured] || 0) >= 5) {
+        return false;
+      }
       const m4Loss = (m4.captured ? (PIECE_VALUES[m4.captured] || 0) : 0) +
         (m4.promotion ? (PIECE_VALUES[m4.promotion] - PIECE_VALUES.p) : 0);
       const m5Gain = (m5.captured ? (PIECE_VALUES[m5.captured] || 0) : 0) +
@@ -191,7 +254,7 @@ function hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotio
  * Prüft, ob ein Zug (PV[0]) ein echtes Materialopfer darstellt –
  * unabhängig davon, ob der Gegner das Opfer in PV[1] annimmt oder ablehnt.
  */
-export function evaluateSacrifice(fen, pvMoves) {
+export function evaluateSacrifice(fen, pvMoves, options = {}) {
   const emptyResult = {
     isSacrifice: false,
     accepted: false,
@@ -205,7 +268,8 @@ export function evaluateSacrifice(fen, pvMoves) {
   const parsedFirst = parseUciMove(pvMoves[0]);
   if (!parsedFirst) return emptyResult;
 
-  const cacheKey = `${fen}|${pvMoves.slice(0, 5).join(',')}`;
+  const isForcedMate = Boolean(options?.isForcedMate);
+  const cacheKey = `${fen}|${pvMoves.slice(0, 5).join(',')}|fm:${isForcedMate ? 1 : 0}`;
   const cached = SACRIFICE_CACHE.get(cacheKey);
   if (cached) {
     SACRIFICE_CACHE.delete(cacheKey);
@@ -260,7 +324,7 @@ export function evaluateSacrifice(fen, pvMoves) {
     const pieceName = PIECE_NAMES_DE[pieceType] || 'Figur';
     const accepted = Boolean(pvSacOnTo) || replyTo === moveObj.to;
     const immediateFullRecovery = accepted &&
-      hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotionGain);
+      hasImmediateFullRecovery(chessAfterM1, pvMoves, capturedValue, promotionGain, { isForcedMate });
 
     if (!immediateFullRecovery) {
       const netRisk = Math.max(netRiskOnTo, pvSacOnTo ? pvSacOnTo.pvNetLoss : 0);
@@ -379,8 +443,173 @@ export function evaluateSacrifice(fen, pvMoves) {
 /**
  * Kompatibler Boolean-Helfer für einfache Opferprüfungen.
  */
-export function isSacrifice(fen, pvMoves) {
-  return evaluateSacrifice(fen, pvMoves).isSacrifice;
+export function isSacrifice(fen, pvMoves, options = {}) {
+  return evaluateSacrifice(fen, pvMoves, options).isSacrifice;
+}
+
+const CLASSIC_SAC_SQUARES = new Set([
+  'h7', 'h2', 'f7', 'f2', 'g7', 'g2',
+  'f6', 'f3', 'g6', 'g3', 'e6', 'e3'
+]);
+
+function pieceAttacksEnemyKingZone(chess, fromSq, myColor, enemyKingSq) {
+  if (!enemyKingSq || typeof chess.attackers !== 'function') return false;
+  const kf = enemyKingSq.charCodeAt(0);
+  const kr = parseInt(enemyKingSq[1], 10);
+  for (let df = -1; df <= 1; df++) {
+    for (let dr = -1; dr <= 1; dr++) {
+      const f = kf + df;
+      const r = kr + dr;
+      if (f < 97 || f > 104 || r < 1 || r > 8) continue;
+      const sq = `${String.fromCharCode(f)}${r}`;
+      if (chess.attackers(sq, myColor).includes(fromSq)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function pieceAttacksEnemyHeavy(chess, fromSq, myColor, oppColor) {
+  if (typeof chess.attackers !== 'function') return false;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.color !== oppColor) continue;
+      if (sq.type !== 'r' && sq.type !== 'q') continue;
+      if (chess.attackers(sq.square, myColor).includes(fromSq)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Findet aussichtsreiche taktische Opfer- und Gegenopfer-Züge außerhalb der bereits
+ * betrachteten MultiPV-Kandidaten (Opfer-Radar für gezielte searchmoves-Probes).
+ */
+export function findTacticalSacrificeMoves(fen, excludeMoves = new Set(), options = {}) {
+  const maxCandidates = Math.max(1, Math.min(16, Number(options.maxCandidates) || 8));
+  const withScores = Boolean(options.withScores);
+
+  const excludeSet = new Set();
+  if (excludeMoves) {
+    for (const mv of excludeMoves) {
+      if (typeof mv === 'string' && mv) excludeSet.add(mv.toLowerCase());
+    }
+  }
+
+  let chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return [];
+  }
+
+  const legal = chess.moves({ verbose: true });
+  if (legal.length <= 1) return [];
+
+  const myColor = chess.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const enemyKingSq = findKingSquareOnBoard(chess, oppColor);
+  const hasAttackersFn = typeof chess.attackers === 'function';
+  const scoredByMove = new Map();
+
+  const recordCandidate = (move, score, kind) => {
+    const prev = scoredByMove.get(move);
+    if (!prev || score > prev.score) {
+      scoredByMove.set(move, { move, score, kind });
+    }
+  };
+
+  for (const m of legal) {
+    const uci = toUci(m).toLowerCase();
+    if (excludeSet.has(uci)) continue;
+
+    const capturedVal = m.captured ? (PIECE_VALUES[m.captured] || 0) : 0;
+    const promoGain = m.promotion ? (PIECE_VALUES[m.promotion] - PIECE_VALUES.p) : 0;
+    const movedPiece = m.promotion || m.piece;
+    const movedVal = PIECE_VALUES[movedPiece] || 0;
+    const distToEnemyKing = enemyKingSq ? manhattanDist(m.to, enemyKingSq) : 99;
+    const rankNum = parseInt(m.to[1], 10);
+    const inEnemyHalf = myColor === 'w' ? rankNum >= 5 : rankNum <= 4;
+
+    const moved = chess.move(m);
+    if (!moved) continue;
+    try {
+      if (chess.isCheckmate()) continue;
+
+      const isCheck = chess.isCheck();
+      const attacksKingZone = pieceAttacksEnemyKingZone(chess, m.to, myColor, enemyKingSq);
+      const attacksHeavy = pieceAttacksEnemyHeavy(chess, m.to, myColor, oppColor);
+
+      let qualifiedDirect = false;
+      // Fall A: Direktes Opfer auf m.to
+      if (
+        movedVal >= 3 &&
+        (!hasAttackersFn || chess.attackers(m.to, oppColor).length > 0)
+      ) {
+        const seeOnTo = staticExchangeGainForMover(chess, m.to);
+        const netRisk = seeOnTo - capturedVal - promoGain;
+        const defendedExchange = (movedVal - capturedVal) >= 2;
+        if (
+          (netRisk >= 2 || defendedExchange) &&
+          (isCheck || capturedVal > 0 || distToEnemyKing <= 3 || attacksKingZone || attacksHeavy)
+        ) {
+          let score = 0;
+          if (isCheck) score += 55;
+          if (capturedVal > 0) score += 22 + capturedVal * 7;
+          if (distToEnemyKing <= 2) score += 42;
+          else if (distToEnemyKing === 3 || attacksKingZone) score += 24;
+          if (attacksHeavy) score += 18;
+          if (inEnemyHalf) score += 8;
+          if (netRisk >= 2) score += 15;
+          if (CLASSIC_SAC_SQUARES.has(m.to)) score += 12;
+          if (m.piece === 'q' && !isCheck && capturedVal === 0 && distToEnemyKing > 2) {
+            score -= 30;
+          }
+          recordCandidate(uci, score, 'direct');
+          qualifiedDirect = true;
+        }
+      }
+
+      // Fall B: Gegenopfer / Freilegung eigener Figur >= 3
+      if (
+        !qualifiedDirect &&
+        (isCheck || capturedVal > 0 || distToEnemyKing <= 3 || attacksHeavy)
+      ) {
+        const board = chess.board();
+        for (const row of board) {
+          for (const sq of row) {
+            if (!sq || sq.color !== myColor) continue;
+            if (sq.square === m.to) continue;
+            const sqVal = PIECE_VALUES[sq.type] || 0;
+            if (sqVal < 3) continue;
+            if (hasAttackersFn && chess.attackers(sq.square, oppColor).length === 0) continue;
+
+            const seeAfter = staticExchangeGainForMover(chess, sq.square);
+            if (seeAfter - capturedVal - promoGain >= 2) {
+              const score =
+                (isCheck ? 48 : 20) +
+                capturedVal * 6 +
+                (distToEnemyKing <= 3 ? 25 : 0) +
+                (attacksHeavy ? 18 : 0) +
+                sqVal * 3;
+              recordCandidate(uci, score, 'exposure');
+            }
+          }
+        }
+      }
+    } finally {
+      chess.undo();
+    }
+  }
+
+  const ranked = [...scoredByMove.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxCandidates);
+
+  return withScores ? ranked : ranked.map((r) => r.move);
 }
 
 function isSquareBetween(sqA, sqB, sqMid) {

@@ -7,28 +7,51 @@ import os from 'os';
 import { Chess } from 'chess.js';
 import {
   BrilliantEngine,
+  CLASSIFICATION_META,
+  buildKeyMoments,
   buildPositionCommand,
+  buildPureEngineResult,
   classifyMove,
   computeAccuracy,
+  computePhaseRatings,
   cpToWinProb,
+  createEmptyCounts,
   detectTacticMotif,
   discoverLocalEngines,
+  estimateGameRating,
+  evaluateBrilliantSetup,
   evaluateLongHorizonPlan,
   evaluateSacrifice,
   fetchOnlineGames,
   findPlannedSacrificeInPv,
+  findTacticalSacrificeMoves,
   getBrilliantOrBestMove,
+  getMaxHardware,
+  getModeConfig,
   getRecommendedHardware,
   isSacrifice,
+  listPlayModes,
+  normalizeModeId,
   parseInfoLine,
   parseInfoTelemetry,
   pickBookMove,
   pickMoveForStyle,
+  PLAY_MODES,
   resolveEnginePath,
   selectBrilliantOrBest,
+  selectMoveByMode,
   wdlToWhiteWinProb
 } from './brilliantEngine.js';
-import { detectOpening, isBookPosition } from './openings.js';
+import {
+  evaluateAggressiveCandidate,
+  evaluateCrazyCandidate,
+  evaluateDrawlessCandidate,
+  evaluateEndgamelessCandidate,
+  evaluateFortresslessCandidate,
+  evaluateGambitlessCandidate,
+  evaluateTrickielessCandidate
+} from './engine/modes.js';
+import { OPENING_BOOK, SHARP_BOOK_LINES, detectOpening, isBookPosition } from './openings.js';
 import { BRILLIANT_PUZZLES } from './puzzles.js';
 import { createAppServer } from './server.js';
 
@@ -65,7 +88,10 @@ function makeCand(move, pv, opts = {}) {
     cp,
     mateIn,
     score,
-    pv: pv || [move]
+    pv: pv || [move],
+    ...(opts.san !== undefined ? { san: opts.san } : {}),
+    ...(opts.isBrilliantCandidate !== undefined ? { isBrilliantCandidate: opts.isBrilliantCandidate } : {}),
+    ...(opts.sacrifice !== undefined ? { sacrifice: opts.sacrifice } : {})
   };
 }
 
@@ -1735,6 +1761,1019 @@ test('HTTP-Server v3.4: analyze-stream architectMode, Cache-Trennung & /api/move
     })).json();
     assert.ok(engMove.result?.architectPlan);
     assert.equal(engMove.result.architectPlan.zeroLossGuaranteed, true);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v3.5: findTacticalSacrificeMoves liefert gezielte Opferkandidaten und respektiert excludeMoves', () => {
+  assert.deepEqual(findTacticalSacrificeMoves(FENS.startpos), []);
+
+  const greekAll = findTacticalSacrificeMoves(FENS.greekGiftDeclined);
+  assert.ok(greekAll.includes('d3h7'), `Erwartete d3h7 in ${greekAll.join(',')}`);
+
+  const greekExcluded = findTacticalSacrificeMoves(FENS.greekGiftDeclined, new Set(['d3h7']));
+  assert.ok(!greekExcluded.includes('d3h7'));
+
+  const exchFen = '6k1/5ppp/5n2/8/3Q4/5R2/5PPP/6K1 w - - 0 1';
+  const exchMoves = findTacticalSacrificeMoves(exchFen);
+  assert.ok(exchMoves.includes('f3f6'), `Erwartete f3f6 in ${exchMoves.join(',')}`);
+});
+
+test('v3.5: evaluateSacrifice erkennt Spite-Sacrifice & isForcedMate, filtert weiter fivePlyFen', () => {
+  // 1. Qxh7+!! Kxh7 2. Rh3+ Qh4 3. Rxh4+
+  const spite1Fen = '5rk1/5ppp/8/6q1/8/3QR3/5PPP/6K1 w - - 0 1';
+  const r1 = evaluateSacrifice(spite1Fen, ['d3h7', 'g8h7', 'e3h3', 'g5h4', 'h3h4']);
+  assert.equal(r1.isSacrifice, true);
+  assert.equal(r1.sacrificedPiece, 'q');
+
+  // 1. Bxh7+!! Kxh7 2. Ng5+ Qxg5 3. Bxg5
+  const r2 = evaluateSacrifice(FENS.greekGiftDeclined, ['d3h7', 'g8h7', 'f3g5', 'd8g5', 'c1g5']);
+  assert.equal(r2.isSacrifice, true);
+  assert.equal(r2.sacrificedPiece, 'b');
+
+  // Mit isForcedMate bleibt Opfer selbst bei 5-Halbzug-Rückgewinn echt
+  const forcedRes = evaluateSacrifice(spite1Fen, ['d3h7', 'g8h7', 'e3h3', 'g5h4', 'h3h4'], { isForcedMate: true });
+  assert.equal(forcedRes.isSacrifice, true);
+
+  // Bestehender 5-Halbzug-Scheinopfer-Filter (fivePlyFen) bleibt aktiv
+  const fivePlyFen = '3q2k1/5p1p/6p1/8/2B5/5N2/5PPP/3Q2K1 w - - 0 1';
+  assert.equal(evaluateSacrifice(fivePlyFen, ['c4f7', 'g8f7', 'f3g5', 'f7g8', 'd1d8']).isSacrifice, false);
+});
+
+test('v3.5: selectBrilliantOrBest erkennt Gewinn-Opfer und Only-Move-Rettungsopfer', () => {
+  // Gewinn-Opfer #1 (+620) vs ruhige Alternative #2 (+140) -> echtes !!
+  const winSac = selectBrilliantOrBest(FENS.greekGiftDeclined, [
+    makeCand('d3h7', ['d3h7', 'g8h8', 'f3g5'], { cp: 620, pvIdx: 1 }),
+    makeCand('c2c3', ['c2c3', 'c7c5'], { cp: 140, pvIdx: 2 })
+  ]);
+  assert.equal(winSac.move, 'd3h7');
+  assert.equal(winSac.isBrilliant, true);
+
+  // Only-Move-Rettungsopfer (-75) vs Alternative (-320) -> echtes !!
+  const saveSac = selectBrilliantOrBest(FENS.greekGiftDeclined, [
+    makeCand('d3h7', ['d3h7', 'g8h8', 'f3g5'], { cp: -75, pvIdx: 1 }),
+    makeCand('c2c3', ['c2c3', 'c7c5'], { cp: -320, pvIdx: 2 })
+  ]);
+  assert.equal(saveSac.move, 'd3h7');
+  assert.equal(saveSac.isBrilliant, true);
+
+  // Bereits klar gewonnen (ruhiges #1 +750): weiterhin unterdrückt
+  const quietCrush = selectBrilliantOrBest(FENS.greekGiftDeclined, [
+    makeCand('c2c3', ['c2c3', 'c7c5'], { cp: 750, pvIdx: 1 }),
+    makeCand('d3h7', ['d3h7', 'g8h8', 'f3g5'], { cp: 725, pvIdx: 2 })
+  ]);
+  assert.equal(quietCrush.move, 'c2c3');
+  assert.equal(quietCrush.isBrilliant, false);
+
+  // Klare Verluststellung (-120, nicht einzig rettend): weiterhin unterdrückt
+  const losing = selectBrilliantOrBest(FENS.greekGiftDeclined, [
+    makeCand('c2c3', ['c2c3', 'c7c5'], { cp: -100, pvIdx: 1 }),
+    makeCand('d3h7', ['d3h7', 'g8h8', 'f3g5'], { cp: -120, pvIdx: 2 })
+  ]);
+  assert.equal(losing.move, 'c2c3');
+  assert.equal(losing.isBrilliant, false);
+});
+
+test('v3.5: evaluateBrilliantSetup erkennt 4-Zug-Plan, Angriffsbatterie und Turm-Angriffslinie', () => {
+  const startFen = 'r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/5N2/PPP1BPPP/R1BQ1RK1 w - - 0 1';
+  const fourMovePv = [
+    'c2c3', 'c7c5',
+    'a2a3', 'a7a6',
+    'h2h3', 'b7b6',
+    'e2d3', 'c5c4',
+    'd3h7', 'g8h8',
+    'f3g5', 'g7g6',
+    'd1g4'
+  ];
+  const quietBest = makeCand('b2b3', ['b2b3', 'c7c5', 'c2c3', 'a7a6'], { cp: 120, pvIdx: 1 });
+  const planCand = makeCand('c2c3', fourMovePv, { cp: 108, pvIdx: 2 });
+  const sel = selectBrilliantOrBest(startFen, [quietBest, planCand], { brilliantHunt: true });
+  assert.equal(sel.move, 'c2c3');
+  assert.equal(sel.isBrilliantSetup, true);
+  assert.equal(sel.plannedSacrifice?.inMoves, 4);
+
+  // Angriffsbatterie: Dame zieht auf d3 vor Läufer c2 in Richtung schwarzer König g8
+  const batteryFen = '5rk1/5ppp/8/8/8/8/2B2PPP/3Q2K1 w - - 0 1';
+  const batteryEval = evaluateBrilliantSetup(batteryFen, makeCand('d1d3', ['d1d3', 'g7g6']), makeCand('d1d3', ['d1d3', 'g7g6']));
+  assert.ok(batteryEval.reasons.includes('Angriffsbatterie auf König'), `Gründe: ${batteryEval.reasons.join(', ')}`);
+
+  // Turm-Angriffslinie / Turmschwenk auf die 3. Reihe
+  const rookLiftFen = '5rk1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1';
+  const rookEval = evaluateBrilliantSetup(rookLiftFen, makeCand('a1a3', ['a1a3', 'g7g6']), makeCand('a1a3', ['a1a3', 'g7g6']));
+  assert.ok(rookEval.reasons.includes('Turm-Angriffslinie'), `Gründe: ${rookEval.reasons.join(', ')}`);
+});
+
+test('v3.5: BrilliantEngine Opfer-Radar findet verstecktes Opfer auf Rang 5 außerhalb Top-4 MultiPV', async () => {
+  const posA = 'r1bq1rk1/1ppn1ppp/p3p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1';
+  const engine = new BrilliantEngine({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4
+  });
+  try {
+    const withoutRadar = await engine.analyze(posA, {
+      depth: 8,
+      multiPV: 4,
+      sacrificeProbe: false,
+      brilliantLookahead: false
+    });
+    assert.equal(withoutRadar.move, 'c2c3');
+    assert.equal(withoutRadar.isBrilliant, false);
+
+    const withRadar = await engine.analyze(posA, {
+      depth: 8,
+      multiPV: 4,
+      sacrificeProbe: true,
+      brilliantLookahead: false
+    });
+    assert.equal(withRadar.move, 'd3h7');
+    assert.equal(withRadar.isBrilliant, true);
+    assert.ok(withRadar.searchStats?.sacrificeProbed > 0);
+    const radarCand = withRadar.candidates.find((c) => c.move === 'd3h7');
+    assert.equal(radarCand?.fromSacrificeProbe, true);
+  } finally {
+    await engine.close();
+  }
+});
+
+test('v3.5: BrilliantEngine 2-Zug-Lookahead entdeckt versteckten Aufbauzug in Normal- und Architect-Modus', async () => {
+  const posB1 = 'r1bq1rk1/p1pn1ppp/1p2p3/3pP3/3P4/5N2/PPP1BPPP/R1BQ1RK1 w - - 0 1';
+  const engine = new BrilliantEngine({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4
+  });
+  try {
+    const normalRes = await engine.analyze(posB1, {
+      depth: 8,
+      multiPV: 4,
+      sacrificeProbe: false,
+      brilliantLookahead: true,
+      brilliantHunt: true,
+      architectMode: false
+    });
+    assert.equal(normalRes.move, 'e2d3');
+    assert.equal(normalRes.isBrilliantSetup, true);
+    assert.equal(normalRes.plannedSacrifice?.verifiedByLookahead, true);
+    assert.equal(normalRes.plannedSacrifice?.move, 'd3h7');
+    assert.ok(normalRes.searchStats?.lookaheadBranches >= 1);
+
+    const archRes = await engine.analyze(posB1, {
+      depth: 8,
+      multiPV: 4,
+      sacrificeProbe: false,
+      brilliantLookahead: true,
+      architectMode: true,
+      architectMaxLossCp: 10
+    });
+    assert.equal(archRes.move, 'e2d3');
+    assert.equal(archRes.isBrilliantSetup, true);
+    assert.equal(archRes.architectPlan?.plannedSacrifice?.verifiedByLookahead, true);
+    assert.equal(archRes.architectPlan?.zeroLossGuaranteed, true);
+  } finally {
+    await engine.close();
+  }
+});
+
+test('v3.5: Alle Eröffnungen in OPENING_BOOK und SHARP_BOOK_LINES sind legal spielbar', () => {
+  assert.ok(SHARP_BOOK_LINES.length >= 27);
+  for (const list of [OPENING_BOOK, SHARP_BOOK_LINES]) {
+    for (const entry of list) {
+      const c = new Chess(FENS.startpos);
+      const tokens = String(entry.moves || '').trim().split(/\s+/).filter(Boolean);
+      assert.ok(tokens.length > 0, `Leere Eröffnung: ${entry.name}`);
+      for (const tok of tokens) {
+        const m = c.move(tok);
+        assert.ok(m, `Illegaler Zug ${tok} in ${entry.eco} ${entry.name}`);
+      }
+    }
+  }
+});
+
+test('HTTP-Server v3.5: sacrificeProbe, brilliantLookahead, multiPV bis 20, searchStats & Cache-Trennung', async () => {
+  const posA = 'r1bq1rk1/1ppn1ppp/p3p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1';
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // 1. SSE ohne sacrificeProbe
+    const offText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(posA)}&depth=8&multiPV=4&sacrificeProbe=false&brilliantLookahead=false`
+    )).text();
+    const offDone = JSON.parse(offText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(offDone.result?.move, 'c2c3');
+    assert.equal(offDone.result?.isBrilliant, false);
+    assert.ok(offDone.result?.searchStats);
+
+    // 2. SSE mit sacrificeProbe=true -> eigener Cache-Key & findet d3h7
+    const onText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(posA)}&depth=8&multiPV=4&sacrificeProbe=true&brilliantLookahead=false`
+    )).text();
+    const onDone = JSON.parse(onText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(Boolean(onDone.result?.fromCache), false);
+    assert.equal(onDone.result?.move, 'd3h7');
+    assert.equal(onDone.result?.isBrilliant, true);
+    assert.ok(onDone.result?.searchStats?.sacrificeProbed > 0);
+
+    // 3. POST /api/move akzeptiert multiPV > 12 (bis 20) und liefert searchStats
+    const moveRes = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.startpos, depth: 8, multiPV: 16, useOpeningBook: false })
+    })).json();
+    assert.ok(moveRes.result?.move);
+    assert.ok(moveRes.result?.searchStats?.totalMovesScanned >= 1);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v3.6: Modus-Metadaten, Aliase und Stil-Differenzierung (crazy, aggressive, brilliant, gm, precise)', () => {
+  assert.equal(listPlayModes().length, 13);
+  assert.ok(PLAY_MODES.pure && PLAY_MODES.brilliant && PLAY_MODES.crazy && PLAY_MODES.aggressive);
+  assert.equal(normalizeModeId('chaos'), 'crazy');
+  assert.equal(normalizeModeId('tal'), 'tal');
+  assert.equal(normalizeModeId('precise'), 'precise');
+  assert.equal(normalizeModeId('unknown'), null);
+  assert.equal(getModeConfig('chaos').id, 'crazy');
+  assert.equal(getModeConfig('tal').id, 'brilliant');
+  assert.equal(getModeConfig('precise').brilliantMaxLossCp, 10);
+
+  // 1. Crazy-Modus: vermeidet langweiligen Damentausch, wählt scharfe Spannung innerhalb <= 25 cp
+  const crazyFen = 'r4rk1/ppp2ppp/3p4/3q4/3Q4/2N2N2/PPP2PPP/R3R1K1 w - - 0 1';
+  const tradeCand = makeCand('d4d5', ['d4d5', 'c7c6', 'd5d6', 'a8d8'], { cp: 80, pvIdx: 1, san: 'Qd5' });
+  const sharpCand = makeCand('d4g4', ['d4g4', 'f8e8', 'c3e4', 'g8h8', 'g4h4', 'f7f6'], { cp: 62, pvIdx: 2, san: 'Qg4' });
+  const crazyTradeEval = evaluateCrazyCandidate(crazyFen, tradeCand, tradeCand);
+  const crazySharpEval = evaluateCrazyCandidate(crazyFen, sharpCand, tradeCand);
+  assert.ok(crazySharpEval.netScore > crazyTradeEval.netScore, `Erwartet höheren Crazy-Score: sharp=${crazySharpEval.netScore}, trade=${crazyTradeEval.netScore}`);
+  const crazyPicked = selectMoveByMode(crazyFen, {
+    move: tradeCand.move,
+    bestMove: tradeCand.move,
+    candidates: [tradeCand, sharpCand],
+    reason: 'Damentausch'
+  }, { style: 'crazy' });
+  assert.equal(crazyPicked.move, 'd4g4');
+  assert.equal(crazyPicked.mode, 'crazy');
+  assert.equal(crazyPicked.modeLabel, PLAY_MODES.crazy.label);
+
+  // 2. Aggressiv-Modus: wählt starken Königsangriff (Batterie/Druck) innerhalb <= 18 cp und schützt eigenen König
+  const aggFen = 'r2q1rk1/ppp2ppp/2n5/8/2B5/5N2/PPP2PPP/R2Q1RK1 w - - 0 1';
+  const quietCand = makeCand('a2a3', ['a2a3', 'd8f6', 'c2c3'], { cp: 50, pvIdx: 1, san: 'a3' });
+  const attackCand = makeCand('d1d3', ['d1d3', 'd8f6', 'a1e1', 'f8e8', 'd3h7'], { cp: 38, pvIdx: 2, san: 'Qd3' });
+  const aggQuietEval = evaluateAggressiveCandidate(aggFen, quietCand, quietCand, null);
+  const aggAttackEval = evaluateAggressiveCandidate(aggFen, attackCand, quietCand, aggQuietEval.ownDangerIncrease);
+  assert.ok(aggAttackEval.netScore > aggQuietEval.netScore, `Erwartet höheren Aggressiv-Score: attack=${aggAttackEval.netScore}, quiet=${aggQuietEval.netScore}`);
+  const aggPicked = selectMoveByMode(aggFen, {
+    move: quietCand.move,
+    bestMove: quietCand.move,
+    candidates: [quietCand, attackCand],
+    reason: 'Ruhiger Zug'
+  }, { style: 'aggressive' });
+  assert.equal(aggPicked.move, 'd1d3');
+  assert.equal(aggPicked.mode, 'aggressive');
+
+  // 3. Brillant-Modus: spielt !!-Opfer bei <= 25 cp, verwirft es bei 35 cp
+  const brilBest = makeCand('c2c3', ['c2c3', 'e8g8'], { cp: 100, pvIdx: 1, san: 'c3' });
+  const brilOk = makeCand('d3h7', ['d3h7', 'g8h7', 'f3g5'], {
+    cp: 80,
+    pvIdx: 2,
+    san: 'Bxh7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Griechisches Opfer', reason: 'Lxh7+' }
+  });
+  const brilTooHigh = makeCand('d3h7', ['d3h7', 'g8h7', 'f3g5'], {
+    cp: 65,
+    pvIdx: 2,
+    san: 'Bxh7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Griechisches Opfer', reason: 'Lxh7+' }
+  });
+  assert.equal(
+    selectMoveByMode(FENS.greekGiftDeclined, { move: 'c2c3', bestMove: 'c2c3', candidates: [brilBest, brilOk] }, { style: 'brilliant' }).move,
+    'd3h7'
+  );
+  assert.equal(
+    selectMoveByMode(FENS.greekGiftDeclined, { move: 'c2c3', bestMove: 'c2c3', candidates: [brilBest, brilTooHigh] }, { style: 'brilliant' }).move,
+    'c2c3'
+  );
+
+  // 4. GM & Precise: bleiben objektiv stark (gm <= 25 cp bei Opfer, precise <= 10 cp bei Opfer)
+  const bril8 = makeCand('d3h7', ['d3h7', 'g8h7', 'f3g5'], {
+    cp: 92,
+    pvIdx: 2,
+    san: 'Bxh7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Griechisches Opfer', reason: 'Lxh7+' }
+  });
+  const bril18 = makeCand('d3h7', ['d3h7', 'g8h7', 'f3g5'], {
+    cp: 82,
+    pvIdx: 2,
+    san: 'Bxh7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Griechisches Opfer', reason: 'Lxh7+' }
+  });
+  const bril30 = makeCand('d3h7', ['d3h7', 'g8h7', 'f3g5'], {
+    cp: 70,
+    pvIdx: 2,
+    san: 'Bxh7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Griechisches Opfer', reason: 'Lxh7+' }
+  });
+  assert.equal(selectMoveByMode(FENS.greekGiftDeclined, { move: 'c2c3', bestMove: 'c2c3', candidates: [brilBest, bril18] }, { style: 'gm' }).move, 'd3h7');
+  assert.equal(selectMoveByMode(FENS.greekGiftDeclined, { move: 'c2c3', bestMove: 'c2c3', candidates: [brilBest, bril30] }, { style: 'gm' }).move, 'c2c3');
+  assert.equal(selectMoveByMode(FENS.greekGiftDeclined, { move: 'c2c3', bestMove: 'c2c3', candidates: [brilBest, bril8] }, { style: 'precise' }).move, 'd3h7');
+  assert.equal(selectMoveByMode(FENS.greekGiftDeclined, { move: 'c2c3', bestMove: 'c2c3', candidates: [brilBest, bril18] }, { style: 'precise' }).move, 'c2c3');
+});
+
+test('v3.6: Near-Perfect Sicherheitsgarantien über alle starken Modi', () => {
+  const strongModes = ['brilliant', 'crazy', 'aggressive', 'architect', 'trap', 'gm', 'precise'];
+
+  // 1. Matt in 1 niemals gegen langsameres Opfer-Matt eintauschen
+  const m1 = makeCand('e1e8', ['e1e8'], { mateIn: 1, pvIdx: 1, san: 'Re8#' });
+  const m2Sac = makeCand('f1f7', ['f1f7', 'g8f7', 'e1e8'], {
+    mateIn: 2,
+    pvIdx: 2,
+    san: 'Qxf7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Matt-Opfer', reason: 'Dxf7+' }
+  });
+  for (const mode of strongModes) {
+    const res = selectMoveByMode(FENS.mateInOneWithSacAlt, {
+      move: m1.move,
+      bestMove: m1.move,
+      candidates: [m1, m2Sac],
+      reason: 'Matt in 1'
+    }, { style: mode });
+    assert.equal(res.move, 'e1e8', `Modus ${mode} darf Matt in 1 nicht verzögern`);
+  }
+
+  // 2. Kritischen Only-Move (+120 vs +20) niemals verspielen
+  const onlyBest = makeCand('c2c3', ['c2c3', 'e8g8'], { cp: 120, pvIdx: 1, san: 'c3' });
+  const onlySac = makeCand('d3h7', ['d3h7', 'g8h7', 'f3g5'], {
+    cp: 20,
+    pvIdx: 2,
+    san: 'Bxh7+',
+    isBrilliantCandidate: true,
+    sacrifice: { isSacrifice: true, accepted: true, motif: 'Griechisches Opfer', reason: 'Lxh7+' }
+  });
+  for (const mode of strongModes) {
+    const res = selectMoveByMode(FENS.greekGiftDeclined, {
+      move: onlyBest.move,
+      bestMove: onlyBest.move,
+      candidates: [onlyBest, onlySac],
+      reason: 'Only-Move'
+    }, { style: mode });
+    assert.equal(res.move, 'c2c3', `Modus ${mode} darf Only-Move nicht aufgeben`);
+  }
+
+  // 3. Kein Scheinangriff mit 55 cp Verlust
+  const solidBest = makeCand('a2a3', ['a2a3', 'd8f6'], { cp: 80, pvIdx: 1, san: 'a3' });
+  const fakeAttack = makeCand('d1h5', ['d1h5', 'g7g6', 'h5e2', 'd8e7'], { cp: 25, pvIdx: 2, san: 'Qh5' });
+  for (const mode of strongModes) {
+    const res = selectMoveByMode('r2q1rk1/ppp2ppp/2n5/8/2B5/5N2/PPP2PPP/R2Q1RK1 w - - 0 1', {
+      move: solidBest.move,
+      bestMove: solidBest.move,
+      candidates: [solidBest, fakeAttack],
+      reason: 'Solide'
+    }, { style: mode });
+    assert.equal(res.move, 'a2a3', `Modus ${mode} darf keinen 55-cp-Scheinangriff wählen`);
+  }
+});
+
+test('v3.6: pickBookMove liefert legale Züge für alle Modi', () => {
+  const styles = ['brilliant', 'crazy', 'aggressive', 'architect', 'gm', 'precise', 'trap'];
+  for (const style of styles) {
+    const mv = pickBookMove(FENS.startpos, { style, rng: () => 0.15 });
+    assert.ok(mv && mv.isBook === true && mv.move && mv.san, `Kein Buchzug für Stil ${style}`);
+    const c = new Chess(FENS.startpos);
+    assert.ok(c.move({ from: mv.from, to: mv.to, ...(mv.promotion ? { promotion: mv.promotion } : {}) }), `Illegaler Buchzug für Stil ${style}`);
+  }
+});
+
+test('HTTP-Server v3.6: playModes in /api/status, Modus-Felder, Cache-Trennung & human-Stripping im Stream', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // 1. /api/status liefert playModes (8 Einträge inkl. pure)
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.ok(Array.isArray(status.playModes));
+    assert.equal(status.playModes.length, 13);
+
+    // 2. SSE-Analyse liefert Modus-Metadaten & trennt Cache pro Modus
+    const seenModes = new Set();
+    for (const style of ['brilliant', 'crazy', 'aggressive', 'precise']) {
+      const sseText = await (await fetch(
+        `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.greekGiftDeclined)}&depth=8&multiPV=4&style=${style}`
+      )).text();
+      const done = JSON.parse(sseText.split('event: done\ndata: ')[1].split('\n')[0]);
+      assert.equal(done.result?.mode, style);
+      assert.ok(done.result?.modeLabel);
+      assert.ok(done.result?.modeAccent);
+      assert.equal(Boolean(done.result?.fromCache), false, `Cache-Miss erwartet für erstmaligen Aufruf von style=${style}`);
+      seenModes.add(done.result.mode);
+    }
+    assert.equal(seenModes.size, 4);
+
+    // 3. POST /api/move akzeptiert verschiedene Modi und liefert mode/modeLabel/modeAccent
+    for (const style of ['crazy', 'aggressive', 'brilliant', 'precise']) {
+      const moveRes = await (await fetch(`${baseUrl}/api/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style, useOpeningBook: false })
+      })).json();
+      assert.equal(moveRes.result?.mode, style);
+      assert.ok(moveRes.result?.modeLabel);
+      assert.ok(moveRes.result?.modeAccent);
+      assert.ok(moveRes.result?.move);
+    }
+
+    // 4. Live-Analyse-Stream entfernt style=human, damit Hinweise nie absichtlich geschwächt werden
+    const humanStream = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.greekGiftDeclined)}&depth=8&multiPV=4&style=human`
+    )).text();
+    const humanDone = JSON.parse(humanStream.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.notEqual(humanDone.result?.mode, 'human');
+    assert.equal(Boolean(humanDone.result?.nativeEloActive), false);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v3.7: getMaxHardware, parseInfoTelemetry (tbhits/currmove), pure/reckless/max Aliase & buildPureEngineResult', () => {
+  const maxHw = getMaxHardware();
+  assert.ok(maxHw.threads >= 1 && maxHw.threads <= 128);
+  assert.ok(maxHw.hash >= 256 && maxHw.hash <= 8192);
+  assert.equal(maxHw.hash % 64, 0);
+
+  const t = parseInfoTelemetry('info depth 28 seldepth 44 nodes 9000000 nps 4500000 hashfull 420 tbhits 123 currmove e2e4 time 2000');
+  assert.equal(t.tbhits, 123);
+  assert.equal(t.currmove, 'e2e4');
+  assert.equal(t.hashfull, 420);
+  assert.equal(t.timeMs, 2000);
+
+  assert.equal(normalizeModeId('pure'), 'pure');
+  assert.equal(normalizeModeId('reckless'), 'pure');
+  assert.equal(normalizeModeId('max'), 'pure');
+  assert.equal(normalizeModeId('raw'), 'pure');
+  assert.equal(getModeConfig('reckless').id, 'pure');
+  assert.equal(getModeConfig('max').pureEngine, true);
+
+  const pureBuilt = buildPureEngineResult(FENS.startpos, [makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3'], { cp: 32, pvIdx: 1, depth: 24 })], {
+    telemetry: { seldepth: 36 }
+  });
+  assert.equal(pureBuilt.move, 'e2e4');
+  assert.equal(pureBuilt.pureMode, true);
+  assert.equal(pureBuilt.isBrilliant, false);
+  assert.equal(pureBuilt.mode, 'pure');
+  assert.deepEqual(pureBuilt.pvSan, ['e4', 'e5', 'Nf3']);
+  assert.match(pureBuilt.reason, /Reckless Max/);
+});
+
+test('v3.7: BrilliantEngine pureMode nutzt MultiPV 1, überspringt Opfer-Radar/Lookahead/Verify und liefert 100% Raw-#1', async () => {
+  const posA = 'r1bq1rk1/1ppn1ppp/p3p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1';
+  const engine = new BrilliantEngine({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 6
+  });
+  try {
+    const pureRes = await engine.analyze(posA, {
+      depth: 8,
+      pureMode: true,
+      sacrificeProbe: true,
+      brilliantLookahead: true,
+      deepVerify: true
+    });
+    assert.equal(pureRes.move, 'c2c3');
+    assert.equal(pureRes.pureMode, true);
+    assert.equal(pureRes.mode, 'pure');
+    assert.equal(pureRes.isBrilliant, false);
+    assert.equal(pureRes.candidates.length, 1);
+    assert.equal(pureRes.searchStats.sacrificeProbed, 0);
+    assert.equal(pureRes.searchStats.lookaheadBranches, 0);
+    assert.ok(Number.isFinite(pureRes.telemetry?.hashfull));
+    assert.ok(Number.isFinite(pureRes.telemetry?.timeMs));
+
+    // Gegenprobe: im normalen Brillant-Modus findet Opfer-Radar weiterhin d3h7
+    const brilRes = await engine.analyze(posA, {
+      depth: 8,
+      multiPV: 4,
+      sacrificeProbe: true,
+      brilliantLookahead: false,
+      style: 'brilliant'
+    });
+    assert.equal(brilRes.move, 'd3h7');
+    assert.equal(brilRes.isBrilliant, true);
+  } finally {
+    await engine.close();
+  }
+});
+
+test('v3.7: BrilliantEngine clearHash() leert Hash & Analyse-Cache sauber', async () => {
+  const engine = new BrilliantEngine({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 2
+  });
+  try {
+    const first = await engine.analyze(FENS.startpos, { depth: 8, pureMode: true });
+    assert.equal(Boolean(first.fromCache), false);
+    const second = await engine.analyze(FENS.startpos, { depth: 8, pureMode: true });
+    assert.equal(second.fromCache, true);
+
+    const cleared = await engine.clearHash();
+    assert.equal(cleared.ok, true);
+    assert.equal(cleared.cleared, true);
+    assert.equal(cleared.method, 'Clear Hash');
+
+    const third = await engine.analyze(FENS.startpos, { depth: 8, pureMode: true });
+    assert.equal(Boolean(third.fromCache), false);
+  } finally {
+    await engine.close();
+  }
+});
+
+test('HTTP-Server v3.7: /api/status (maxHardware, supportsClearHash), /api/clear-hash, pureMode SSE & style=pure ohne Buch', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // 1. /api/status liefert maxHardware & supportsClearHash
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.ok(status.maxHardware?.threads >= 1);
+    assert.ok(status.maxHardware?.hash >= 256);
+    assert.equal(status.playModes.length, 13);
+
+    // 2. SSE mit pureMode=true liefert 100% Raw-Ergebnis + MultiPV 1 + Telemetrie
+    const sseText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.greekGiftDeclined)}&depth=8&pureMode=true`
+    )).text();
+    const done = JSON.parse(sseText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(done.result?.pureMode, true);
+    assert.equal(done.result?.mode, 'pure');
+    assert.equal(done.result?.candidates?.length, 1);
+    assert.ok(Number.isFinite(done.result?.telemetry?.hashfull));
+
+    // 3. POST /api/move mit style=pure überspringt das Eröffnungsbuch
+    const moveRes = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.startpos, depth: 8, style: 'pure', useOpeningBook: true })
+    })).json();
+    assert.equal(moveRes.result?.pureMode, true);
+    assert.equal(moveRes.result?.mode, 'pure');
+    assert.equal(Boolean(moveRes.result?.isBook), false);
+    assert.equal(moveRes.result?.move, 'e2e4');
+
+    // 4. POST /api/clear-hash
+    const clearRes = await (await fetch(`${baseUrl}/api/clear-hash`, { method: 'POST' })).json();
+    assert.equal(clearRes.ok, true);
+    assert.equal(clearRes.cleared, true);
+    assert.equal(clearRes.method, 'Clear Hash');
+
+    const statusAfter = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(statusAfter.supportsClearHash, true);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v3.8: classifyMove unterscheidet alle 10 Kategorien inkl. excellent, good, miss und liefert Coach-Text + PV', () => {
+  assert.equal(CLASSIFICATION_META.length, 10);
+  assert.equal(Object.keys(createEmptyCounts()).length, 10);
+
+  const flatBefore = selectBrilliantOrBest(FENS.startpos, [
+    makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3'], { cp: 40, pvIdx: 1 }),
+    makeCand('d2d4', ['d2d4', 'd7d5', 'c2c4'], { cp: 25, pvIdx: 2 })
+  ]);
+
+  // Exzellent (<= 2.0% winLoss, nicht Top-Zug)
+  const exc = classifyMove({
+    fenBefore: FENS.startpos,
+    playedUci: 'd2d4',
+    analysisBefore: flatBefore,
+    analysisAfter: { scoreWhite: 25, mateWhite: null, pv: ['d7d5'] }
+  });
+  assert.equal(exc.type, 'excellent');
+  assert.equal(exc.symbol, '✓');
+  assert.ok(exc.coachText && exc.coachText.length > 5);
+  assert.ok(Array.isArray(exc.bestPvUci) && exc.bestPvUci.length >= 1);
+
+  // Gut (2.0 < winLoss <= 5.0)
+  const good = classifyMove({
+    fenBefore: FENS.startpos,
+    playedUci: 'c2c4',
+    analysisBefore: flatBefore,
+    analysisAfter: { scoreWhite: 0, mateWhite: null, pv: ['e7e5'] }
+  });
+  assert.equal(good.type, 'good');
+  assert.equal(good.symbol, '○');
+
+  // Verpasste Chance (winBefore >= 70, winLoss >= 12, winAfter >= 38)
+  const winningBefore = selectBrilliantOrBest(FENS.startpos, [
+    makeCand('e2e4', ['e2e4', 'e7e5'], { cp: 320, pvIdx: 1 }),
+    makeCand('d2d4', ['d2d4', 'd7d5'], { cp: 280, pvIdx: 2 })
+  ]);
+  const miss = classifyMove({
+    fenBefore: FENS.startpos,
+    playedUci: 'a2a3',
+    analysisBefore: winningBefore,
+    analysisAfter: { scoreWhite: 20, mateWhite: null, pv: ['d7d5'] }
+  });
+  assert.equal(miss.type, 'miss');
+  assert.equal(miss.symbol, '✕');
+  assert.equal(miss.missedWin, true);
+  assert.match(miss.coachText, /Verpasste/i);
+
+  // Buchzug
+  const book = classifyMove({ fenBefore: FENS.startpos, playedUci: 'e2e4', analysisBefore: null, analysisAfter: null, isBook: true });
+  assert.equal(book.type, 'book');
+  assert.ok(book.coachText.includes('Eröffnungstheorie'));
+});
+
+test('v3.8: estimateGameRating, computePhaseRatings und buildKeyMoments liefern konsistente Report-Daten', () => {
+  const high = estimateGameRating({ accuracy: 96, counts: { ...createEmptyCounts(), brilliant: 1 }, moveCount: 25 });
+  const mid = estimateGameRating({ accuracy: 78, counts: { ...createEmptyCounts(), mistake: 2 }, moveCount: 25 });
+  const low = estimateGameRating({ accuracy: 52, counts: { ...createEmptyCounts(), blunder: 5 }, moveCount: 25 });
+  assert.ok(high > mid && mid > low);
+  assert.ok(high >= 2400 && high <= 3000);
+  assert.ok(low >= 400 && low <= 1200);
+
+  const endgameFen = '4k3/8/4K3/8/8/8/4R3/8 w - - 0 1';
+  const entries = [
+    { ply: 1, color: 'w', san: 'e4', move: 'e2e4', fenBefore: FENS.startpos, classification: { type: 'book', symbol: '📖', label: 'Buchzug', winLoss: 0, coachText: 'Buch' } },
+    { ply: 2, color: 'b', san: 'e5', move: 'e7e5', fenBefore: FENS.startpos, classification: { type: 'book', symbol: '📖', label: 'Buchzug', winLoss: 0, coachText: 'Buch' } },
+    { ply: 18, color: 'w', san: 'Qh5', move: 'd1h5', fenBefore: FENS.greekGiftDeclined, classification: { type: 'blunder', symbol: '??', label: 'Patzer', bestSan: 'c3', winLoss: 28, coachText: 'Patzer!' } },
+    { ply: 35, color: 'w', san: 'Re7', move: 'e2e7', fenBefore: endgameFen, classification: { type: 'brilliant', symbol: '!!', label: 'Brillant', bestSan: 'Re7', winLoss: 0, motif: 'Matt-Opfer', coachText: 'Stark!' } }
+  ];
+  const phases = computePhaseRatings(entries);
+  assert.equal(phases.w.opening.moveCount, 1);
+  assert.equal(phases.w.middlegame.moveCount, 1);
+  assert.equal(phases.w.endgame.moveCount, 1);
+  assert.equal(phases.w.opening.accuracy, 100);
+  assert.ok(phases.w.middlegame.accuracy < phases.w.opening.accuracy);
+
+  const kms = buildKeyMoments(entries);
+  assert.equal(kms.length, 2);
+  assert.deepEqual(kms.map((k) => k.type), ['blunder', 'brilliant']);
+});
+
+test('HTTP-Server v3.8: /api/review liefert Rating-Schätzung, Phasen, 10-Kategorien-Counts, Key Moments & Coach-Text', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const c = new Chess(FENS.greekGiftDeclined);
+    const fens = [c.fen()];
+    const uciMoves = [];
+    for (const san of ['Bxh7+', 'Kh8', 'Ng5']) {
+      const m = c.move(san);
+      uciMoves.push(m.from + m.to + (m.promotion || ''));
+      fens.push(c.fen());
+    }
+    const text = await (await fetch(`${baseUrl}/api/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fens, moves: uciMoves, depth: 8, multiPV: 4 })
+    })).text();
+    const lines = text.trim().split('\n').map((l) => JSON.parse(l));
+    const progress = lines.filter((l) => l.type === 'progress');
+    const done = lines.find((l) => l.type === 'done');
+    assert.ok(progress.length === 3);
+    assert.ok(progress[0].ply.classification?.coachText);
+    assert.ok(Array.isArray(progress[0].ply.classification?.bestPvUci));
+    assert.ok(done?.summary);
+    assert.ok(Number.isFinite(done.summary.whiteRating) && done.summary.whiteRating >= 400);
+    assert.ok(Number.isFinite(done.summary.blackRating) && done.summary.blackRating >= 400);
+    assert.ok(done.summary.phases?.w?.opening && done.summary.phases?.b?.endgame);
+    assert.ok(Array.isArray(done.summary.keyMoments));
+    assert.equal(Object.keys(done.summary.counts.w).length, 10);
+    assert.equal(Object.keys(done.summary.counts.b).length, 10);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v3.9: Reckless-Modelle Metadaten, Aliase und Stil-Auswahl (trickieless, drawless, endgameless, gambitless, fortressless)', () => {
+  const newIds = ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless'];
+  const modes = listPlayModes();
+  for (const id of newIds) {
+    const cfg = modes.find((m) => m.id === id);
+    assert.ok(cfg, `Modus ${id} fehlt in listPlayModes()`);
+    assert.equal(cfg.group, 'reckless', `Modus ${id} sollte group='reckless' haben`);
+  }
+  assert.equal(PLAY_MODES.pure.group, 'reckless');
+
+  // Aliase prüfen
+  assert.equal(normalizeModeId('tricky'), 'trickieless');
+  assert.equal(normalizeModeId('trickyless'), 'trickieless');
+  assert.equal(normalizeModeId('equal'), 'drawless');
+  assert.equal(normalizeModeId('equalless'), 'drawless');
+  assert.equal(normalizeModeId('balance'), 'drawless');
+  assert.equal(normalizeModeId('grind'), 'endgameless');
+  assert.equal(normalizeModeId('endgame'), 'endgameless');
+  assert.equal(normalizeModeId('karpov'), 'endgameless');
+  assert.equal(normalizeModeId('gambit'), 'gambitless');
+  assert.equal(normalizeModeId('sacless'), 'gambitless');
+  assert.equal(normalizeModeId('romantic'), 'gambitless');
+  assert.equal(normalizeModeId('fortress'), 'fortressless');
+  assert.equal(normalizeModeId('solid'), 'fortressless');
+  assert.equal(normalizeModeId('petrosian'), 'fortressless');
+  assert.equal(normalizeModeId('iron'), 'fortressless');
+
+  // 1. Trickieless: wählt giftige Gabel/Schach-Drohung (<= 28 cp), meidet Patzer (-120 cp)
+  const trickyFen = 'r3k2r/pp3ppp/4q3/1N6/8/8/PPP1PPPP/R2QK2R w KQkq - 0 1';
+  const trickyQuiet = makeCand('a2a3', ['a2a3'], { cp: 20, pvIdx: 1, san: 'a3' });
+  const trickyFork = makeCand('b5c7', ['b5c7'], { cp: 0, pvIdx: 2, san: 'Nc7+' });
+  const trickyBlunder = makeCand('b5a7', ['b5a7'], { cp: -120, pvIdx: 3, san: 'Nxa7' });
+  const trickyRes = selectMoveByMode(
+    trickyFen,
+    { move: 'a2a3', candidates: [trickyQuiet, trickyFork, trickyBlunder] },
+    { style: 'trickieless' }
+  );
+  assert.equal(trickyRes.move, 'b5c7');
+  assert.equal(trickyRes.mode, 'trickieless');
+  assert.match(trickyRes.reason, /Trickieless/);
+  const trickyEv = evaluateTrickielessCandidate(trickyFen, trickyFork, trickyQuiet);
+  assert.ok(trickyEv.rawScore >= 30);
+
+  // 2. Drawless: hält Bewertung aktiv nahe 0.00 (Equal), aber verteidigt zäh bei Verluststellung
+  const drawCandidates = [
+    makeCand('e2e4', ['e2e4'], { cp: 110, pvIdx: 1, san: 'e4' }),
+    makeCand('d2d4', ['d2d4'], { cp: 6, pvIdx: 2, san: 'd4' }),
+    makeCand('c2c4', ['c2c4'], { cp: -20, pvIdx: 3, san: 'c4' }),
+    makeCand('g2g4', ['g2g4'], { cp: -180, pvIdx: 4, san: 'g4' })
+  ];
+  const drawRes = selectMoveByMode(
+    FENS.startpos,
+    { move: 'e2e4', candidates: drawCandidates },
+    { style: 'drawless' }
+  );
+  assert.equal(drawRes.move, 'd2d4');
+  assert.equal(drawRes.mode, 'drawless');
+  assert.match(drawRes.reason, /Drawless \(Ziel 0\.00/);
+  const drawEv = evaluateDrawlessCandidate(FENS.startpos, drawCandidates[1], drawCandidates[0]);
+  assert.equal(drawEv.absCp, 6);
+
+  const losingDrawRes = selectMoveByMode(
+    FENS.startpos,
+    {
+      move: 'e2e4',
+      candidates: [
+        makeCand('e2e4', ['e2e4'], { cp: -120, pvIdx: 1, san: 'e4' }),
+        makeCand('d2d4', ['d2d4'], { cp: -240, pvIdx: 2, san: 'd4' })
+      ]
+    },
+    { style: 'drawless' }
+  );
+  assert.equal(losingDrawRes.move, 'e2e4');
+  assert.match(losingDrawRes.reason, /Verteidigung/);
+
+  // 3. Endgameless: bevorzugt Königszentralisierung im Endspiel innerhalb <= 15 cp
+  const endFen = '6k1/5ppp/8/8/P7/8/5PPP/6K1 w - - 0 1';
+  const endQuiet = makeCand('h2h3', ['h2h3'], { cp: 100, pvIdx: 1, san: 'h3' });
+  const endKing = makeCand('g1f1', ['g1f1'], { cp: 98, pvIdx: 2, san: 'Kf1' });
+  const endRes = selectMoveByMode(
+    endFen,
+    { move: 'h2h3', candidates: [endQuiet, endKing] },
+    { style: 'endgameless' }
+  );
+  assert.equal(endRes.move, 'g1f1');
+  assert.equal(endRes.mode, 'endgameless');
+  assert.match(endRes.reason, /Endgameless/);
+  const endEv = evaluateEndgamelessCandidate(endFen, endKing, endQuiet);
+  assert.ok(endEv.reasons.some((r) => /König/.test(r)));
+
+  // 4. Gambitless: wählt aktives Gambit-Opfer innerhalb <= 35 cp
+  const gambitQuiet = makeCand('h2h3', ['h2h3'], { cp: 20, pvIdx: 1, san: 'h3' });
+  const gambitSac = makeCand('f2f4', ['f2f4'], {
+    cp: 0,
+    pvIdx: 2,
+    san: 'f4',
+    sacrifice: { isSacrifice: true, reason: 'Königsgambit' }
+  });
+  const gambitRes = selectMoveByMode(
+    FENS.startpos,
+    { move: 'h2h3', candidates: [gambitQuiet, gambitSac] },
+    { style: 'gambitless' }
+  );
+  assert.equal(gambitRes.move, 'f2f4');
+  assert.equal(gambitRes.mode, 'gambitless');
+  assert.match(gambitRes.reason, /Gambitless/);
+  const gambitEv = evaluateGambitlessCandidate(FENS.startpos, gambitSac, gambitQuiet);
+  assert.ok(gambitEv.rawScore >= 28);
+
+  // 5. Fortressless: bevorzugt Rochade in die Festung innerhalb <= 12 cp
+  const fortFen = 'r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+  const fortQuiet = makeCand('a2a3', ['a2a3'], { cp: 30, pvIdx: 1, san: 'a3' });
+  const fortCastle = makeCand('e1g1', ['e1g1'], { cp: 22, pvIdx: 2, san: 'O-O' });
+  const fortRes = selectMoveByMode(
+    fortFen,
+    { move: 'a2a3', candidates: [fortQuiet, fortCastle] },
+    { style: 'fortressless' }
+  );
+  assert.equal(fortRes.move, 'e1g1');
+  assert.equal(fortRes.mode, 'fortressless');
+  assert.match(fortRes.reason, /Fortressless/);
+  const fortEv = evaluateFortresslessCandidate(fortFen, fortCastle, fortQuiet, 0);
+  assert.equal(fortEv.kingSafe, true);
+  assert.ok(fortEv.reasons.some((r) => /Rochade/.test(r)));
+});
+
+test('v3.9: pickBookMove liefert legale Buchzüge für alle 5 Reckless-Modelle', () => {
+  const afterE4E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+  for (const style of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
+    for (const fen of [FENS.startpos, afterE4E5]) {
+      const book = pickBookMove(fen, { style, rng: () => 0.35 });
+      assert.ok(book && book.isBook, `Kein Buchzug für style=${style} in ${fen}`);
+      const c = new Chess(fen);
+      const moved = c.move({ from: book.from, to: book.to, ...(book.promotion ? { promotion: book.promotion } : {}) });
+      assert.ok(moved, `Illegaler Buchzug ${book.move} für style=${style}`);
+    }
+  }
+});
+
+test('HTTP-Server v3.9: /api/status (13 playModes), /api/analyze-stream & /api/move mit Reckless-Modellen', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(status.playModes.length, 13);
+    for (const id of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
+      assert.ok(status.playModes.some((m) => m.id === id), `playModes fehlt ${id}`);
+    }
+
+    // SSE-Stream mit trickieless
+    const sseText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.greekGiftDeclined)}&depth=8&multiPV=4&style=trickieless`
+    )).text();
+    const done = JSON.parse(sseText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(done.result?.mode, 'trickieless');
+    assert.ok(done.result?.modeLabel);
+
+    // POST /api/move für alle 5 neuen Reckless-Modelle
+    for (const style of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
+      const moveRes = await (await fetch(`${baseUrl}/api/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style, useOpeningBook: false })
+      })).json();
+      assert.equal(moveRes.result?.mode, style);
+      assert.ok(moveRes.result?.move);
+      assert.ok(moveRes.result?.reason);
+    }
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v4.0: Royal-Fork-Erkennung im Schach (Trickieless) & Sofort-Remis-Bonus (Drawless)', () => {
+  // Royal Fork im Schach (Nc7+ gabelt Ke8, Ra8, Qe6)
+  const trickyFen = 'r3k2r/pp3ppp/4q3/1N6/8/8/PPP1PPPP/R2QK2R w KQkq - 0 1';
+  const quiet = makeCand('a2a3', ['a2a3'], { cp: 20, pvIdx: 1, san: 'a3' });
+  const royalFork = makeCand('b5c7', ['b5c7'], { cp: 0, pvIdx: 2, san: 'Nc7+' });
+  const forkEval = evaluateTrickielessCandidate(trickyFen, royalFork, quiet);
+  assert.ok(forkEval.reasons.includes('Königsgabel!'), `Erwartete 'Königsgabel!' in ${JSON.stringify(forkEval.reasons)}`);
+  assert.ok(forkEval.rawScore >= 40);
+
+  // Sofortiges Patt / Remis in Drawless
+  const stalemateFen = '7k/5Q2/5K2/8/8/8/8/8 w - - 0 1';
+  const winMove = makeCand('f7f8', ['f7f8'], { mateIn: 1, pvIdx: 1, san: 'Qf8#' });
+  const drawMove = makeCand('f6g6', ['f6g6'], { cp: 0, pvIdx: 2, san: 'Kg6' });
+  const drawEval = evaluateDrawlessCandidate(stalemateFen, drawMove, winMove);
+  assert.equal(drawEval.absCp, 0);
+  assert.ok(drawEval.reasons.includes('Sofortiges Remis / Wiederholung'));
+
+  const drawRes = selectMoveByMode(
+    stalemateFen,
+    { move: 'f7f8', candidates: [winMove, drawMove] },
+    { style: 'drawless' }
+  );
+  assert.equal(drawRes.move, 'f6g6');
+  assert.match(drawRes.reason, /Sofortiges Remis/);
+});
+
+test('v4.0: Coach-Grammatik (eine Ungenauigkeit) & verpasster freier Figurengewinn', () => {
+  // 1. Grammatik: "eine Ungenauigkeit" statt "ein Ungenauigkeit"
+  const inac = classifyMove({
+    fenBefore: FENS.startpos,
+    playedUci: 'a2a3',
+    analysisBefore: {
+      bestMove: 'e2e4',
+      san: 'e4',
+      scoreWhite: 20,
+      mateWhite: null,
+      candidates: [makeCand('e2e4', ['e2e4'], { cp: 20, pvIdx: 1, san: 'e4' })]
+    },
+    analysisAfter: {
+      scoreWhite: -60,
+      mateWhite: null,
+      pv: ['e7e5']
+    }
+  });
+  assert.equal(inac.type, 'inaccuracy');
+  assert.match(inac.coachText, /eine Ungenauigkeit/);
+  assert.doesNotMatch(inac.coachText, /ein Ungenauigkeit/);
+
+  // 2. Verpasster freier Turmgewinn (Bxa8)
+  const freeRookFen = 'r7/5k2/2B5/8/8/8/8/4K3 w - - 0 1';
+  const missed = classifyMove({
+    fenBefore: freeRookFen,
+    playedUci: 'e1e2',
+    analysisBefore: {
+      bestMove: 'c6a8',
+      san: 'Bxa8',
+      scoreWhite: 500,
+      mateWhite: null,
+      candidates: [makeCand('c6a8', ['c6a8'], { cp: 500, pvIdx: 1, san: 'Bxa8' })]
+    },
+    analysisAfter: {
+      scoreWhite: 0,
+      mateWhite: null,
+      pv: ['a8d8']
+    }
+  });
+  assert.equal(missed.type, 'miss');
+  assert.match(missed.coachText, /ungedeckten.*Turm/);
+  assert.match(missed.coachText, /a8/);
+});
+
+test('HTTP-Server v4.0: ETag/304, Security-Header, HEAD-Support & malformed URL', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 2,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const first = await fetch(`${baseUrl}/styles.css`);
+    assert.equal(first.status, 200);
+    const etag = first.headers.get('etag');
+    assert.ok(etag, 'ETag fehlt');
+    assert.equal(first.headers.get('cache-control'), 'no-cache');
+    assert.equal(first.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(first.headers.get('referrer-policy'), 'no-referrer');
+    assert.ok((await first.text()).length > 100);
+
+    const notMod = await fetch(`${baseUrl}/styles.css`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(notMod.status, 304);
+    assert.equal(await notMod.text(), '');
+
+    const head = await fetch(`${baseUrl}/styles.css`, { method: 'HEAD' });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('etag'), etag);
+    assert.equal(await head.text(), '');
+
+    const status = await fetch(`${baseUrl}/api/status`);
+    assert.equal(status.headers.get('x-content-type-options'), 'nosniff');
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

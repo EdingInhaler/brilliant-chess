@@ -132,7 +132,17 @@ export const SHARP_BOOK_LINES = [
   { eco: 'B14', name: 'Caro-Kann Panow-Angriff', moves: 'e4 c6 d4 d5 exd5 cxd5 c4 Nf6 Nc3 e6 Nf3', sharp: true, weight: 10 },
   { eco: 'D85', name: 'Grünfeld Abtauschvariante', moves: 'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2', sharp: true, weight: 12 },
   { eco: 'E76', name: 'Königsindisch Vierbauernangriff', moves: 'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f4 O-O Nf3', sharp: true, weight: 11 },
-  { eco: 'C21', name: 'Nordisches Gambit', moves: 'e4 e5 d4 exd4 c3 dxc3 Bc4', sharp: true, weight: 12 }
+  { eco: 'C21', name: 'Nordisches Gambit', moves: 'e4 e5 d4 exd4 c3 dxc3 Bc4', sharp: true, weight: 12 },
+  { eco: 'B89', name: 'Sizilianisch Velimirović-Angriff', moves: 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bc4 e6 Be3 Be7 Qe2 O-O O-O-O', sharp: true, weight: 13 },
+  { eco: 'B33', name: 'Sizilianisch Sveshnikov-Variante', moves: 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5 Ndb5 d6 Bg5 a6 Na3 b5 Nd5 Be7', sharp: true, weight: 12 },
+  { eco: 'B67', name: 'Sizilianisch Richter-Rauzer', moves: 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 Nc6 Bg5 e6 Qd2 a6 O-O-O Bd7 f4', sharp: true, weight: 12 },
+  { eco: 'E97', name: 'Königsindisch Bajonettangriff', moves: 'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7 b4', sharp: true, weight: 12 },
+  { eco: 'D44', name: 'Halbslawisch Botwinnik-System', moves: 'd4 d5 c4 c6 Nf3 Nf6 Nc3 e6 Bg5 dxc4 e4 b5 e5 h6 Bh4 g5 Nxg5', sharp: true, weight: 13 },
+  { eco: 'C13', name: 'Französisch Aljechin-Chatard-Angriff', moves: 'e4 e6 d4 d5 Nc3 Nf6 Bg5 Be7 e5 Nfd7 h4', sharp: true, weight: 12 },
+  { eco: 'B12', name: 'Caro-Kann Tal-Variante', moves: 'e4 c6 d4 d5 e5 Bf5 h4 h5 Bd3 Bxd3 Qxd3', sharp: true, weight: 11 },
+  { eco: 'C58', name: 'Italienisch Polerio-Verteidigung', moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6 Be2', sharp: true, weight: 11 },
+  { eco: 'C80', name: 'Spanisch Offene Verteidigung', moves: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6', sharp: true, weight: 11 },
+  { eco: 'A26', name: 'Englisch Botwinnik-Angriff', moves: 'c4 e5 Nc3 Nc6 g3 g6 Bg2 Bg7 e4 d6 Nge2 f5 d3 Nf6', sharp: true, weight: 10 }
 ];
 
 const PARSED_BOOK = OPENING_BOOK.map((entry) => ({

@@ -2,6 +2,7 @@ import { Chess } from '/vendor/chess.js';
 import { pieceDataUri, pieceNameDe } from '/pieces.js';
 import { playSound, setMuted, unlockAudio } from '/sounds.js';
 import {
+  PLAY_MODE_META,
   SAVED_BRILLIANTS_KEY,
   SETTINGS_REV,
   START_FEN,
@@ -10,6 +11,7 @@ import {
   clearAnalysisCache,
   el,
   formatSanDe,
+  formatWhiteScore,
   getCurrentPuzzle,
   isHumanTurn,
   loadJsonStorage,
@@ -35,11 +37,15 @@ import {
   squareFromPoint
 } from './js/board.js';
 import {
+  renderAnalyzeSubtabs,
   renderCapturedAndOpening,
+  renderCoachCard,
   renderEvalBar,
   renderEvalChart,
+  renderModePicker,
   renderMoveHistory,
   renderMultiPV,
+  renderPurePanel,
   renderReviewSummary,
   renderTrainerPanel,
   renderTurnAndControls,
@@ -60,12 +66,18 @@ import {
   stopAnalysisStream
 } from './js/engineClient.js';
 
+const isAnalysisView = () => state.mode === 'analyze' || state.mode === 'pure';
+
 function renderAll(animateMove = null) {
   renderBoard(animateMove);
   renderCapturedAndOpening();
   renderClocks();
   renderEvalBar();
   renderVerdict();
+  renderModePicker();
+  renderAnalyzeSubtabs();
+  renderCoachCard();
+  renderPurePanel();
   renderMultiPV();
   renderEvalChart();
   renderMoveHistory();
@@ -82,6 +94,7 @@ function renderProgress() {
     _progressRaf = 0;
     renderEvalBar();
     renderVerdict();
+    renderPurePanel();
     renderMultiPV();
     renderOverlay();
     renderEvalChart();
@@ -91,7 +104,7 @@ function renderProgress() {
 
 function syncStrengthPresetButtons() {
   const d = parseInt(el.settingDepth.value, 10) || 20;
-  const m = parseInt(el.settingMultiPV.value, 10) || 4;
+  const m = parseInt(el.settingMultiPV.value, 10) || 6;
   el.strengthBtns.forEach((btn) => {
     const isInfBtn = btn.dataset.infinite === 'true';
     const match = state.infiniteMode
@@ -109,15 +122,19 @@ function persistSettings() {
     theme: state.theme,
     muted: state.muted,
     depth: parseInt(el.settingDepth.value, 10) || 20,
-    multiPV: parseInt(el.settingMultiPV.value, 10) || 4,
+    multiPV: parseInt(el.settingMultiPV.value, 10) || 6,
     tolerance: Number.isFinite(parseInt(el.settingTolerance.value, 10))
       ? parseInt(el.settingTolerance.value, 10)
-      : 30,
+      : 35,
     infiniteMode: Boolean(state.infiniteMode),
     architectMode: Boolean(state.architectMode),
     useOpeningBook: Boolean(el.settingOpeningBook?.checked),
+    sacrificeProbe: Boolean(el.settingSacrificeProbe?.checked ?? true),
     brilliantHunt: Boolean(el.settingBrilliantHunt.checked),
     deepVerify: Boolean(el.settingDeepVerify?.checked),
+    pureInfinite: Boolean(state.pureInfinite),
+    pureDepth: Math.max(6, Math.min(50, Number(state.pureDepth) || 32)),
+    pureMultiPV: Math.max(1, Math.min(3, Number(state.pureMultiPV) || 1)),
     style: state.style,
     elo: state.elo,
     showArrows: state.showArrows,
@@ -148,12 +165,12 @@ function restoreSettings() {
   }
   if (s.settingsRev === SETTINGS_REV) {
     if (Number.isFinite(s.depth)) {
-      const cd = Math.max(6, Math.min(28, s.depth));
+      const cd = Math.max(6, Math.min(40, s.depth));
       el.settingDepth.value = String(cd);
       el.valDepth.textContent = String(cd);
     }
     if (Number.isFinite(s.multiPV)) {
-      const cm = Math.max(1, Math.min(10, s.multiPV));
+      const cm = Math.max(1, Math.min(16, s.multiPV));
       el.settingMultiPV.value = String(cm);
       el.valMultiPV.textContent = String(cm);
     }
@@ -165,40 +182,54 @@ function restoreSettings() {
     if (typeof s.deepVerify === 'boolean' && el.settingDeepVerify) {
       el.settingDeepVerify.checked = s.deepVerify;
     }
+    if (typeof s.sacrificeProbe === 'boolean' && el.settingSacrificeProbe) {
+      el.settingSacrificeProbe.checked = s.sacrificeProbe;
+    }
     if (typeof s.infiniteMode === 'boolean') {
       state.infiniteMode = s.infiniteMode;
     }
     if (typeof s.architectMode === 'boolean') {
       state.architectMode = s.architectMode;
-      if (el.btnArchitect) {
-        el.btnArchitect.classList.toggle('active', s.architectMode);
-        el.btnArchitect.setAttribute('aria-pressed', String(s.architectMode));
-      }
     }
     if (typeof s.useOpeningBook === 'boolean' && el.settingOpeningBook) {
       state.useOpeningBook = s.useOpeningBook;
       el.settingOpeningBook.checked = s.useOpeningBook;
     }
+    if (typeof s.pureInfinite === 'boolean') {
+      state.pureInfinite = s.pureInfinite;
+    }
+    if (Number.isFinite(s.pureDepth)) {
+      state.pureDepth = Math.max(6, Math.min(50, Math.round(s.pureDepth)));
+    }
+    if (Number.isFinite(s.pureMultiPV)) {
+      state.pureMultiPV = Math.max(1, Math.min(3, Math.round(s.pureMultiPV)));
+    }
   } else {
     el.settingDepth.value = '20';
     el.valDepth.textContent = '20';
-    el.settingMultiPV.value = '4';
-    el.valMultiPV.textContent = '4';
-    el.settingTolerance.value = '30';
-    el.valTolerance.textContent = '30 cp';
+    el.settingMultiPV.value = '6';
+    el.valMultiPV.textContent = '6';
+    el.settingTolerance.value = '35';
+    el.valTolerance.textContent = '35 cp';
     state.infiniteMode = false;
     state.useOpeningBook = true;
+    state.pureInfinite = true;
+    state.pureDepth = 32;
+    state.pureMultiPV = 1;
     if (el.settingOpeningBook) el.settingOpeningBook.checked = true;
+    if (el.settingSacrificeProbe) el.settingSacrificeProbe.checked = true;
     if (el.settingDeepVerify) el.settingDeepVerify.checked = true;
     needsPersist = true;
   }
   if (typeof s.brilliantHunt === 'boolean') {
     el.settingBrilliantHunt.checked = s.brilliantHunt;
   }
-  if (['tal', 'architect', 'gm', 'trap', 'human'].includes(s.style)) {
-    state.style = s.style;
-    el.selectStyle.value = s.style;
+  const migratedStyle = s.style === 'tal' ? 'brilliant' : s.style;
+  if (migratedStyle && PLAY_MODE_META[migratedStyle]) {
+    state.style = migratedStyle;
+    if (migratedStyle !== 'architect') state.lastNonArchStyle = migratedStyle;
   }
+  state.architectMode = state.style === 'architect';
   if (Number.isFinite(s.elo)) {
     state.elo = s.elo;
     el.settingElo.value = String(s.elo);
@@ -215,6 +246,7 @@ function restoreSettings() {
     el.btnToggleHints.setAttribute('aria-pressed', String(s.showHintArrows));
   }
   syncStrengthPresetButtons();
+  renderModePicker();
   if (needsPersist) persistSettings();
 }
 
@@ -275,7 +307,7 @@ function selectVariation(varIdx) {
   clearSelection();
   renderAll();
   persistGameState();
-  if (state.mode === 'analyze' || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
+  if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
     startAnalysisStream();
   }
 }
@@ -335,7 +367,7 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
       handleMoveSound(moved, Boolean(existingNext.isBrilliant));
       renderAll({ from: moved.from, to: moved.to });
       if (state.showThreat) fetchThreat();
-      if (state.mode === 'analyze' || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
+      if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
         startAnalysisStream();
       }
       return true;
@@ -432,7 +464,7 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
     } else if (state.showHintArrows) {
       startAnalysisStream();
     }
-  } else if (state.mode === 'analyze') {
+  } else if (isAnalysisView()) {
     startAnalysisStream();
   }
   return true;
@@ -440,9 +472,11 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
 
 function jumpToPly(targetPly) {
   const clamped = Math.max(0, Math.min(state.moves.length, targetPly));
-  if (clamped === state.viewPly) return;
+  if (clamped === state.viewPly && !state.showMoves && !state.retryMode) return;
   stopAnalysisStream();
   clearSelection();
+  state.showMoves = null;
+  state.retryMode = null;
   state.previewLine = null;
   state.threatMove = null;
   state.viewPly = clamped;
@@ -467,7 +501,7 @@ function jumpToPly(targetPly) {
   renderAll();
   persistGameState();
   if (state.showThreat) fetchThreat();
-  if (state.mode === 'analyze' || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
+  if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
     startAnalysisStream();
   }
 }
@@ -475,6 +509,8 @@ function jumpToPly(targetPly) {
 async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
   stopAnalysisStream();
   stopClock();
+  state.showMoves = null;
+  state.retryMode = null;
   state.requestId += 1;
   state.busy = false;
   state.analysisPaused = false;
@@ -523,7 +559,7 @@ async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
         } else if (state.showHintArrows) {
           startAnalysisStream();
         }
-      } else if (state.mode === 'analyze') {
+      } else if (isAnalysisView()) {
         startAnalysisStream();
       }
     });
@@ -541,14 +577,21 @@ function setMode(mode) {
   el.tabPlay.setAttribute('aria-selected', String(mode === 'play'));
   el.tabAnalyze.classList.toggle('active', mode === 'analyze');
   el.tabAnalyze.setAttribute('aria-selected', String(mode === 'analyze'));
+  if (el.tabPure) {
+    el.tabPure.classList.toggle('active', mode === 'pure');
+    el.tabPure.setAttribute('aria-selected', String(mode === 'pure'));
+  }
   el.tabTrainer.classList.toggle('active', mode === 'trainer');
   el.tabTrainer.setAttribute('aria-selected', String(mode === 'trainer'));
 
   el.playControls.hidden = mode !== 'play';
   el.analyzeControls.hidden = mode !== 'analyze';
+  if (el.pureControls) el.pureControls.hidden = mode !== 'pure';
   el.trainerControls.hidden = mode !== 'trainer';
   el.btnToggleHints.hidden = mode !== 'play';
+  if (el.btnArchitect) el.btnArchitect.hidden = mode === 'trainer' || mode === 'pure';
   el.verdictPanel.hidden = mode === 'trainer';
+  if (el.modePickerPanel) el.modePickerPanel.hidden = mode === 'trainer' || mode === 'pure';
   el.multipvPanel.hidden = mode === 'trainer';
   el.historyPanel.hidden = mode === 'trainer';
   clearSelection();
@@ -560,11 +603,22 @@ function setMode(mode) {
     return;
   }
 
+  if (mode === 'pure') {
+    stopClock();
+    state.analysisPaused = false;
+    state.analysis = null;
+    renderAll();
+    if (!state.chess.isGameOver()) {
+      startAnalysisStream({ force: true });
+    }
+    return;
+  }
+
   renderAll();
   if (!state.chess.isGameOver()) {
     if (mode === 'play' && state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
       requestEngineMove();
-    } else if (mode === 'analyze' || (mode === 'play' && state.showHintArrows && isHumanTurn())) {
+    } else if (isAnalysisView() || (mode === 'play' && state.showHintArrows && isHumanTurn())) {
       startAnalysisStream();
     }
   }
@@ -595,12 +649,19 @@ function showPromotionDialog(color) {
 }
 
 async function tryMove(from, to) {
+  if (state.showMoves) {
+    showToast('Vorschau aktiv — zuerst „Zurück zur Partie“ klicken');
+    return false;
+  }
   const candidates = state.chess.moves({ verbose: true }).filter((m) => m.from === from && m.to === to);
   if (candidates.length === 0) return false;
   let promotion;
   if (candidates.some((m) => m.promotion)) {
     promotion = await showPromotionDialog(state.chess.turn());
     if (!promotion) return false;
+  }
+  if (state.retryMode && !state.retryMode.solved) {
+    return handleRetryMove(from, to, promotion);
   }
   return executeMoveObject({ from, to, promotion }, { fromEngine: false });
 }
@@ -741,7 +802,165 @@ el.board.addEventListener('pointercancel', () => {
 // UI-Events
 el.tabPlay.addEventListener('click', () => setMode('play'));
 el.tabAnalyze.addEventListener('click', () => setMode('analyze'));
+if (el.tabPure) el.tabPure.addEventListener('click', () => setMode('pure'));
 el.tabTrainer.addEventListener('click', () => setMode('trainer'));
+
+// Reckless Max — Pure Engine-Power Steuerung
+if (el.btnPureMaxHw) {
+  el.btnPureMaxHw.addEventListener('click', async () => {
+    const maxHw = state.engineStatus?.maxHardware;
+    if (!maxHw) {
+      showToast('Hardware-Infos noch nicht verfügbar');
+      return;
+    }
+    const shouldResume = (state.streaming || state.mode === 'pure') && !state.analysisPaused;
+    stopAnalysisStream();
+    clearAnalysisCache();
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threads: maxHw.threads, hash: maxHw.hash })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Max Hardware fehlgeschlagen');
+      state.engineStatus = { ...state.engineStatus, threads: data.threads, hash: data.hash };
+      if (el.settingThreads) el.settingThreads.value = String(data.threads);
+      if (el.settingHash) el.settingHash.value = String(data.hash);
+      renderPurePanel();
+      showToast(`⚡ Max Power: ${data.threads} Threads, ${data.hash} MB Hash`);
+      if (shouldResume && state.mode !== 'trainer' && !state.chess.isGameOver()) {
+        startAnalysisStream({ force: true });
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+if (el.btnSwitchReckless) {
+  el.btnSwitchReckless.addEventListener('click', async () => {
+    const reckless = state.engineStatus?.recklessEngine;
+    if (!reckless?.path) return;
+    stopAnalysisStream();
+    clearAnalysisCache();
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enginePath: reckless.path })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Wechsel zu Reckless fehlgeschlagen');
+      state.engineStatus = {
+        ...state.engineStatus,
+        ready: true,
+        engineName: data.engineName || reckless.name,
+        enginePath: data.enginePath || reckless.path,
+        supportsMultiPV: data.supportsMultiPV,
+        supportsWDL: data.supportsWDL,
+        supportsLimitStrength: data.supportsLimitStrength,
+        supportsSyzygy: data.supportsSyzygy,
+        supportsClearHash: data.supportsClearHash,
+        error: null
+      };
+      if (el.selectEngine) el.selectEngine.value = data.enginePath || reckless.path;
+      updateStatusPill();
+      renderPurePanel();
+      showToast(`⚡ Engine gewechselt: ${data.engineName || reckless.name}`);
+      if (state.mode !== 'trainer' && !state.chess.isGameOver()) {
+        startAnalysisStream({ force: true });
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+if (el.btnPureClearHash) {
+  el.btnPureClearHash.addEventListener('click', async () => {
+    const shouldResume = state.mode === 'pure' && !state.analysisPaused;
+    stopAnalysisStream();
+    clearAnalysisCache();
+    try {
+      const res = await fetch('/api/clear-hash', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Hash-Reset fehlgeschlagen');
+      showToast(`Hash geleert (${data.method || 'OK'})`);
+      if (shouldResume && !state.chess.isGameOver()) {
+        startAnalysisStream({ force: true });
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+if (el.btnPureToggle) {
+  el.btnPureToggle.addEventListener('click', () => {
+    if (state.streaming) {
+      state.analysisPaused = true;
+      stopAnalysisStream();
+      renderPurePanel();
+      renderVerdict();
+      updateStatusPill();
+    } else {
+      state.analysisPaused = false;
+      startAnalysisStream({ force: true });
+    }
+  });
+}
+
+if (el.btnPureApply) {
+  el.btnPureApply.addEventListener('click', () => {
+    if (!state.analysis) return;
+    executeMoveObject(
+      { from: state.analysis.from, to: state.analysis.to, promotion: state.analysis.promotion || undefined },
+      { fromEngine: true, brilliantFlag: false }
+    );
+  });
+}
+
+if (Array.isArray(el.pureTargetBtns)) {
+  for (const btn of el.pureTargetBtns) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.target;
+      if (target === 'inf') {
+        state.pureInfinite = true;
+      } else {
+        state.pureInfinite = false;
+        state.pureDepth = Math.max(6, Math.min(50, parseInt(target, 10) || 32));
+      }
+      state.analysisPaused = false;
+      persistSettings();
+      renderPurePanel();
+      if (state.mode === 'pure' && !state.chess.isGameOver()) {
+        startAnalysisStream({ force: true });
+      }
+    });
+  }
+}
+
+if (Array.isArray(el.purePvBtns)) {
+  for (const btn of el.purePvBtns) {
+    btn.addEventListener('click', () => {
+      state.pureMultiPV = Math.max(1, Math.min(3, parseInt(btn.dataset.pv, 10) || 1));
+      state.analysisPaused = false;
+      persistSettings();
+      renderPurePanel();
+      if (state.mode === 'pure' && !state.chess.isGameOver()) {
+        startAnalysisStream({ force: true });
+      }
+    });
+  }
+}
+
+if (el.btnPureLoadFen) {
+  el.btnPureLoadFen.addEventListener('click', () => {
+    const fen = el.pureFenInput?.value.trim();
+    if (fen) startNewGame(fen);
+  });
+}
 
 el.selectTheme.addEventListener('change', () => {
   state.theme = el.selectTheme.value;
@@ -786,20 +1005,37 @@ el.btnThreat.addEventListener('click', () => {
   }
 });
 
+function applyPlayStyle(nextStyle, { triggerSearch = true, toast = false } = {}) {
+  const normalized = nextStyle === 'tal' ? 'brilliant' : nextStyle;
+  if (!PLAY_MODE_META[normalized]) return;
+  state.style = normalized;
+  if (normalized !== 'architect') {
+    state.lastNonArchStyle = normalized;
+  }
+  state.architectMode = normalized === 'architect';
+  renderModePicker();
+  persistSettings();
+  if (toast) {
+    const meta = PLAY_MODE_META[normalized];
+    showToast(`Modus: ${meta.label} (${meta.limitLabel})`);
+  }
+  if (triggerSearch && state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
+    startAnalysisStream({ force: true });
+  }
+}
+
+if (Array.isArray(el.modePills)) {
+  for (const btn of el.modePills) {
+    btn.addEventListener('click', () => {
+      applyPlayStyle(btn.dataset.style, { triggerSearch: true, toast: true });
+    });
+  }
+}
+
 if (el.btnArchitect) {
   el.btnArchitect.addEventListener('click', () => {
-    state.architectMode = !state.architectMode;
-    el.btnArchitect.classList.toggle('active', state.architectMode);
-    el.btnArchitect.setAttribute('aria-pressed', String(state.architectMode));
-    persistSettings();
-    showToast(
-      state.architectMode
-        ? '10-Zug-Brillant-Planer aktiv (Null-Verlust)'
-        : '10-Zug-Brillant-Planer deaktiviert'
-    );
-    if (state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
-      startAnalysisStream({ force: true });
-    }
+    const next = state.style === 'architect' ? (state.lastNonArchStyle || 'brilliant') : 'architect';
+    applyPlayStyle(next, { triggerSearch: true, toast: true });
   });
 }
 
@@ -836,7 +1072,7 @@ el.btnUndo.addEventListener('click', () => {
   stopAnalysisStream();
   renderAll();
   persistGameState();
-  if (state.mode === 'analyze' || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) startAnalysisStream();
+  if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) startAnalysisStream();
 });
 
 el.btnFlip.addEventListener('click', () => {
@@ -857,8 +1093,6 @@ el.btnToggleEnginePlay.addEventListener('click', () => {
   el.btnToggleEnginePlay.setAttribute('aria-pressed', String(state.engineAutoPlay));
   el.btnToggleEnginePlay.textContent = state.engineAutoPlay ? 'Engine spielt: An' : 'Engine spielt: Aus';
   el.sidePickerWrap.hidden = !state.engineAutoPlay;
-  el.personalityRow.hidden = !state.engineAutoPlay;
-  el.eloWrap.hidden = !(state.engineAutoPlay && state.style === 'human');
 
   if (!state.engineAutoPlay) {
     state.requestId += 1;
@@ -889,19 +1123,6 @@ el.btnSideBlack.addEventListener('click', () => {
   el.btnSideWhite.classList.remove('active');
   renderAll();
   if (state.mode === 'play' && state.engineAutoPlay && state.chess.turn() !== state.playerColor) requestEngineMove();
-});
-
-el.selectStyle.addEventListener('change', () => {
-  state.style = el.selectStyle.value;
-  el.eloWrap.hidden = !(state.engineAutoPlay && state.style === 'human');
-  if (state.style === 'architect' && !state.architectMode) {
-    state.architectMode = true;
-    if (el.btnArchitect) {
-      el.btnArchitect.classList.add('active');
-      el.btnArchitect.setAttribute('aria-pressed', 'true');
-    }
-  }
-  persistSettings();
 });
 
 el.settingElo.addEventListener('input', () => {
@@ -993,6 +1214,211 @@ el.evalChart.addEventListener('click', (e) => {
   jumpToPly(Math.round(ratio * state.moves.length));
 });
 
+el.evalChart.addEventListener('mousemove', (e) => {
+  if (!el.evalChartTooltip || state.moves.length === 0) return;
+  const rect = el.evalChart.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  const ply = Math.round(ratio * state.moves.length);
+  const rev = state.reviewByPly.get(ply);
+  const ev = rev
+    ? { scoreType: rev.mateWhite !== null ? 'mate' : 'cp', scoreWhite: rev.scoreWhite, mateWhite: rev.mateWhite }
+    : state.evalHistory.get(ply);
+  const mv = ply > 0 ? state.moves[ply - 1] : null;
+  const scoreTxt = ev ? formatWhiteScore(ev.scoreType, ev.scoreWhite, ev.mateWhite) : '–';
+  const symTxt = rev?.classification?.symbol ? ` ${rev.classification.symbol}` : '';
+  const moveTxt = mv ? `${Math.ceil(ply / 2)}.${ply % 2 === 0 ? '..' : ''} ${mv.sanDe}${symTxt}` : 'Start';
+  el.evalChartTooltip.textContent = `${moveTxt} · ${scoreTxt}`;
+  const leftPx = Math.max(6, Math.min(rect.width - 135, e.clientX - rect.left - 40));
+  el.evalChartTooltip.style.left = `${leftPx}px`;
+  el.evalChartTooltip.hidden = false;
+});
+el.evalChart.addEventListener('mouseleave', () => {
+  if (el.evalChartTooltip) el.evalChartTooltip.hidden = true;
+});
+
+// v3.8 Chess.com-Style Sub-Tabs, Coach, Show Moves & Retry a Mistake
+if (el.subtabReview) {
+  el.subtabReview.addEventListener('click', () => {
+    state.analyzeSubtab = 'review';
+    renderAnalyzeSubtabs();
+  });
+}
+if (el.subtabAnalysis) {
+  el.subtabAnalysis.addEventListener('click', () => {
+    state.analyzeSubtab = 'analysis';
+    renderAnalyzeSubtabs();
+  });
+}
+
+function applyShowMovesBoard() {
+  const sm = state.showMoves;
+  if (!sm) return;
+  const replay = new Chess(sm.fenStart);
+  for (let i = 0; i < sm.stepIdx && i < sm.lineUci.length; i++) {
+    const u = sm.lineUci[i];
+    if (!u || u.length < 4) break;
+    replay.move({ from: u.slice(0, 2), to: u.slice(2, 4), ...(u[4] ? { promotion: u[4] } : {}) });
+  }
+  state.chess = replay;
+  clearSelection();
+  renderBoard();
+  renderOverlay();
+  renderCoachCard();
+}
+
+function startShowMoves(rev) {
+  const cls = rev?.classification;
+  if (!cls) return;
+  stopAnalysisStream();
+  const useBest = Array.isArray(cls.bestPvUci) && cls.bestPvUci.length > 0 && rev.fenBefore;
+  const lineUci = useBest ? cls.bestPvUci : (cls.refutationPvUci || []);
+  const lineSan = useBest ? (cls.bestPvSan || []) : (cls.refutationPvSan || []);
+  const fenStart = useBest ? rev.fenBefore : rev.fenAfter;
+  if (!fenStart || lineUci.length === 0) return;
+  state.retryMode = null;
+  state.showMoves = {
+    returnPly: state.viewPly,
+    fenStart,
+    lineUci: [...lineUci],
+    lineSan: [...lineSan],
+    stepIdx: 1,
+    label: useBest ? 'Beste Fortsetzung' : 'Widerlegung'
+  };
+  applyShowMovesBoard();
+}
+
+function stepShowMoves(delta) {
+  const sm = state.showMoves;
+  if (!sm) return;
+  const next = Math.max(0, Math.min(sm.lineUci.length, sm.stepIdx + delta));
+  if (next === sm.stepIdx) return;
+  sm.stepIdx = next;
+  applyShowMovesBoard();
+}
+
+function exitShowMoves() {
+  if (!state.showMoves) return;
+  const target = state.showMoves.returnPly;
+  state.showMoves = null;
+  state.viewPly = target;
+  syncChessToViewPly();
+  renderAll();
+}
+
+function startRetryMistake(ply) {
+  const rev = state.reviewByPly.get(ply);
+  const cls = rev?.classification;
+  if (!rev || !cls || !rev.fenBefore || !cls.bestMove) return;
+  stopAnalysisStream();
+  state.showMoves = null;
+  const allowed = new Set([cls.bestMove.toLowerCase()]);
+  const cands = rev.bestAnalysis?.candidates || [];
+  const topCp = cands[0]?.scoreType === 'cp' ? (cands[0].cp ?? cands[0].score ?? 0) : null;
+  if (topCp !== null) {
+    for (const c of cands) {
+      if (c.scoreType === 'cp' && (topCp - (c.cp ?? c.score ?? 0)) <= 25) {
+        allowed.add(c.move.toLowerCase());
+      }
+    }
+  }
+  state.retryMode = {
+    ply,
+    fenBefore: rev.fenBefore,
+    bestMove: cls.bestMove.toLowerCase(),
+    bestSan: cls.bestSan || '',
+    allowedMoves: [...allowed],
+    hintShown: false,
+    solved: false,
+    attempts: 0
+  };
+  state.chess = new Chess(rev.fenBefore);
+  clearSelection();
+  renderBoard();
+  renderOverlay();
+  renderCoachCard();
+}
+
+function handleRetryMove(from, to, promotion) {
+  const rm = state.retryMode;
+  if (!rm || rm.solved) return false;
+  const uci = `${from}${to}${promotion || ''}`.toLowerCase();
+  if (rm.allowedMoves.includes(uci)) {
+    const moveObj = state.chess.move({ from, to, ...(promotion ? { promotion } : {}) });
+    if (!moveObj) return false;
+    rm.solved = true;
+    playSound('brilliant');
+    showToast(`Stark! ${formatSanDe(moveObj.san)} ist richtig.`);
+    renderBoard({ from, to });
+    renderOverlay();
+    renderCoachCard();
+    return true;
+  }
+  rm.attempts += 1;
+  playSound('illegal');
+  showToast('Nicht der beste Zug — versuch es nochmal!');
+  renderCoachCard();
+  return false;
+}
+
+function exitRetryMistake() {
+  if (!state.retryMode) return;
+  const target = state.retryMode.ply;
+  state.retryMode = null;
+  state.viewPly = target;
+  syncChessToViewPly();
+  renderAll();
+}
+
+if (el.btnCoachShow) {
+  el.btnCoachShow.addEventListener('click', () => {
+    const rev = state.reviewByPly.get(state.viewPly);
+    if (rev) startShowMoves(rev);
+  });
+}
+if (el.btnShowPrev) el.btnShowPrev.addEventListener('click', () => stepShowMoves(-1));
+if (el.btnShowNext) el.btnShowNext.addEventListener('click', () => stepShowMoves(1));
+if (el.btnShowExit) el.btnShowExit.addEventListener('click', () => exitShowMoves());
+
+if (el.btnCoachRetry) {
+  el.btnCoachRetry.addEventListener('click', () => startRetryMistake(state.viewPly));
+}
+if (el.btnRetryHint) {
+  el.btnRetryHint.addEventListener('click', () => {
+    if (!state.retryMode) return;
+    state.retryMode.hintShown = true;
+    renderOverlay();
+    renderCoachCard();
+  });
+}
+if (el.btnRetrySolution) {
+  el.btnRetrySolution.addEventListener('click', () => {
+    if (!state.retryMode) return;
+    state.retryMode.solved = true;
+    renderOverlay();
+    renderCoachCard();
+  });
+}
+if (el.btnRetryCancel) el.btnRetryCancel.addEventListener('click', () => exitRetryMistake());
+
+if (el.btnCoachNext) {
+  el.btnCoachNext.addEventListener('click', () => {
+    if (state.viewPly < state.moves.length) {
+      jumpToPly(state.viewPly + 1);
+    }
+  });
+}
+if (el.btnStartGuided) {
+  el.btnStartGuided.addEventListener('click', () => {
+    const kms = state.reviewSummary?.keyMoments || [];
+    if (kms.length > 0) {
+      const next = kms.find((k) => k.ply > state.viewPly) || kms[0];
+      jumpToPly(next.ply);
+    } else if (state.moves.length > 0) {
+      jumpToPly(1);
+    }
+  });
+}
+
 // Copy / Import (inkl. [FEN "..."] Header in PGNs)
 el.btnCopyFen.addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(state.chess.fen()); showToast('FEN kopiert'); } catch { showToast('Kopieren fehlgeschlagen'); }
@@ -1067,7 +1493,7 @@ function loadPgnIntoBoard(raw, { orientation = null, autoReview = false, toastMs
 
   if (autoReview && state.moves.length > 0) {
     runGameReview();
-  } else if (state.mode === 'analyze' || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
+  } else if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
     startAnalysisStream();
   }
 }
@@ -1110,6 +1536,7 @@ el.settingMultiPV.addEventListener('change', onSettingChange);
 el.settingTolerance.addEventListener('input', () => { el.valTolerance.textContent = `${el.settingTolerance.value} cp`; });
 el.settingTolerance.addEventListener('change', onSettingChange);
 el.settingBrilliantHunt.addEventListener('change', onSettingChange);
+if (el.settingSacrificeProbe) el.settingSacrificeProbe.addEventListener('change', onSettingChange);
 if (el.settingDeepVerify) el.settingDeepVerify.addEventListener('change', onSettingChange);
 if (el.settingOpeningBook) {
   el.settingOpeningBook.addEventListener('change', () => {
@@ -1206,7 +1633,24 @@ el.btnPromoCancel.addEventListener('click', () => {
 
 // Tastenkürzel
 document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+  if (e.key === 'Escape') {
+    if (!el.promoModal.hidden) {
+      el.promoModal.hidden = true;
+      if (state.pendingPromotion) { state.pendingPromotion(null); state.pendingPromotion = null; }
+    } else if (state.retryMode) {
+      exitRetryMistake();
+    } else if (state.showMoves) {
+      exitShowMoves();
+    } else if (state.selectedSquare || state.userArrows.length || state.userHighlights.size) {
+      clearSelection();
+      state.userArrows = [];
+      state.userHighlights.clear();
+      renderBoard();
+    }
+    return;
+  }
   if (e.key === 'ArrowLeft') { e.preventDefault(); jumpToPly(state.viewPly - 1); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); jumpToPly(state.viewPly + 1); }
   else if (e.key === 'Home') { e.preventDefault(); jumpToPly(0); }
@@ -1215,7 +1659,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key.toLowerCase() === 'a') el.btnToggleArrows.click();
   else if (e.key.toLowerCase() === 'e') el.btnToggleEnginePlay.click();
   else if (e.key.toLowerCase() === 'x') el.btnThreat.click();
-  else if (e.key.toLowerCase() === 'l' && state.mode !== 'trainer') el.btnArchitect?.click();
+  else if (e.key.toLowerCase() === 'l' && state.mode !== 'trainer' && state.mode !== 'pure') el.btnArchitect?.click();
+  else if (e.key.toLowerCase() === 'r') setMode(state.mode === 'pure' ? 'analyze' : 'pure');
   else if (e.key.toLowerCase() === 'm') el.btnSound.click();
   else if (e.key.toLowerCase() === 'p' && state.mode !== 'trainer') el.btnPauseAnalysis?.click();
   else if (e.code === 'Space' && state.mode !== 'trainer') { e.preventDefault(); el.btnEngineMove.click(); }

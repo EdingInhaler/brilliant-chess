@@ -65,15 +65,40 @@ export function pickBookMove(fen, { style = 'tal', rng = Math.random, bookPath =
   if (!map || map.size === 0) return null;
 
   const dubiousGambitEcos = new Set(['C33', 'C21', 'A52', 'B21']);
+  const wildEcos = new Set(['C33', 'C21', 'A52', 'B21', 'C51', 'C57', 'D44']);
+  const attackEcos = new Set(['B76', 'B89', 'B90', 'B96', 'C51', 'C57', 'C18', 'C13', 'E76', 'E97', 'D44']);
   const entries = [...map.values()].map((e) => {
     let w = e.weight;
-    if (style === 'architect') {
+    if (style === 'trickieless') {
+      if (e.sharp) w *= 3.5;
+      if (wildEcos.has(e.eco)) w = Math.round(w * 1.4);
+    } else if (style === 'gambitless') {
+      if (dubiousGambitEcos.has(e.eco) || wildEcos.has(e.eco)) w *= 5;
+      else if (e.sharp) w *= 3;
+    } else if (style === 'drawless') {
+      if (dubiousGambitEcos.has(e.eco) || wildEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+      else if (e.sharp) w = Math.max(1, Math.round(w * 0.5));
+      else w = Math.round(w * 2.0);
+    } else if (style === 'endgameless' || style === 'fortressless') {
+      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+      else if (e.sharp) w = Math.max(1, Math.round(w * 0.65));
+      else w = Math.round(w * 1.6);
+    } else if (style === 'crazy' || style === 'chaos') {
+      if (e.sharp) w *= 4;
+      if (wildEcos.has(e.eco)) w = Math.round(w * 1.6);
+    } else if (style === 'aggressive') {
+      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.5));
+      else if (attackEcos.has(e.eco)) w *= 4;
+      else if (e.sharp) w *= 3;
+    } else if (style === 'architect') {
       if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.25));
       else if (e.sharp) w *= 3;
-    } else if (style === 'tal' || style === 'trap') {
+    } else if (style === 'brilliant' || style === 'tal' || style === 'trap') {
       if (e.sharp) w *= 3;
-    } else if (style === 'gm') {
-      if (e.sharp) w = Math.max(1, Math.round(w * 0.6));
+    } else if (style === 'gm' || style === 'precise') {
+      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+      else if (e.sharp) w = Math.max(1, Math.round(w * 0.6));
+      else w = Math.round(w * 1.4);
     }
     return { ...e, effWeight: w };
   });

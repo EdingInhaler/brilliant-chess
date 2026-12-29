@@ -13,7 +13,9 @@ import {
   resolveEnginePath,
   toUci
 } from './utils.js';
-import { selectBrilliantOrBest } from './setup.js';
+import { findTacticalSacrificeMoves } from './sacrifice.js';
+import { findPlannedSacrificeInPv, selectBrilliantOrBest } from './setup.js';
+import { buildPureEngineResult, normalizeModeId, selectMoveByMode } from './modes.js';
 
 function createUciProcess(enginePath, engineArgs = []) {
   const engine = spawn(enginePath, engineArgs, {
@@ -224,12 +226,12 @@ export class BrilliantEngine {
       ? String(options.syzygyPath ?? process.env.SYZYGY_PATH).trim()
       : '';
     this.defaultDepth = Math.max(1, Number(options.defaultDepth) || 20);
-    this.defaultMultiPV = Math.max(1, Number(options.defaultMultiPV) || 4);
+    this.defaultMultiPV = Math.max(1, Number(options.defaultMultiPV) || 6);
     this.timeoutMs = Math.max(100, Number(options.timeoutMs) || 60000);
     this.brilliantHunt = options.brilliantHunt !== false;
     this.brilliantToleranceCp = Number.isFinite(options.brilliantToleranceCp)
       ? Number(options.brilliantToleranceCp)
-      : 30;
+      : 35;
     this.minEvalCp = Number.isFinite(options.minEvalCp) ? Number(options.minEvalCp) : -60;
     this.maxBestEvalCp = Number.isFinite(options.maxBestEvalCp) ? Number(options.maxBestEvalCp) : 450;
     this.maxMateDelay = Number.isFinite(options.maxMateDelay) ? Number(options.maxMateDelay) : 0;
@@ -251,6 +253,7 @@ export class BrilliantEngine {
     this.supportsWDL = false;
     this.supportsLimitStrength = false;
     this.supportsSyzygy = false;
+    this.supportsClearHash = false;
     this.uciOptions = new Map();
   }
 
@@ -258,8 +261,8 @@ export class BrilliantEngine {
     this._analysisCache.clear();
   }
 
-  _makeCacheKey(fen, { multiPV, selectionOptions, deepVerify, skipSetup, architectMode = false, architectMaxLossCp = 10 }) {
-    return `${fenCorePrefix(fen)}|mpv:${multiPV}|tol:${selectionOptions.brilliantToleranceCp}|hunt:${selectionOptions.brilliantHunt ? 1 : 0}|min:${selectionOptions.minEvalCp}|max:${selectionOptions.maxBestEvalCp}|md:${selectionOptions.maxMateDelay}|dv:${deepVerify ? 1 : 0}|ss:${skipSetup ? 1 : 0}|arch:${architectMode ? 1 : 0}|aml:${architectMode ? architectMaxLossCp : 0}`;
+  _makeCacheKey(fen, { multiPV, selectionOptions, deepVerify, skipSetup, architectMode = false, architectMaxLossCp = 10, sacrificeProbe = true, brilliantLookahead = true, style = '', pureMode = false }) {
+    return `${fenCorePrefix(fen)}|mpv:${multiPV}|tol:${selectionOptions.brilliantToleranceCp}|hunt:${selectionOptions.brilliantHunt ? 1 : 0}|min:${selectionOptions.minEvalCp}|max:${selectionOptions.maxBestEvalCp}|md:${selectionOptions.maxMateDelay}|dv:${deepVerify ? 1 : 0}|ss:${skipSetup ? 1 : 0}|arch:${architectMode ? 1 : 0}|aml:${architectMode ? architectMaxLossCp : 0}|sp:${sacrificeProbe ? 1 : 0}|la:${brilliantLookahead ? 1 : 0}|st:${style || ''}|pure:${pureMode ? 1 : 0}`;
   }
 
   _hasRepeatedPosition(baseFen, uciMoves) {
@@ -334,6 +337,7 @@ export class BrilliantEngine {
     this.supportsWDL = false;
     this.supportsLimitStrength = false;
     this.supportsSyzygy = false;
+    this.supportsClearHash = false;
     this.uciOptions = new Map();
     this._currentMultiPV = null;
     this._currentLimitStrength = false;
@@ -377,6 +381,7 @@ export class BrilliantEngine {
       this.supportsWDL = this.uciOptions.has('uci_showwdl');
       this.supportsLimitStrength = this.uciOptions.has('uci_limitstrength') && this.uciOptions.has('uci_elo');
       this.supportsSyzygy = this.uciOptions.has('syzygypath');
+      this.supportsClearHash = this.uciOptions.has('clear hash');
 
       this.threads = Math.max(1, this._clampOption('threads', this.threads));
       this.hash = Math.max(1, this._clampOption('hash', this.hash));
@@ -429,12 +434,12 @@ export class BrilliantEngine {
       let changed = false;
       let syzygyChanged = false;
       if (threads !== undefined && Number.isFinite(Number(threads))) {
-        const rawThreads = Math.max(1, Math.min(64, Math.round(Number(threads))));
+        const rawThreads = Math.max(1, Math.min(128, Math.round(Number(threads))));
         this.threads = Math.max(1, this._clampOption('threads', rawThreads));
         changed = true;
       }
       if (hash !== undefined && Number.isFinite(Number(hash))) {
-        const rawHash = Math.max(1, Math.min(4096, Math.round(Number(hash))));
+        const rawHash = Math.max(1, Math.min(16384, Math.round(Number(hash))));
         this.hash = Math.max(1, this._clampOption('hash', rawHash));
         changed = true;
       }
@@ -466,6 +471,28 @@ export class BrilliantEngine {
     });
   }
 
+  async clearHash() {
+    this._cancelActivePreemptible();
+    return this._enqueue(async () => {
+      await this.init();
+      this.clearCache();
+      const session = this._session;
+      session.clearPending();
+      const method = this.supportsClearHash ? 'Clear Hash' : 'ucinewgame';
+      const readyOk = session.waitFor((line) => line === 'readyok', {
+        timeoutMs: Math.min(this.timeoutMs, 10000)
+      });
+      if (this.supportsClearHash) {
+        session.send('setoption name Clear Hash');
+      } else {
+        session.send('ucinewgame');
+      }
+      session.send('isready');
+      await readyOk;
+      return { ok: true, cleared: true, method };
+    });
+  }
+
   async switchEngine(newEnginePath) {
     if (!newEnginePath || typeof newEnginePath !== 'string') {
       throw new Error('Ungültiger Engine-Pfad');
@@ -488,6 +515,7 @@ export class BrilliantEngine {
         supportsWDL: this.supportsWDL,
         supportsLimitStrength: this.supportsLimitStrength,
         supportsSyzygy: this.supportsSyzygy,
+        supportsClearHash: this.supportsClearHash,
         threads: this.threads,
         hash: this.hash,
         syzygyPath: this.syzygyPath
@@ -520,28 +548,37 @@ export class BrilliantEngine {
       return null;
     }
 
+    const rawStyle = normalizeModeId(options.style);
+    const engineStyle = rawStyle && rawStyle !== 'human' && rawStyle !== 'tal' ? rawStyle : null;
+    const pureMode = Boolean(options.pureMode || engineStyle === 'pure');
     const infinite = Boolean(options.infinite);
     const depth = Math.max(1, Number(options.depth) || this.defaultDepth);
     const movetime = options.movetime ? Math.max(50, Number(options.movetime)) : null;
-    const multiPV = Math.max(1, Number(options.multiPV) || this.defaultMultiPV);
+    const multiPV = pureMode
+      ? Math.max(1, Number(options.multiPV) || 1)
+      : Math.max(1, Number(options.multiPV) || this.defaultMultiPV);
     const timeoutMs = Math.max(100, Number(options.timeoutMs) || this.timeoutMs);
     const effectiveTimeoutMs = infinite ? 0 : timeoutMs;
     const softTimeMs = !infinite && Number(options.softTimeMs) > 0
       ? Math.max(100, Number(options.softTimeMs))
       : null;
-    const deepVerify = !infinite && Boolean(options.deepVerify);
-    const skipSetup = Boolean(options.skipSetup);
+    const deepVerify = !pureMode && !infinite && Boolean(options.deepVerify);
+    const skipSetup = pureMode ? true : Boolean(options.skipSetup);
     const skipSetupVerify = Boolean(options.skipSetupVerify);
-    const architectMode = Boolean(options.architectMode);
+    const architectMode = pureMode ? false : Boolean(options.architectMode || engineStyle === 'architect');
     const architectMaxLossCp = Number.isFinite(options.architectMaxLossCp)
       ? Math.max(0, Math.min(30, Number(options.architectMaxLossCp)))
       : 10;
-    const fastForcedMove = Boolean(options.fastForcedMove) && legalMoves.length === 1;
+    const reqSacrificeProbe = pureMode ? false : options.sacrificeProbe !== false;
+    const reqBrilliantLookahead = pureMode ? false : options.brilliantLookahead !== false;
+    const probeMaxMoves = Math.max(2, Math.min(12, Number(options.probeMaxMoves) || (architectMode ? 10 : 8)));
+    const lookaheadWidth = Math.max(1, Math.min(5, Number(options.lookaheadWidth) || (architectMode ? 4 : 3)));
+    const fastForcedMove = !pureMode && Boolean(options.fastForcedMove) && legalMoves.length === 1;
     const effDepth = fastForcedMove ? Math.min(depth, 8) : depth;
     const effMultiPV = fastForcedMove ? 1 : multiPV;
     const effDeepVerify = fastForcedMove ? false : deepVerify;
     const effSoftTimeMs = fastForcedMove ? 250 : softTimeMs;
-    const smartStop = Boolean(options.smartStop) && Boolean(effSoftTimeMs);
+    const smartStop = !pureMode && Boolean(options.smartStop) && Boolean(effSoftTimeMs);
     const isPrefetch = Boolean(options.isPrefetch);
     const noCache = Boolean(options.noCache);
     const baseFen = options.baseFen || null;
@@ -550,6 +587,7 @@ export class BrilliantEngine {
     const signal = options.signal || null;
 
     const reqLimitEnabled = Boolean(
+      !pureMode &&
       options.limitStrength &&
       (options.limitStrength === true || options.limitStrength.enabled)
     );
@@ -562,12 +600,14 @@ export class BrilliantEngine {
     }
 
     const selectionOptions = {
-      brilliantHunt: typeof options.brilliantHunt === 'boolean'
-        ? options.brilliantHunt
-        : this.brilliantHunt,
-      brilliantToleranceCp: Number.isFinite(options.brilliantToleranceCp)
-        ? Number(options.brilliantToleranceCp)
-        : this.brilliantToleranceCp,
+      brilliantHunt: pureMode
+        ? false
+        : (typeof options.brilliantHunt === 'boolean' ? options.brilliantHunt : this.brilliantHunt),
+      brilliantToleranceCp: pureMode
+        ? 0
+        : (Number.isFinite(options.brilliantToleranceCp)
+            ? Number(options.brilliantToleranceCp)
+            : this.brilliantToleranceCp),
       minEvalCp: Number.isFinite(options.minEvalCp) ? Number(options.minEvalCp) : this.minEvalCp,
       maxBestEvalCp: Number.isFinite(options.maxBestEvalCp)
         ? Number(options.maxBestEvalCp)
@@ -584,7 +624,18 @@ export class BrilliantEngine {
       : false;
     const canUseCache = !infinite && !reqLimitEnabled && !noCache && !movetime && !fastForcedMove && !hasRepetition;
     const cacheKey = canUseCache
-      ? this._makeCacheKey(fen, { multiPV: effMultiPV, selectionOptions, deepVerify: effDeepVerify, skipSetup, architectMode, architectMaxLossCp })
+      ? this._makeCacheKey(fen, {
+          multiPV: effMultiPV,
+          selectionOptions,
+          deepVerify: effDeepVerify,
+          skipSetup,
+          architectMode,
+          architectMaxLossCp,
+          sacrificeProbe: reqSacrificeProbe,
+          brilliantLookahead: reqBrilliantLookahead,
+          style: engineStyle || '',
+          pureMode
+        })
       : null;
 
     const isCacheSufficient = (entry) => Boolean(
@@ -691,15 +742,77 @@ export class BrilliantEngine {
       let postStopTimer = null;
       let softTimer = null;
 
-      const telemetry = { nodes: null, nps: null, hashfull: null, seldepth: null, timeMs: null };
+      const telemetry = { nodes: null, nps: null, hashfull: null, seldepth: null, timeMs: null, tbhits: null, currmove: null };
+      let stageBaseNodes = 0;
+      let stageMaxNodes = 0;
+      const advanceTelemetryStage = () => {
+        stageBaseNodes += stageMaxNodes;
+        stageMaxNodes = 0;
+      };
       const mergeTelemetry = (line) => {
         const t = parseInfoTelemetry(line);
         if (!t) return;
-        if (t.nodes !== null) telemetry.nodes = t.nodes;
+        if (t.nodes !== null) {
+          stageMaxNodes = Math.max(stageMaxNodes, t.nodes);
+          telemetry.nodes = stageBaseNodes + stageMaxNodes;
+        }
         if (t.nps !== null) telemetry.nps = t.nps;
         if (t.hashfull !== null) telemetry.hashfull = t.hashfull;
-        if (t.seldepth !== null) telemetry.seldepth = t.seldepth;
+        if (t.seldepth !== null) {
+          telemetry.seldepth = Math.max(telemetry.seldepth || 0, t.seldepth);
+        }
         if (t.timeMs !== null) telemetry.timeMs = t.timeMs;
+        if (t.tbhits !== undefined) telemetry.tbhits = t.tbhits;
+        if (t.currmove !== undefined) telemetry.currmove = t.currmove;
+      };
+
+      const searchStats = {
+        candidatesEvaluated: 0,
+        sacrificeProbed: 0,
+        lookaheadBranches: 0,
+        lookaheadLines: 0,
+        pvMaxPlies: 0,
+        totalMovesScanned: 0
+      };
+
+      const effSacrificeProbe = Boolean(
+        !pureMode &&
+        reqSacrificeProbe &&
+        selectionOptions.brilliantHunt &&
+        !skipSetup &&
+        !infinite &&
+        !fastForcedMove &&
+        !movetime &&
+        !reqLimitEnabled &&
+        this.supportsMultiPV
+      );
+      const effBrilliantLookahead = Boolean(
+        !pureMode &&
+        reqBrilliantLookahead &&
+        selectionOptions.brilliantHunt &&
+        !skipSetup &&
+        !infinite &&
+        !fastForcedMove &&
+        !movetime &&
+        !reqLimitEnabled &&
+        this.supportsMultiPV
+      );
+
+      const applyEngineMode = (res, isProg = false) => {
+        if (engineStyle && res && !skipSetup && (!isProg || (res.depth || 0) >= 8)) {
+          return selectMoveByMode(fen, res, { style: engineStyle });
+        }
+        return res;
+      };
+
+      const buildResult = (entries, isProg = false) => {
+        if (pureMode) {
+          return buildPureEngineResult(fen, entries, { telemetry: { ...telemetry }, isProgress: isProg });
+        }
+        return applyEngineMode(
+          selectBrilliantOrBest(fen, entries, { ...selectionOptions, isProgress: isProg, skipSetup }),
+          isProg
+        );
       };
 
       const sendStopOnce = () => {
@@ -743,6 +856,7 @@ export class BrilliantEngine {
 
       const runSingleMoveVerify = async (targetMove, verifyDepth, verifySoftMs) => {
         if (aborted || !this.supportsMultiPV || !session.isAlive()) return null;
+        advanceTelemetryStage();
         await setMultiPV(1);
         if (aborted) return null;
 
@@ -797,22 +911,186 @@ export class BrilliantEngine {
           await searchDone;
         } catch {
           clearVTimer();
+          clearPostStop();
           if (aborted) throw createAbortError();
           return null;
         } finally {
           clearVTimer();
+          clearPostStop();
         }
         return deepestExact;
       };
 
+      const runMultiMoveProbe = async (probeMoves, probeDepth, probeMultiPV, probeSoftMs) => {
+        if (aborted || !this.supportsMultiPV || !session.isAlive() || !Array.isArray(probeMoves) || probeMoves.length === 0) {
+          return [];
+        }
+        advanceTelemetryStage();
+        const targetMpv = Math.max(1, Math.min(probeMultiPV, probeMoves.length));
+        await setMultiPV(targetMpv);
+        if (aborted) return [];
+
+        const allowed = new Set(probeMoves);
+        const byDepth = new Map();
+        let pTimer = null;
+        let pStopped = false;
+        let pRetries = 0;
+
+        const clearPTimer = () => {
+          if (pTimer) {
+            clearTimeout(pTimer);
+            pTimer = null;
+          }
+        };
+
+        const armPTimer = (ms) => {
+          clearPTimer();
+          pTimer = setTimeout(() => {
+            if (aborted || pStopped) return;
+            if (byDepth.size > 0 || pRetries >= 2) {
+              pStopped = true;
+              session.send('stop');
+            } else {
+              pRetries += 1;
+              armPTimer(200);
+            }
+          }, ms);
+          pTimer.unref?.();
+        };
+
+        const searchDone = session.waitFor(
+          (line) => line.startsWith('bestmove '),
+          {
+            timeoutMs: Math.max(2000, Math.min(timeoutMs, probeSoftMs + 3000)),
+            onTimeout: () => {
+              session.send('stop');
+            },
+            collect: (line) => {
+              if (aborted) return;
+              mergeTelemetry(line);
+              const parsed = parseInfoLine(line);
+              if (!parsed || !allowed.has(parsed.move)) return;
+              let pvMap = byDepth.get(parsed.depth);
+              if (!pvMap) {
+                pvMap = new Map();
+                byDepth.set(parsed.depth, pvMap);
+              }
+              pvMap.set(parsed.pvIdx, parsed);
+            }
+          }
+        );
+
+        session.send(posCmd);
+        session.send(`go depth ${probeDepth} searchmoves ${probeMoves.join(' ')}`);
+        armPTimer(probeSoftMs);
+
+        let bestLine = null;
+        try {
+          bestLine = await searchDone;
+        } catch {
+          clearPTimer();
+          clearPostStop();
+          if (aborted) throw createAbortError();
+          return [];
+        } finally {
+          clearPTimer();
+          clearPostStop();
+        }
+        if (aborted) throw createAbortError();
+        const bestMove = bestLine ? bestLine.split(/\s+/)[1] : null;
+        return selectBestDepthCandidates(byDepth, bestMove, targetMpv, probeMoves.length);
+      };
+
+      const runPositionLookahead = async (subPosCmd, subLegalCount, lookDepth, lookMultiPV, lookSoftMs) => {
+        if (aborted || !this.supportsMultiPV || !session.isAlive() || subLegalCount <= 0) {
+          return [];
+        }
+        advanceTelemetryStage();
+        const targetMpv = Math.max(1, Math.min(lookMultiPV, subLegalCount));
+        await setMultiPV(targetMpv);
+        if (aborted) return [];
+
+        const byDepth = new Map();
+        let lTimer = null;
+        let lStopped = false;
+        let lRetries = 0;
+
+        const clearLTimer = () => {
+          if (lTimer) {
+            clearTimeout(lTimer);
+            lTimer = null;
+          }
+        };
+
+        const armLTimer = (ms) => {
+          clearLTimer();
+          lTimer = setTimeout(() => {
+            if (aborted || lStopped) return;
+            if (byDepth.size > 0 || lRetries >= 2) {
+              lStopped = true;
+              session.send('stop');
+            } else {
+              lRetries += 1;
+              armLTimer(200);
+            }
+          }, ms);
+          lTimer.unref?.();
+        };
+
+        const searchDone = session.waitFor(
+          (line) => line.startsWith('bestmove '),
+          {
+            timeoutMs: Math.max(1800, Math.min(timeoutMs, lookSoftMs + 2500)),
+            onTimeout: () => {
+              session.send('stop');
+            },
+            collect: (line) => {
+              if (aborted) return;
+              mergeTelemetry(line);
+              const parsed = parseInfoLine(line);
+              if (!parsed) return;
+              let pvMap = byDepth.get(parsed.depth);
+              if (!pvMap) {
+                pvMap = new Map();
+                byDepth.set(parsed.depth, pvMap);
+              }
+              pvMap.set(parsed.pvIdx, parsed);
+            }
+          }
+        );
+
+        session.send(subPosCmd);
+        session.send(`go depth ${lookDepth}`);
+        armLTimer(lookSoftMs);
+
+        let bestLine = null;
+        try {
+          bestLine = await searchDone;
+        } catch {
+          clearLTimer();
+          clearPostStop();
+          if (aborted) throw createAbortError();
+          return [];
+        } finally {
+          clearLTimer();
+          clearPostStop();
+        }
+        if (aborted) throw createAbortError();
+        const bestMove = bestLine ? bestLine.split(/\s+/)[1] : null;
+        return selectBestDepthCandidates(byDepth, bestMove, targetMpv, subLegalCount);
+      };
+
+      const searchStartMs = Date.now();
       try {
         if (this.supportsMultiPV) {
           const byDepth = new Map();
           const targetCount = Math.min(effMultiPV, legalMoves.length);
-          const minProgressDepth = infinite ? 2 : (effDepth <= 6 ? 2 : 3);
-          const searchStartMs = Date.now();
+          const minProgressDepth = pureMode ? 1 : (infinite ? 2 : (effDepth <= 6 ? 2 : 3));
           let lastEmittedDepth = 0;
           let lastEmitMs = 0;
+          let lastPureResult = null;
+          let lastHeartbeatNodes = null;
+          let lastHeartbeatMove = null;
           let earlyStopSent = false;
           let lastCompletedDepth = 0;
           let lastTopMove = null;
@@ -845,7 +1123,27 @@ export class BrilliantEngine {
                 if (aborted) return;
                 mergeTelemetry(line);
                 const parsed = parseInfoLine(line);
-                if (!parsed) return;
+                if (!parsed) {
+                  // Live-Telemetrie-Heartbeat im pureMode bei langen Tiefen (z. B. T30 -> T35)
+                  if (
+                    onProgress &&
+                    pureMode &&
+                    lastPureResult &&
+                    lastEmittedDepth > 0 &&
+                    (telemetry.nodes !== lastHeartbeatNodes || telemetry.currmove !== lastHeartbeatMove)
+                  ) {
+                    const hbNow = Date.now();
+                    if ((hbNow - lastEmitMs) >= 180) {
+                      lastEmitMs = hbNow;
+                      lastHeartbeatNodes = telemetry.nodes;
+                      lastHeartbeatMove = telemetry.currmove;
+                      try {
+                        onProgress({ ...lastPureResult, telemetry: { ...telemetry } });
+                      } catch { /* ignore */ }
+                    }
+                  }
+                  return;
+                }
                 let pvMap = byDepth.get(parsed.depth);
                 if (!pvMap) {
                   pvMap = new Map();
@@ -863,8 +1161,8 @@ export class BrilliantEngine {
                   return sortedEntries;
                 };
 
-                // Early-Stop: erzwungenes Matt (<=5) oder stabile Top-Linie bei smartStop
-                if (!infinite && !movetime && !earlyStopSent && parsed.depth > lastCompletedDepth) {
+                // Early-Stop: erzwungenes Matt (<=5) oder stabile Top-Linie bei smartStop (nie in pureMode)
+                if (!infinite && !movetime && !pureMode && !earlyStopSent && parsed.depth > lastCompletedDepth) {
                   lastCompletedDepth = parsed.depth;
                   const entries = getEntries();
                   const top = entries[0];
@@ -889,8 +1187,20 @@ export class BrilliantEngine {
                     lastTopMove = top.move;
                     lastTopScore = topScore;
 
+                    const minSmartDepth = architectMode
+                      ? Math.min(effDepth, 19)
+                      : (selectionOptions.brilliantHunt ? Math.min(effDepth, 18) : Math.min(effDepth, 16));
+                    const minSmartMs = architectMode
+                      ? 2400
+                      : (selectionOptions.brilliantHunt ? 2000 : 1400);
+                    const reqStable = selectionOptions.brilliantHunt ? 5 : 4;
+                    const closeTopTwo = entries.length >= 2 &&
+                      top.scoreType === 'cp' &&
+                      entries[1].scoreType === 'cp' &&
+                      Math.abs((top.cp ?? top.score ?? 0) - (entries[1].cp ?? entries[1].score ?? 0)) <= 25;
+
                     let flip = false;
-                    if (parsed.depth >= Math.min(effDepth, 16) - 4) {
+                    if (parsed.depth >= minSmartDepth - 4) {
                       try {
                         const checkRes = selectBrilliantOrBest(fen, entries, { ...selectionOptions, isProgress: true, skipSetup });
                         const curKind = checkRes
@@ -903,9 +1213,10 @@ export class BrilliantEngine {
                     if (flip) stableDepths = 1;
                     if (
                       !flip &&
-                      parsed.depth >= Math.min(effDepth, 16) &&
-                      (Date.now() - searchStartMs) >= 1400 &&
-                      stableDepths >= 4
+                      !(closeTopTwo && parsed.depth < effDepth - 1) &&
+                      parsed.depth >= minSmartDepth &&
+                      (Date.now() - searchStartMs) >= minSmartMs &&
+                      stableDepths >= reqStable
                     ) {
                       earlyStopSent = true;
                       session.send('stop');
@@ -922,18 +1233,31 @@ export class BrilliantEngine {
                 ) {
                   lastEmittedDepth = parsed.depth;
                   lastEmitMs = now;
+                  lastHeartbeatNodes = telemetry.nodes;
+                  lastHeartbeatMove = telemetry.currmove;
                   try {
-                    const partial = selectBrilliantOrBest(
-                      fen,
-                      getEntries(),
-                      { ...selectionOptions, isProgress: true, skipSetup }
-                    );
+                    const partial = buildResult(getEntries(), true);
                     if (partial) {
+                      if (pureMode) lastPureResult = partial;
                       onProgress({ ...partial, telemetry: { ...telemetry } });
                     }
                   } catch {
                     // Stream-Fehler dürfen die laufende UCI-Suche nicht stören
                   }
+                } else if (
+                  onProgress &&
+                  pureMode &&
+                  lastPureResult &&
+                  lastEmittedDepth > 0 &&
+                  (telemetry.nodes !== lastHeartbeatNodes || telemetry.currmove !== lastHeartbeatMove) &&
+                  (now - lastEmitMs) >= 180
+                ) {
+                  lastEmitMs = now;
+                  lastHeartbeatNodes = telemetry.nodes;
+                  lastHeartbeatMove = telemetry.currmove;
+                  try {
+                    onProgress({ ...lastPureResult, telemetry: { ...telemetry } });
+                  } catch { /* ignore */ }
                 }
               }
             }
@@ -1059,11 +1383,7 @@ export class BrilliantEngine {
 
             if (onProgress && found.length > 0) {
               try {
-                const partial = selectBrilliantOrBest(
-                  fen,
-                  [...found].sort(compareCandidates),
-                  { ...selectionOptions, isProgress: true, skipSetup }
-                );
+                const partial = buildResult([...found].sort(compareCandidates), true);
                 if (partial) onProgress({ ...partial, telemetry: { ...telemetry } });
               } catch {
                 // ignore
@@ -1084,9 +1404,185 @@ export class BrilliantEngine {
         }
 
         const finalSelectionOpts = { ...selectionOptions, skipSetup };
-        let finalResult = selectBrilliantOrBest(fen, sorted, finalSelectionOpts);
+        let finalResult = buildResult(sorted, false);
 
-        // 2-Stufen Single-PV Deep-Check mit Depth-Guard und dynamischem Zeitbudget
+        // Stufe 2: Opfer-Radar (gezielte searchmoves-Probes außerhalb der Top-MultiPV)
+        const hasBudgetForProbe = !effSoftTimeMs || (effSoftTimeMs >= 500 && (Date.now() - searchStartMs) < effSoftTimeMs * 0.85);
+        const topAfterStage1 = sorted[0] || null;
+        if (
+          !aborted &&
+          effSacrificeProbe &&
+          hasBudgetForProbe &&
+          finalResult &&
+          !finalResult.isBrilliant &&
+          topAfterStage1 &&
+          !(topAfterStage1.scoreType === 'mate' && topAfterStage1.mateIn > 0) &&
+          (topAfterStage1.scoreType !== 'cp' ||
+            ((topAfterStage1.cp ?? topAfterStage1.score ?? 0) >= (selectionOptions.minEvalCp - 40) &&
+             (topAfterStage1.cp ?? topAfterStage1.score ?? 0) <= (selectionOptions.maxBestEvalCp + 100)))
+        ) {
+          const existingMoves = new Set(sorted.map((c) => c.move));
+          const probeMoves = findTacticalSacrificeMoves(fen, existingMoves, { maxCandidates: probeMaxMoves });
+          if (probeMoves.length > 0) {
+            searchStats.sacrificeProbed = probeMoves.length;
+            const probeDepth = effDepth <= 12 ? effDepth : Math.max(12, effDepth - 2);
+            const probeSoftMs = Math.max(450, Math.min(2200, Math.round((effSoftTimeMs || 5000) * 0.30)));
+            const probed = await runMultiMoveProbe(probeMoves, probeDepth, Math.min(3, probeMoves.length), probeSoftMs);
+            let added = false;
+            const topCp1 = topAfterStage1.cp ?? topAfterStage1.score ?? 0;
+            for (const pc of probed) {
+              if (!pc || !pc.move || existingMoves.has(pc.move)) continue;
+              const isMateWin = pc.scoreType === 'mate' && pc.mateIn > 0;
+              const pcCp = pc.cp ?? pc.score ?? 0;
+              const isCompetitiveCp =
+                topAfterStage1.scoreType === 'cp' &&
+                pc.scoreType === 'cp' &&
+                (topCp1 - pcCp) <= (selectionOptions.brilliantToleranceCp + 25) &&
+                pcCp >= (selectionOptions.minEvalCp - 35);
+              if (isMateWin || isCompetitiveCp) {
+                sorted.push({ ...pc, fromSacrificeProbe: true, pvIdx: sorted.length + 1 });
+                existingMoves.add(pc.move);
+                added = true;
+              }
+            }
+            if (added && !aborted) {
+              sorted.sort(compareCandidates);
+              finalResult = applyEngineMode(selectBrilliantOrBest(fen, sorted, finalSelectionOpts));
+            }
+          }
+        }
+
+        // Stufe 3: 2-Zug-Lookahead für versteckte Aufbauzüge in Richtung echter Brilliants
+        const hasBudgetForLookahead = !effSoftTimeMs || (effSoftTimeMs >= 500 && (Date.now() - searchStartMs) < effSoftTimeMs * 0.90);
+        const topAfterStage2 = sorted[0] || null;
+        if (
+          !aborted &&
+          effBrilliantLookahead &&
+          hasBudgetForLookahead &&
+          finalResult &&
+          !finalResult.isBrilliant &&
+          topAfterStage2 &&
+          topAfterStage2.scoreType === 'cp' &&
+          (topAfterStage2.cp ?? topAfterStage2.score ?? 0) >= -100 &&
+          (topAfterStage2.cp ?? topAfterStage2.score ?? 0) <= selectionOptions.maxBestEvalCp
+        ) {
+          const topCp2 = topAfterStage2.cp ?? topAfterStage2.score ?? 0;
+          const maxBranchLoss = architectMode
+            ? architectMaxLossCp
+            : Math.min(25, selectionOptions.brilliantToleranceCp);
+          const alreadyHasNextMoveSac = new Set();
+          for (const fc of finalResult.candidates || []) {
+            const ps = fc.architect?.plannedSacrifice || fc.setup?.plannedSacrifice || null;
+            if (ps && ps.inMoves === 1) alreadyHasNextMoveSac.add(fc.move);
+          }
+
+          const branchCandidates = sorted
+            .filter((c) =>
+              c.scoreType === 'cp' &&
+              (topCp2 - (c.cp ?? c.score ?? 0)) <= maxBranchLoss &&
+              Array.isArray(c.pv) &&
+              c.pv.length >= 2 &&
+              !alreadyHasNextMoveSac.has(c.move)
+            )
+            .slice(0, lookaheadWidth);
+
+          let lookaheadUpdated = false;
+          for (const cand of branchCandidates) {
+            if (aborted) break;
+            if (effSoftTimeMs && (Date.now() - searchStartMs) >= effSoftTimeMs * 1.15) break;
+
+            let c2;
+            let m1;
+            let m2;
+            try {
+              c2 = new Chess(fen);
+              const u1 = cand.pv[0];
+              const u2 = cand.pv[1];
+              m1 = c2.move({ from: u1.slice(0, 2), to: u1.slice(2, 4), ...(u1[4] ? { promotion: u1[4] } : {}) });
+              m2 = m1 ? c2.move({ from: u2.slice(0, 2), to: u2.slice(2, 4), ...(u2[4] ? { promotion: u2[4] } : {}) }) : null;
+            } catch {
+              continue;
+            }
+            if (!m1 || !m2 || c2.isGameOver()) continue;
+
+            const fenAfter2 = c2.fen();
+            const subLegalCount = c2.moves().length;
+            const subUciMoves = Array.isArray(uciMoves) ? [...uciMoves, cand.pv[0], cand.pv[1]] : null;
+            const subPosCmd = buildPositionCommand(fenAfter2, baseFen, subUciMoves);
+            const lookDepth = effDepth <= 10 ? Math.max(4, effDepth - 2) : Math.min(14, Math.max(10, effDepth - 6));
+            const lookSoftMs = Math.max(250, Math.min(900, Math.round((effSoftTimeMs || 5000) * 0.14)));
+            const subCands = await runPositionLookahead(subPosCmd, subLegalCount, lookDepth, Math.min(4, subLegalCount), lookSoftMs);
+            searchStats.lookaheadBranches += 1;
+            searchStats.lookaheadLines += subCands.length;
+            if (subCands.length === 0 || aborted) continue;
+
+            const subEval = selectBrilliantOrBest(fenAfter2, subCands, {
+              ...selectionOptions,
+              skipSetup: true,
+              architectMode: false
+            });
+            if (!subEval) continue;
+
+            if (subEval.isBrilliant) {
+              const combinedUci = [cand.pv[0], cand.pv[1], ...(subEval.pv || [subEval.move])];
+              const combinedSan = [m1.san, m2.san, ...(subEval.pvSan || [subEval.san])];
+              cand.lookaheadSacrifice = {
+                inMoves: 1,
+                plyOffset: 2,
+                move: subEval.move,
+                san: subEval.san,
+                motif: subEval.motif,
+                reason: subEval.reason,
+                netMaterialRisk: subEval.sacrifice?.netMaterialRisk || 2,
+                lineUci: combinedUci,
+                lineSan: combinedSan,
+                verifiedByLookahead: true
+              };
+              if (combinedUci.length > cand.pv.length) {
+                cand.pv = combinedUci;
+              }
+              lookaheadUpdated = true;
+            } else if (Array.isArray(subEval.candidates) && subEval.candidates.length > 0) {
+              const subBest = subEval.candidates[0];
+              let bestSubPlan = null;
+              let bestSubPv = null;
+              for (const sc of subEval.candidates) {
+                const subLoss = (subBest.scoreType === 'cp' && sc.scoreType === 'cp')
+                  ? (subBest.cp - sc.cp)
+                  : (sc === subBest ? 0 : 999);
+                if (subLoss > 12) continue;
+                const sp = findPlannedSacrificeInPv(fenAfter2, sc.pv, { maxMoves: architectMode ? 10 : 5 });
+                if (sp && (!bestSubPlan || sp.inMoves < bestSubPlan.inMoves)) {
+                  bestSubPlan = sp;
+                  bestSubPv = sc.pv;
+                }
+              }
+              if (bestSubPlan) {
+                const combinedLineUci = [cand.pv[0], cand.pv[1], ...bestSubPlan.lineUci];
+                const combinedLineSan = [m1.san, m2.san, ...bestSubPlan.lineSan];
+                const fullPv = [cand.pv[0], cand.pv[1], ...(bestSubPv || bestSubPlan.lineUci)];
+                cand.lookaheadSacrifice = {
+                  ...bestSubPlan,
+                  inMoves: 1 + bestSubPlan.inMoves,
+                  plyOffset: 2 + bestSubPlan.plyOffset,
+                  lineUci: combinedLineUci,
+                  lineSan: combinedLineSan,
+                  verifiedByLookahead: true
+                };
+                if (fullPv.length > cand.pv.length) {
+                  cand.pv = fullPv;
+                }
+                lookaheadUpdated = true;
+              }
+            }
+          }
+
+          if (lookaheadUpdated && !aborted) {
+            finalResult = applyEngineMode(selectBrilliantOrBest(fen, sorted, finalSelectionOpts));
+          }
+        }
+
+        // Stufe 4: 2-Stufen Single-PV Deep-Check mit Depth-Guard und dynamischem Zeitbudget
         const needsPvExtend = architectMode && effDeepVerify && !skipSetupVerify && (finalResult?.pv?.length || 0) < 14;
         const needsMoveVerify = finalResult && (
           finalResult.isBrilliant ||
@@ -1097,7 +1593,9 @@ export class BrilliantEngine {
           const onlyPvExtend = !needsMoveVerify && needsPvExtend;
           const verifyDepth = onlyPvExtend
             ? Math.min(26, Math.max((finalResult.depth || effDepth) + 2, 18))
-            : Math.min(28, Math.max((finalResult.depth || effDepth) + 2, effDepth + 2));
+            : finalResult.isBrilliant
+              ? Math.min(30, Math.max((finalResult.depth || effDepth) + 3, effDepth + 3))
+              : Math.min(28, Math.max((finalResult.depth || effDepth) + 2, effDepth + 2));
           const mainVerifyMs = onlyPvExtend
             ? 1000
             : Math.max(1400, Math.min(4500, verifyDepth * 120));
@@ -1113,7 +1611,12 @@ export class BrilliantEngine {
             const newDepth = vRes.depth || 0;
             // Depth-Guard: niemals ein tieferes Ergebnis durch ein flacheres überschreiben
             if (newDepth < origDepth) return false;
-            patched[idx] = { ...vRes, pvIdx: patched[idx].pvIdx };
+            patched[idx] = {
+              ...vRes,
+              pvIdx: patched[idx].pvIdx,
+              fromSacrificeProbe: patched[idx].fromSacrificeProbe,
+              lookaheadSacrifice: patched[idx].lookaheadSacrifice
+            };
             if (newDepth > achievedVerifyDepth) achievedVerifyDepth = newDepth;
             return true;
           };
@@ -1121,7 +1624,20 @@ export class BrilliantEngine {
           const vMove = await runSingleMoveVerify(finalResult.move, verifyDepth, mainVerifyMs);
           applyIfDeepEnough(finalResult.move, vMove);
 
-          if (!aborted && !onlyPvExtend) {
+          if (!aborted && onlyPvExtend && architectMode) {
+            const topCpV = sorted[0]?.cp ?? sorted[0]?.score ?? 0;
+            const extraPvTarget = sorted.find((c) =>
+              c.move !== finalResult.move &&
+              c.scoreType === 'cp' &&
+              sorted[0]?.scoreType === 'cp' &&
+              (topCpV - (c.cp ?? c.score ?? 0)) <= architectMaxLossCp &&
+              (c.pv?.length || 0) < 14
+            );
+            if (extraPvTarget) {
+              const vExtra = await runSingleMoveVerify(extraPvTarget.move, verifyDepth, mainVerifyMs);
+              applyIfDeepEnough(extraPvTarget.move, vExtra);
+            }
+          } else if (!aborted && !onlyPvExtend) {
             let altMoveToCheck = null;
             if (finalResult.move !== finalResult.bestMove) {
               altMoveToCheck = finalResult.bestMove;
@@ -1135,7 +1651,7 @@ export class BrilliantEngine {
           }
 
           if (!aborted && achievedVerifyDepth > 0) {
-            const verifiedRes = selectBrilliantOrBest(fen, patched, finalSelectionOpts);
+            const verifiedRes = applyEngineMode(selectBrilliantOrBest(fen, patched, finalSelectionOpts));
             if (verifiedRes) {
               finalResult = {
                 ...verifiedRes,
@@ -1147,10 +1663,16 @@ export class BrilliantEngine {
         }
 
         if (finalResult) {
+          searchStats.candidatesEvaluated = sorted.length;
+          searchStats.pvMaxPlies = sorted.reduce((m, c) => Math.max(m, c.pv?.length || 0), 0);
+          searchStats.totalMovesScanned =
+            searchStats.candidatesEvaluated + searchStats.sacrificeProbed + searchStats.lookaheadLines;
+
           finalResult = {
             ...finalResult,
             nativeEloActive: strengthWasEnabled,
-            telemetry: { ...telemetry }
+            telemetry: { ...telemetry },
+            searchStats: { ...searchStats }
           };
           if (canUseCache && !aborted && finalResult.depth >= 1) {
             const toCache = { ...finalResult };
@@ -1186,12 +1708,16 @@ export class BrilliantEngine {
   prefetchPosition(fen, options = {}) {
     if (this._closed || this._activeSearch) return Promise.resolve(null);
     return this.analyze(fen, {
-      depth: Math.max(1, Number(options.depth) || 14),
-      multiPV: Math.max(1, Number(options.multiPV) || 4),
+      depth: Math.max(1, Number(options.depth) || 18),
+      multiPV: Math.max(1, Number(options.multiPV) || 6),
       brilliantHunt: typeof options.brilliantHunt === 'boolean' ? options.brilliantHunt : this.brilliantHunt,
       brilliantToleranceCp: Number.isFinite(options.brilliantToleranceCp) ? options.brilliantToleranceCp : this.brilliantToleranceCp,
       architectMode: Boolean(options.architectMode),
       architectMaxLossCp: Number.isFinite(options.architectMaxLossCp) ? options.architectMaxLossCp : 10,
+      sacrificeProbe: options.sacrificeProbe !== false,
+      brilliantLookahead: options.brilliantLookahead !== false,
+      style: options.style || undefined,
+      pureMode: Boolean(options.pureMode),
       deepVerify: Boolean(options.deepVerify),
       softTimeMs: Math.max(200, Number(options.softTimeMs) || 2500),
       preempt: true,

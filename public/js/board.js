@@ -399,6 +399,40 @@ export function renderOverlay() {
   const lastMv = getLastViewedMove();
 
   const rev = state.reviewByPly.get(state.viewPly);
+  if (state.retryMode) {
+    const rm = state.retryMode;
+    if (rm.solved && rm.bestMove?.length >= 4) {
+      drawArrowInto(el.overlayArrows, {
+        from: rm.bestMove.slice(0, 2),
+        to: rm.bestMove.slice(2, 4),
+        label: formatSanDe(rm.bestSan || ''),
+        variant: 'best'
+      }, placedLabels);
+      drawBadge(rm.bestMove.slice(2, 4), '★', CLS_COLORS.best);
+    } else if (rm.hintShown && rm.bestMove?.length >= 2) {
+      const { col, row } = squareToGrid(rm.bestMove.slice(0, 2), state.orientation);
+      el.overlayUserHighlights.appendChild(
+        createSvgElement('rect', { x: col * 100, y: row * 100, width: 100, height: 100, fill: 'rgba(129, 182, 76, 0.50)' })
+      );
+    }
+    return;
+  }
+
+  if (state.showMoves) {
+    const sm = state.showMoves;
+    const stepUci = sm.stepIdx > 0 ? sm.lineUci[sm.stepIdx - 1] : null;
+    const stepSan = sm.stepIdx > 0 ? sm.lineSan[sm.stepIdx - 1] : '';
+    if (stepUci?.length >= 4 && state.showArrows) {
+      drawArrowInto(el.overlayArrows, {
+        from: stepUci.slice(0, 2),
+        to: stepUci.slice(2, 4),
+        label: formatSanDe(stepSan),
+        variant: 'best'
+      }, placedLabels);
+    }
+    return;
+  }
+
   if (rev?.classification && lastMv) {
     drawBadge(lastMv.to, rev.classification.symbol, CLS_COLORS[rev.classification.type] || '#1baca6');
     badgedSquares.add(lastMv.to);
@@ -436,13 +470,35 @@ export function renderOverlay() {
         badgedSquares.add(step.to);
       }
     }
-  } else if (state.mode === 'analyze') {
+  } else if (state.mode === 'analyze' || state.mode === 'pure') {
     if (state.analysis) drawTopCandidateArrows(state.analysis, placedLabels, badgedSquares);
     else if (lastMv) drawArrowInto(el.overlayArrows, { from: lastMv.from, to: lastMv.to, label: lastMv.sanDe, variant: lastMv.isBrilliant ? 'brilliant' : 'last' }, placedLabels);
   } else if (state.showHintArrows && state.analysis && isHumanTurn()) {
     drawTopCandidateArrows(state.analysis, placedLabels, badgedSquares);
   } else if (lastMv) {
     drawArrowInto(el.overlayArrows, { from: lastMv.from, to: lastMv.to, label: `${lastMv.sanDe}${lastMv.isBrilliant ? '!!' : ''}`, variant: lastMv.isBrilliant ? 'brilliant' : 'last' }, placedLabels);
+  }
+
+  // Chess.com-Style: bei Ungenauigkeit/Fehler/Verpasster Chance/Patzer den besseren Zug grün als Pfeil zeigen
+  if (
+    !state.previewLine?.length &&
+    rev?.classification &&
+    ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(rev.classification.type) &&
+    rev.classification.bestMove?.length >= 4 &&
+    rev.classification.bestMove !== lastMv?.uci
+  ) {
+    drawArrowInto(
+      el.overlayArrows,
+      {
+        from: rev.classification.bestMove.slice(0, 2),
+        to: rev.classification.bestMove.slice(2, 4),
+        label: `Bester: ${formatSanDe(rev.classification.bestSan || '')}`,
+        variant: 'best',
+        dashed: true,
+        labelPos: 0.45
+      },
+      placedLabels
+    );
   }
 
   if (state.showThreat && state.threatMove) {

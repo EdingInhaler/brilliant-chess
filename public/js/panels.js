@@ -1,8 +1,10 @@
 import { pieceDataUri, pieceNameDe } from '/pieces.js';
 import { detectOpening } from '/openings.js';
 import {
+  CLASSIFICATION_META_UI,
   CLS_COLORS,
   PIECE_VALS,
+  PLAY_MODE_META,
   START_FEN,
   cpToWhiteWinProb,
   el,
@@ -103,6 +105,158 @@ export function renderEvalBar() {
   }
 }
 
+export function renderModePicker() {
+  const activeStyle = PLAY_MODE_META[state.style] ? state.style : 'brilliant';
+  const meta = PLAY_MODE_META[activeStyle];
+  if (Array.isArray(el.modePills)) {
+    for (const btn of el.modePills) {
+      const isMatch = btn.dataset.style === activeStyle;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-pressed', String(isMatch));
+    }
+  }
+  if (el.modeDesc) {
+    el.modeDesc.textContent = meta.description;
+  }
+  if (el.modeLimitChip) {
+    el.modeLimitChip.textContent = meta.limitLabel;
+    el.modeLimitChip.style.setProperty('--mode-accent', meta.accent);
+  }
+  if (el.eloWrap) {
+    el.eloWrap.hidden = activeStyle !== 'human';
+  }
+  if (el.btnArchitect) {
+    const isArch = activeStyle === 'architect' || state.architectMode;
+    el.btnArchitect.classList.toggle('active', isArch);
+    el.btnArchitect.setAttribute('aria-pressed', String(isArch));
+  }
+}
+
+function formatCompactCount(num) {
+  if (!Number.isFinite(num) || num < 0) return '–';
+  if (num >= 1e9) return `${(num / 1e9).toFixed(2)} G`;
+  if (num >= 1e6) return `${(num / 1e6).toFixed(2)} M`;
+  if (num >= 1e3) return `${(num / 1e3).toFixed(1)} k`;
+  return String(Math.round(num));
+}
+
+function formatElapsed(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '–';
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)} s`;
+  return `${Math.round(ms)} ms`;
+}
+
+export function renderPurePanel() {
+  if (!el.pureControls) return;
+  const st = state.engineStatus || {};
+  const r = state.analysis;
+  const tel = r?.telemetry || {};
+
+  if (el.pureEngineBadge) {
+    const baseName = st.engineName || (st.ready ? 'Engine bereit' : 'Engine lädt…');
+    const hwPart = st.threads && st.hash ? ` · ${st.threads}T / ${st.hash} MB` : '';
+    el.pureEngineBadge.textContent = `${baseName}${hwPart}`;
+  }
+  if (el.btnSwitchReckless) {
+    const reckless = st.recklessEngine;
+    const showSwitch = Boolean(reckless && reckless.path && st.enginePath !== reckless.path);
+    el.btnSwitchReckless.hidden = !showSwitch;
+  }
+  if (el.btnPureMaxHw) {
+    const maxHw = st.maxHardware;
+    el.btnPureMaxHw.textContent = maxHw
+      ? `⚡ Max Hardware (${maxHw.threads}T · ${maxHw.hash} MB)`
+      : '⚡ Max Hardware';
+  }
+
+  if (el.pureTelDepth) {
+    if (r && Number.isFinite(r.depth) && r.depth > 0) {
+      const selPart = Number.isFinite(tel.seldepth) && tel.seldepth > 0 ? ` / ${tel.seldepth}` : '';
+      const infPart = state.pureInfinite ? ' (∞)' : '';
+      el.pureTelDepth.textContent = `${r.depth}${selPart}${infPart}`;
+    } else {
+      el.pureTelDepth.textContent = state.pureInfinite ? '∞' : '–';
+    }
+  }
+  if (el.pureTelNodes) {
+    el.pureTelNodes.textContent = Number.isFinite(tel.nodes) ? formatCompactCount(tel.nodes) : '–';
+  }
+  if (el.pureTelNps) {
+    if (Number.isFinite(tel.nps) && tel.nps > 0) {
+      el.pureTelNps.textContent = tel.nps >= 1e6
+        ? `${(tel.nps / 1e6).toFixed(2)} MN/s`
+        : `${Math.round(tel.nps / 1e3)} kN/s`;
+    } else {
+      el.pureTelNps.textContent = '–';
+    }
+  }
+  if (el.pureTelHash) {
+    const hasHash = Number.isFinite(tel.hashfull);
+    const pct = hasHash ? Math.max(0, Math.min(100, tel.hashfull / 10)) : 0;
+    el.pureTelHash.textContent = hasHash ? `${pct.toFixed(1)}%` : '–';
+    if (el.pureHashFill) el.pureHashFill.style.width = hasHash ? `${pct}%` : '0%';
+  }
+  if (el.pureTelTime) {
+    el.pureTelTime.textContent = Number.isFinite(tel.timeMs) ? formatElapsed(tel.timeMs) : '–';
+  }
+  if (el.pureTelTbhits) {
+    el.pureTelTbhits.textContent = Number.isFinite(tel.tbhits) ? formatCompactCount(tel.tbhits) : (r ? '0' : '–');
+  }
+
+  if (Array.isArray(el.pureTargetBtns)) {
+    const activeTarget = state.pureInfinite ? 'inf' : String(state.pureDepth || 32);
+    for (const btn of el.pureTargetBtns) {
+      const match = btn.dataset.target === activeTarget;
+      btn.classList.toggle('active', match);
+      btn.setAttribute('aria-pressed', String(match));
+    }
+  }
+  if (Array.isArray(el.purePvBtns)) {
+    const activePv = String(state.pureMultiPV || 1);
+    for (const btn of el.purePvBtns) {
+      const match = btn.dataset.pv === activePv;
+      btn.classList.toggle('active', match);
+      btn.setAttribute('aria-pressed', String(match));
+    }
+  }
+
+  if (el.btnPureToggle) {
+    el.btnPureToggle.textContent = state.streaming
+      ? '⏸ Pause'
+      : (state.pureInfinite ? '▶ Start ∞' : '▶ Analysieren');
+  }
+  if (el.btnPureApply) {
+    el.btnPureApply.hidden = !r || state.chess.isGameOver();
+  }
+
+  if (el.purePvLine && el.purePvBox) {
+    const topCand = r?.candidates?.[0] || null;
+    const pvSan = Array.isArray(topCand?.pvSan) && topCand.pvSan.length > 0
+      ? topCand.pvSan
+      : (Array.isArray(r?.pvSan) ? r.pvSan : []);
+    if (topCand && pvSan.length > 0) {
+      el.purePvLine.textContent = pvSan.map(formatSanDe).join(' ');
+      el.purePvBox.onmouseenter = () => {
+        state.previewLine = buildPreviewLine(topCand, { maxPlies: 8 });
+        renderOverlay();
+      };
+      el.purePvBox.onmouseleave = () => {
+        state.previewLine = null;
+        renderOverlay();
+      };
+      el.purePvBox.onclick = () => {
+        state.previewLine = null;
+        cbs.onPlayCandidate(topCand);
+      };
+    } else {
+      el.purePvLine.textContent = state.chess.isGameOver() ? 'Stellung beendet.' : 'Warte auf Engine…';
+      el.purePvBox.onmouseenter = null;
+      el.purePvBox.onmouseleave = null;
+      el.purePvBox.onclick = null;
+    }
+  }
+}
+
 export function renderVerdict() {
   const r = state.analysis;
   const showPause = state.mode !== 'trainer' && (state.streaming || state.analysisPaused);
@@ -112,12 +266,14 @@ export function renderVerdict() {
   }
 
   if (!r) {
-    el.verdictPanel.classList.remove('is-brilliant', 'is-setup');
+    el.verdictPanel.classList.remove('is-brilliant', 'is-setup', 'is-pure');
+    if (el.verdictMode) el.verdictMode.hidden = true;
     el.verdictMotif.hidden = true;
     el.verdictVerified.hidden = true;
     el.verdictNps.hidden = true;
     if (el.wdlBarWrap) el.wdlBarWrap.hidden = true;
-    el.verdictDepth.textContent = state.infiniteMode ? 'Tiefe ∞' : 'Tiefe –';
+    const isInfView = state.infiniteMode || (state.mode === 'pure' && state.pureInfinite);
+    el.verdictDepth.textContent = isInfView ? 'Tiefe ∞' : 'Tiefe –';
     el.verdictScore.textContent = state.displayedEval
       ? formatWhiteScore(state.displayedEval.scoreType, state.displayedEval.scoreWhite, state.displayedEval.mateWhite)
       : '–';
@@ -128,6 +284,10 @@ export function renderVerdict() {
     el.btnSaveBrilliant.hidden = true;
     el.verdictReason.textContent =
       'Spiele frei beide Seiten oder schalte auf „Engine spielt: An“ um.';
+    if (el.verdictReasons) {
+      el.verdictReasons.innerHTML = '';
+      el.verdictReasons.hidden = true;
+    }
     return;
   }
 
@@ -135,14 +295,25 @@ export function renderVerdict() {
   const isSetup = !isBril && Boolean(r.isBrilliantSetup);
   el.verdictPanel.classList.toggle('is-brilliant', isBril);
   el.verdictPanel.classList.toggle('is-setup', isSetup);
+  el.verdictPanel.classList.toggle('is-pure', Boolean(r.pureMode));
+  if (el.verdictMode) {
+    if (r.modeLabel) {
+      el.verdictMode.textContent = r.modeLabel;
+      el.verdictMode.style.setProperty('--mode-accent', r.modeAccent || '#1baca6');
+      el.verdictMode.hidden = false;
+    } else {
+      el.verdictMode.hidden = true;
+    }
+  }
+  const isInfActive = state.infiniteMode || (state.mode === 'pure' && state.pureInfinite);
   const depthText = r.verified && r.verifiedDepth
     ? `Tiefe ${r.depth || '–'}/${r.verifiedDepth}`
-    : state.infiniteMode
+    : isInfActive
       ? `Tiefe ${r.depth || '–'} (∞)`
       : `Tiefe ${r.depth || '–'}`;
   el.verdictDepth.textContent = depthText;
   el.verdictVerified.hidden = !r.verified;
-  const telText = formatTelemetry(r.telemetry);
+  const telText = formatTelemetry(r.telemetry, r.searchStats);
   const npsText = r.fromCache
     ? (telText ? `⚡ Cache · ${telText}` : '⚡ Cache')
     : telText;
@@ -176,7 +347,25 @@ export function renderVerdict() {
     ? `→ ${formatSanDe(r.plannedSacrifice.san)}!! (${r.plannedSacrifice.inMoves}Z)`
     : 'Aufbau → !!';
   el.verdictReason.textContent = r.reason || '';
-  el.btnApplyBest.hidden = state.mode !== 'analyze';
+  if (el.verdictReasons) {
+    const reasons = Array.isArray(r.modeReasons)
+      ? [...new Set(r.modeReasons.filter((x) => typeof x === 'string' && x.trim()))].slice(0, 4)
+      : [];
+    el.verdictReasons.innerHTML = '';
+    if (reasons.length > 0) {
+      el.verdictReasons.style.setProperty('--mode-accent', r.modeAccent || '#1baca6');
+      for (const reason of reasons) {
+        const pill = document.createElement('span');
+        pill.className = 'mode-reason-pill';
+        pill.textContent = reason;
+        el.verdictReasons.appendChild(pill);
+      }
+      el.verdictReasons.hidden = false;
+    } else {
+      el.verdictReasons.hidden = true;
+    }
+  }
+  el.btnApplyBest.hidden = state.mode !== 'analyze' && state.mode !== 'pure';
   el.btnSaveBrilliant.hidden = !isBril;
   if (r.motif) {
     el.verdictMotif.textContent = r.motif;
@@ -286,8 +475,18 @@ export function renderMultiPV() {
     const plannedSac = cand.architect?.plannedSacrifice || cand.setup?.plannedSacrifice || null;
     const isRowSetup = !cand.isBrilliantCandidate &&
       (Boolean(plannedSac) || (chosenIsSetup && cand.move === chosenMove));
+    const isModePicked = Boolean(
+      idx > 0 &&
+      chosenMove &&
+      cand.move === chosenMove &&
+      !cand.isBrilliantCandidate &&
+      !isRowSetup
+    );
     const row = document.createElement('div');
-    row.className = `pv-row${cand.isBrilliantCandidate ? ' is-brilliant' : isRowSetup ? ' is-setup' : ''}`;
+    row.className = `pv-row${cand.isBrilliantCandidate ? ' is-brilliant' : isRowSetup ? ' is-setup' : isModePicked ? ' is-mode-picked' : ''}`;
+    if (isModePicked) {
+      row.style.setProperty('--mode-accent', state.analysis?.modeAccent || '#1baca6');
+    }
     row.tabIndex = 0;
 
     const rank = document.createElement('span');
@@ -312,11 +511,23 @@ export function renderMultiPV() {
       tag.className = 'tag-setup';
       tag.textContent = 'Aufbau';
       moveWrap.appendChild(tag);
+    } else if (isModePicked) {
+      const tag = document.createElement('span');
+      tag.className = 'tag-mode-pick';
+      tag.textContent = state.analysis?.modeLabel || 'Gewählt';
+      moveWrap.appendChild(tag);
     } else if (cand.sacrifice?.isSacrifice) {
       const tag = document.createElement('span');
       tag.className = 'tag-sac';
       tag.textContent = 'Opfer';
       moveWrap.appendChild(tag);
+    }
+    if (cand.fromSacrificeProbe) {
+      const rTag = document.createElement('span');
+      rTag.className = 'tag-radar';
+      rTag.textContent = 'Radar';
+      rTag.title = 'Über das Opfer-Radar (searchmoves) entdeckt';
+      moveWrap.appendChild(rTag);
     }
 
     const score = document.createElement('span');
@@ -341,6 +552,13 @@ export function renderMultiPV() {
     row.addEventListener('click', () => {
       state.previewLine = null;
       cbs.onPlayCandidate(cand);
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        state.previewLine = null;
+        cbs.onPlayCandidate(cand);
+      }
     });
     frag.appendChild(row);
   });
@@ -379,9 +597,9 @@ export function renderEvalChart() {
 
   for (const pt of points) {
     if (!pt.cls) continue;
-    if (pt.cls.type === 'brilliant' || pt.cls.type === 'blunder') {
+    if (['brilliant', 'great', 'miss', 'mistake', 'blunder'].includes(pt.cls.type)) {
       svg.appendChild(createSvgEl('circle', {
-        cx: pt.x, cy: pt.y, r: 3.6,
+        cx: pt.x, cy: pt.y, r: pt.cls.type === 'mistake' ? 2.8 : 3.6,
         fill: CLS_COLORS[pt.cls.type], stroke: '#161512', 'stroke-width': 1.2
       }));
     }
@@ -459,10 +677,11 @@ export function renderMoveHistory() {
       btn.textContent = mv.sanDe;
 
       const rev = state.reviewByPly.get(ply);
-      if (rev?.classification && ['book', 'brilliant', 'great', 'inaccuracy', 'mistake', 'blunder'].includes(rev.classification.type)) {
+      if (rev?.classification && ['book', 'brilliant', 'great', 'best', 'excellent', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(rev.classification.type)) {
         const dot = document.createElement('span');
         dot.className = `cls-dot cls-${rev.classification.type}`;
         dot.textContent = rev.classification.symbol;
+        dot.title = rev.classification.label;
         btn.appendChild(dot);
       } else if (mv.isBrilliant) {
         const dot = document.createElement('span');
@@ -480,6 +699,112 @@ export function renderMoveHistory() {
   if (active) active.scrollIntoView({ block: 'nearest' });
 }
 
+export function renderAnalyzeSubtabs() {
+  if (!el.subtabReview || !el.subtabAnalysis) return;
+  const isRev = state.analyzeSubtab === 'review';
+  el.subtabReview.classList.toggle('active', isRev);
+  el.subtabReview.setAttribute('aria-selected', String(isRev));
+  el.subtabAnalysis.classList.toggle('active', !isRev);
+  el.subtabAnalysis.setAttribute('aria-selected', String(!isRev));
+  if (el.analyzeReviewPane) el.analyzeReviewPane.hidden = !isRev && !state.reviewing;
+  if (el.analyzeToolsPane) el.analyzeToolsPane.hidden = isRev;
+}
+
+export function renderCoachCard() {
+  if (!el.coachCard) return;
+  const inAnalyze = state.mode === 'analyze';
+  const sm = state.showMoves;
+  const rm = state.retryMode;
+  const rev = state.reviewByPly.get(state.viewPly) || null;
+
+  if (!inAnalyze || (!sm && !rm && !rev?.classification)) {
+    el.coachCard.hidden = true;
+    return;
+  }
+
+  el.coachCard.hidden = false;
+
+  if (rm) {
+    if (el.coachActions) el.coachActions.hidden = true;
+    if (el.showMovesBar) el.showMovesBar.hidden = true;
+    if (el.retryBar) el.retryBar.hidden = false;
+    if (el.coachBadge) {
+      el.coachBadge.textContent = rm.solved ? '★' : '?';
+      el.coachBadge.style.background = rm.solved ? CLS_COLORS.best : CLS_COLORS.great;
+    }
+    if (el.coachHeadline) {
+      el.coachHeadline.textContent = rm.solved
+        ? `Gelöst! ${formatSanDe(rm.bestSan || '')}`
+        : 'Erneut versuchen';
+    }
+    if (el.coachText) {
+      el.coachText.textContent = rm.solved
+        ? `Stark! ${formatSanDe(rm.bestSan || '')} war der beste Zug.`
+        : (rm.hintShown
+            ? `Tipp: Die markierte Figur auf ${rm.bestMove.slice(0, 2)} hat den stärksten Zug.`
+            : 'Finde einen besseren Zug als in der Partie!');
+    }
+    if (el.retryStatus) {
+      el.retryStatus.textContent = rm.solved
+        ? 'Perfekt gefunden!'
+        : (rm.attempts > 0 ? `Noch nicht — Versuch #${rm.attempts + 1}` : 'Du bist am Zug');
+    }
+    if (el.btnRetryHint) el.btnRetryHint.hidden = Boolean(rm.solved || rm.hintShown);
+    if (el.btnRetrySolution) el.btnRetrySolution.hidden = Boolean(rm.solved);
+    return;
+  }
+
+  if (sm) {
+    if (el.coachActions) el.coachActions.hidden = true;
+    if (el.retryBar) el.retryBar.hidden = true;
+    if (el.showMovesBar) el.showMovesBar.hidden = false;
+    if (el.coachBadge) {
+      el.coachBadge.textContent = '→';
+      el.coachBadge.style.background = CLS_COLORS.best;
+    }
+    if (el.coachHeadline) {
+      el.coachHeadline.textContent = sm.label || 'Züge zeigen';
+    }
+    if (el.coachText) {
+      const sanLine = (sm.lineSan || []).map(formatSanDe).join(' ');
+      el.coachText.textContent = sanLine || 'Variante schrittweise ansehen.';
+    }
+    if (el.showMovesStep) {
+      el.showMovesStep.textContent = `${sm.stepIdx} / ${sm.lineUci.length}`;
+    }
+    if (el.btnShowPrev) el.btnShowPrev.disabled = sm.stepIdx <= 0;
+    if (el.btnShowNext) el.btnShowNext.disabled = sm.stepIdx >= sm.lineUci.length;
+    return;
+  }
+
+  // Normaler Coach-Modus für den aktuell ausgewählten Halbzug
+  const cls = rev.classification;
+  const mv = state.moves[state.viewPly - 1];
+  const sanDe = mv ? mv.sanDe : formatSanDe(rev.san || '');
+  if (el.showMovesBar) el.showMovesBar.hidden = true;
+  if (el.retryBar) el.retryBar.hidden = true;
+  if (el.coachActions) el.coachActions.hidden = false;
+
+  if (el.coachBadge) {
+    el.coachBadge.textContent = cls.symbol;
+    el.coachBadge.style.background = CLS_COLORS[cls.type] || '#81b64c';
+    el.coachBadge.style.color = cls.type === 'inaccuracy' ? '#1e1d1a' : '#ffffff';
+  }
+  if (el.coachHeadline) {
+    el.coachHeadline.textContent = `${sanDe} — ${cls.label}`;
+  }
+  if (el.coachText) {
+    el.coachText.textContent = cls.coachText || cls.reason || '';
+  }
+
+  const hasLine = (Array.isArray(cls.bestPvUci) && cls.bestPvUci.length > 0) ||
+    (Array.isArray(cls.refutationPvUci) && cls.refutationPvUci.length > 0);
+  const canRetry = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls.type) || Boolean(cls.missedBrilliant);
+  if (el.btnCoachShow) el.btnCoachShow.hidden = !hasLine;
+  if (el.btnCoachRetry) el.btnCoachRetry.hidden = !canRetry || !rev.fenBefore || !cls.bestMove;
+  if (el.btnCoachNext) el.btnCoachNext.disabled = state.viewPly >= state.moves.length;
+}
+
 export function renderReviewSummary() {
   const s = state.reviewSummary;
   if (!s && !state.reviewing) {
@@ -493,38 +818,144 @@ export function renderReviewSummary() {
 
   el.accWhiteVal.textContent = `${s.whiteAccuracy.toFixed(1)}%`;
   el.accBlackVal.textContent = `${s.blackAccuracy.toFixed(1)}%`;
+  if (el.ratingWhiteVal) el.ratingWhiteVal.textContent = s.whiteRating ? `~${s.whiteRating}` : '~–';
+  if (el.ratingBlackVal) el.ratingBlackVal.textContent = s.blackRating ? `~${s.blackRating}` : '~–';
 
-  const types = [
-    ['book', '📖'], ['brilliant', '!!'], ['great', '!'], ['best', '★'],
-    ['inaccuracy', '?!'], ['mistake', '?'], ['blunder', '??']
-  ];
+  // Phasen-Bewertung (Eröffnung / Mittelspiel / Endspiel)
+  if (el.reviewPhases) {
+    el.reviewPhases.innerHTML = '';
+    if (s.phases?.w && s.phases?.b) {
+      const phaseLabels = [
+        ['opening', 'Eröffnung'],
+        ['middlegame', 'Mittelspiel'],
+        ['endgame', 'Endspiel']
+      ];
+      for (const [key, label] of phaseLabels) {
+        const pw = s.phases.w[key];
+        const pb = s.phases.b[key];
+        if (!pw?.moveCount && !pb?.moveCount) continue;
+        const row = document.createElement('div');
+        row.className = 'phase-row';
+
+        const makeSide = (p, cls) => {
+          const wrap = document.createElement('span');
+          wrap.className = `phase-side ${cls}`;
+          if (p?.moveCount) {
+            const badge = document.createElement('span');
+            badge.className = 'cls-pill-badge';
+            badge.style.background = p.color || '#81b64c';
+            badge.style.color = p.key === 'inaccuracy' ? '#1e1d1a' : '#ffffff';
+            badge.textContent = p.symbol;
+            badge.title = `${p.grade} (${p.accuracy?.toFixed(1)}%)`;
+            const pct = document.createElement('span');
+            pct.textContent = `${Math.round(p.accuracy ?? 0)}%`;
+            if (cls === 'is-white') wrap.append(badge, pct);
+            else wrap.append(pct, badge);
+          } else {
+            wrap.textContent = '–';
+          }
+          return wrap;
+        };
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'phase-name';
+        nameEl.textContent = label;
+        row.append(makeSide(pw, 'is-white'), nameEl, makeSide(pb, 'is-black'));
+        el.reviewPhases.appendChild(row);
+      }
+      el.reviewPhases.hidden = el.reviewPhases.children.length === 0;
+    } else {
+      el.reviewPhases.hidden = true;
+    }
+  }
+
+  // Zweispaltige Chess.com 10-Kategorien-Tabelle
   el.reviewCounts.innerHTML = '';
-  for (const [key, sym] of types) {
-    const w = s.counts.w[key] || 0;
-    const b = s.counts.b[key] || 0;
-    if (w + b === 0) continue;
-    const chip = document.createElement('span');
-    chip.className = `rc-chip cls-${key}`;
-    chip.textContent = `${sym} W:${w} / S:${b}`;
-    el.reviewCounts.appendChild(chip);
+  for (const meta of CLASSIFICATION_META_UI) {
+    const w = s.counts?.w?.[meta.key] || 0;
+    const b = s.counts?.b?.[meta.key] || 0;
+    if (w + b === 0 && ['miss', 'brilliant', 'great'].includes(meta.key)) continue;
+    const row = document.createElement('div');
+    row.className = 'rt-row';
+
+    const makeCountCell = (count, color, clsName) => {
+      if (count > 0) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `rt-num ${clsName} is-clickable`;
+        btn.textContent = String(count);
+        btn.title = `${meta.label} (${color === 'w' ? 'Weiß' : 'Schwarz'}) anspringen`;
+        btn.addEventListener('click', () => {
+          const matches = [];
+          for (const entry of state.reviewByPly.values()) {
+            if (entry.color === color && entry.classification?.type === meta.key) {
+              matches.push(entry.ply);
+            }
+          }
+          matches.sort((a, b) => a - b);
+          if (matches.length === 0) return;
+          const nextPly = matches.find((p) => p > state.viewPly) ?? matches[0];
+          cbs.onJumpToPly(nextPly);
+        });
+        return btn;
+      }
+      const span = document.createElement('span');
+      span.className = `rt-num ${clsName}`;
+      span.textContent = '0';
+      return span;
+    };
+
+    const wEl = makeCountCell(w, 'w', 'is-w');
+
+    const mid = document.createElement('span');
+    mid.className = 'rt-mid';
+    const badge = document.createElement('span');
+    badge.className = 'cls-pill-badge';
+    badge.style.background = CLS_COLORS[meta.key] || '#81b64c';
+    badge.style.color = meta.key === 'inaccuracy' ? '#1e1d1a' : '#ffffff';
+    badge.textContent = meta.symbol;
+    const lbl = document.createElement('span');
+    lbl.textContent = meta.label;
+    mid.append(badge, lbl);
+
+    const bEl = makeCountCell(b, 'b', 'is-b');
+
+    row.append(wEl, mid, bEl);
+    el.reviewCounts.appendChild(row);
+  }
+
+  const keyMoments = Array.isArray(s.keyMoments) ? s.keyMoments : [];
+  if (el.btnStartGuided) {
+    el.btnStartGuided.hidden = keyMoments.length === 0 && state.moves.length === 0;
   }
 
   el.reviewMoments.innerHTML = '';
-  for (const m of s.brilliants || []) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'moment-btn';
-    b.textContent = `!! Zug ${Math.ceil(m.ply / 2)} (${m.color === 'w' ? 'W' : 'S'}): ${formatSanDe(m.san)}${m.motif ? ` — ${m.motif}` : ''}`;
-    b.addEventListener('click', () => cbs.onJumpToPly(m.ply));
-    el.reviewMoments.appendChild(b);
-  }
-  for (const mm of s.missedBrilliants || []) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'moment-btn';
-    b.textContent = `Verpasstes !! (Zug ${Math.ceil(mm.ply / 2)}): ${formatSanDe(mm.bestSan)} statt ${formatSanDe(mm.playedSan)}`;
-    b.addEventListener('click', () => cbs.onJumpToPly(mm.ply - 1));
-    el.reviewMoments.appendChild(b);
+  if (keyMoments.length > 0) {
+    for (const km of keyMoments) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'moment-btn';
+      b.textContent = `${km.symbol} Zug ${Math.ceil(km.ply / 2)} (${km.color === 'w' ? 'W' : 'S'}): ${formatSanDe(km.san)} — ${km.label}${km.bestSan && km.bestSan !== km.san ? ` (besser: ${formatSanDe(km.bestSan)})` : ''}`;
+      b.addEventListener('click', () => cbs.onJumpToPly(km.ply));
+      el.reviewMoments.appendChild(b);
+    }
+  } else {
+    for (const m of s.brilliants || []) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'moment-btn';
+      b.textContent = `!! Zug ${Math.ceil(m.ply / 2)} (${m.color === 'w' ? 'W' : 'S'}): ${formatSanDe(m.san)}${m.motif ? ` — ${m.motif}` : ''}`;
+      b.addEventListener('click', () => cbs.onJumpToPly(m.ply));
+      el.reviewMoments.appendChild(b);
+    }
+    for (const mm of s.missedBrilliants || []) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'moment-btn';
+      b.textContent = `Verpasstes !! (Zug ${Math.ceil(mm.ply / 2)}): ${formatSanDe(mm.bestSan)} statt ${formatSanDe(mm.playedSan)}`;
+      b.addEventListener('click', () => cbs.onJumpToPly(mm.ply - 1));
+      el.reviewMoments.appendChild(b);
+    }
   }
 }
 
@@ -556,7 +987,9 @@ export function updateStatusPill() {
     el.statusLabel.textContent = state.reviewing
       ? 'Wertet aus…'
       : state.streaming
-        ? (state.infiniteMode ? 'Unendlich-Analyse…' : 'Live-Analyse…')
+        ? (state.mode === 'pure'
+            ? (state.pureInfinite ? 'Reckless Max ∞…' : 'Reckless Max…')
+            : (state.infiniteMode ? 'Unendlich-Analyse…' : 'Live-Analyse…'))
         : 'Berechnet…';
     el.engineBanner.hidden = true;
     return;

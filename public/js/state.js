@@ -6,23 +6,132 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 5;
+export const SETTINGS_REV = 11;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
 export const IMPORT_STORAGE_KEY = 'brilliant-chess-v3-import';
 const MAX_CACHE_ENTRIES = 120;
 
+export const PLAY_MODE_META = {
+  pure: {
+    id: 'pure',
+    label: 'Reckless Max',
+    accent: '#ff7a18',
+    limitLabel: '0 cp · 100% Raw',
+    description: '100% reine Engine-Stärke (MultiPV 1, kein Opfer-Overhead, kein Abbruch, volle Hardware).'
+  },
+  trickieless: {
+    id: 'trickieless',
+    label: 'Trickieless',
+    accent: '#ff4d94',
+    limitLabel: '≤ 28 cp',
+    description: 'Giftige, hinterhältige Taktik-Züge, Doppelangriffe & versteckte Fallen (≤ 28 cp).'
+  },
+  drawless: {
+    id: 'drawless',
+    label: 'Drawless',
+    accent: '#7c9cb0',
+    limitLabel: 'Ziel 0.00',
+    description: 'Gleichgewichts-Meister: hält die Bewertung aktiv nahe 0.00 (Equal), vereinfacht & vermeidet Patzer.'
+  },
+  endgameless: {
+    id: 'endgameless',
+    label: 'Endgameless',
+    accent: '#4db6ac',
+    limitLabel: '≤ 15 cp',
+    description: 'Endspiel-Techniker: forciert Damentausch, Freibauern & Königszentralisierung (≤ 15 cp).'
+  },
+  gambitless: {
+    id: 'gambitless',
+    label: 'Gambitless',
+    accent: '#ff9800',
+    limitLabel: '≤ 35 cp',
+    description: 'Romantischer Initiative-Gambler: sucht aktive Bauern- & Figurenopfer und Tempo-Druck (≤ 35 cp).'
+  },
+  fortressless: {
+    id: 'fortressless',
+    label: 'Fortressless',
+    accent: '#90a4ae',
+    limitLabel: '≤ 12 cp',
+    description: 'Unbezwingbare Festung & Prophylaxe: maximale Königssicherheit & solide Struktur (≤ 12 cp).'
+  },
+  brilliant: {
+    id: 'brilliant',
+    label: 'Brillant',
+    accent: '#1baca6',
+    limitLabel: '≤ 25 cp',
+    description: 'Maximiert echte !!-Opfer & Opfer-Aufbau bei ≤ 25 cp Verlust.'
+  },
+  crazy: {
+    id: 'crazy',
+    label: 'Crazy / Chaos',
+    accent: '#b366ff',
+    limitLabel: '≤ 25 cp',
+    description: 'Sucht maximale taktische Schärfe, Spannung & Komplikationen (≤ 25 cp, keine Patzer).'
+  },
+  aggressive: {
+    id: 'aggressive',
+    label: 'Aggressiv',
+    accent: '#ef5350',
+    limitLabel: '≤ 18 cp',
+    description: 'Maximiert direkten Königsangriff, Batterien & Linienöffnung (≤ 18 cp).'
+  },
+  architect: {
+    id: 'architect',
+    label: '10-Zug-Architekt',
+    accent: '#26c2ba',
+    limitLabel: '≤ 10 cp',
+    description: 'Plant 10–12 Züge auf zukünftige Opfer mit Null-Verlust-Garantie (≤ 10 cp).'
+  },
+  trap: {
+    id: 'trap',
+    label: 'Taktik-Falle',
+    accent: '#f7c631',
+    limitLabel: '≤ 40 cp',
+    description: 'Erzwingende Schachs, taktische Fallen & scharfe Drohungen (≤ 40 cp).'
+  },
+  gm: {
+    id: 'gm',
+    label: 'Präzise / GM',
+    accent: '#81b64c',
+    limitLabel: '≤ 10 cp',
+    description: 'Objektiv stärkster Großmeister-Zug; weicht nur bei gleichwertigen Opfern ab.'
+  },
+  human: {
+    id: 'human',
+    label: 'Mensch (Elo)',
+    accent: '#5c8bb0',
+    limitLabel: 'Elo',
+    description: 'Menschlicher Trainingspartner mit wählbarer Elo-Stärke (800–2600).'
+  }
+};
+
 export const CLS_COLORS = {
   book: '#a88865',
   brilliant: '#1baca6',
   great: '#5c8bb0',
-  best: '#96bc4b',
+  best: '#81b64c',
+  excellent: '#96bc4b',
   good: '#96af8b',
   inaccuracy: '#f7c631',
   mistake: '#e58f2a',
+  miss: '#ff7769',
   blunder: '#ca3431'
 };
+
+export const CLASSIFICATION_META_UI = [
+  { key: 'brilliant', symbol: '!!', label: 'Brillant' },
+  { key: 'great', symbol: '!', label: 'Großartig' },
+  { key: 'best', symbol: '★', label: 'Bester Zug' },
+  { key: 'excellent', symbol: '✓', label: 'Exzellent' },
+  { key: 'good', symbol: '○', label: 'Gut' },
+  { key: 'book', symbol: '📖', label: 'Buchzug' },
+  { key: 'inaccuracy', symbol: '?!', label: 'Ungenauigkeit' },
+  { key: 'mistake', symbol: '?', label: 'Fehler' },
+  { key: 'miss', symbol: '✕', label: 'Verpasste Chance' },
+  { key: 'blunder', symbol: '??', label: 'Patzer' }
+];
 
 export function formatSanDe(san) {
   if (!san || typeof san !== 'string') return '';
@@ -82,16 +191,20 @@ export function evalToBarState(evObj) {
   };
 }
 
-export function formatTelemetry(tel) {
-  if (!tel) return '';
+export function formatTelemetry(tel, searchStats = null) {
   const parts = [];
-  if (Number.isFinite(tel.nps) && tel.nps > 0) {
-    parts.push(tel.nps >= 1000000
-      ? `${(tel.nps / 1000000).toFixed(1)} MN/s`
-      : `${Math.round(tel.nps / 1000)} kN/s`);
+  if (searchStats && Number.isFinite(searchStats.totalMovesScanned) && searchStats.totalMovesScanned > 0) {
+    parts.push(`${searchStats.totalMovesScanned} Züge`);
   }
-  if (Number.isFinite(tel.seldepth) && tel.seldepth > 0) {
-    parts.push(`sel ${tel.seldepth}`);
+  if (tel) {
+    if (Number.isFinite(tel.nps) && tel.nps > 0) {
+      parts.push(tel.nps >= 1000000
+        ? `${(tel.nps / 1000000).toFixed(1)} MN/s`
+        : `${Math.round(tel.nps / 1000)} kN/s`);
+    }
+    if (Number.isFinite(tel.seldepth) && tel.seldepth > 0) {
+      parts.push(`sel ${tel.seldepth}`);
+    }
   }
   return parts.join(' · ');
 }
@@ -176,7 +289,8 @@ export const state = {
   useOpeningBook: true,
   muted: false,
   theme: 'chesscom',
-  style: 'tal',
+  style: 'brilliant',
+  lastNonArchStyle: 'brilliant',
   elo: 1600,
   busy: false,
   streaming: false,
@@ -184,6 +298,9 @@ export const state = {
   streamId: 0,
   requestId: 0,
   engineStatus: { ready: false, engineName: null, error: null },
+  pureInfinite: true,
+  pureDepth: 32,
+  pureMultiPV: 1,
   drag: null,
   rightDrag: null,
   userHighlights: new Map(),
@@ -214,7 +331,11 @@ export const state = {
   trainerStep: 0,
   trainerSolved: false,
   trainerHintLevel: 0,
-  trainerLocked: false
+  trainerLocked: false,
+  // v3.8 Chess.com-Style Review / Coach
+  analyzeSubtab: 'analysis',
+  showMoves: null,
+  retryMode: null
 };
 
 export const boardCells = [];
@@ -222,7 +343,28 @@ export const boardCells = [];
 export const el = {
   tabPlay: document.getElementById('tab-play'),
   tabAnalyze: document.getElementById('tab-analyze'),
+  tabPure: document.getElementById('tab-pure'),
   tabTrainer: document.getElementById('tab-trainer'),
+  pureControls: document.getElementById('pure-controls'),
+  pureEngineBadge: document.getElementById('pure-engine-badge'),
+  btnSwitchReckless: document.getElementById('btn-switch-reckless'),
+  pureTelDepth: document.getElementById('pure-tel-depth'),
+  pureTelNodes: document.getElementById('pure-tel-nodes'),
+  pureTelNps: document.getElementById('pure-tel-nps'),
+  pureTelHash: document.getElementById('pure-tel-hash'),
+  pureHashFill: document.getElementById('pure-hash-fill'),
+  pureTelTime: document.getElementById('pure-tel-time'),
+  pureTelTbhits: document.getElementById('pure-tel-tbhits'),
+  btnPureMaxHw: document.getElementById('btn-pure-max-hw'),
+  btnPureToggle: document.getElementById('btn-pure-toggle'),
+  btnPureClearHash: document.getElementById('btn-pure-clear-hash'),
+  btnPureApply: document.getElementById('btn-pure-apply'),
+  pureTargetBtns: [...document.querySelectorAll('.pure-target-btn')],
+  purePvBtns: [...document.querySelectorAll('.pure-pv-btn')],
+  purePvBox: document.getElementById('pure-pv-box'),
+  purePvLine: document.getElementById('pure-pv-line'),
+  pureFenInput: document.getElementById('pure-fen-input'),
+  btnPureLoadFen: document.getElementById('btn-pure-load-fen'),
   selectTheme: document.getElementById('select-theme'),
   btnSound: document.getElementById('btn-sound'),
   statusPill: document.getElementById('status-pill'),
@@ -254,6 +396,7 @@ export const el = {
   btnUndo: document.getElementById('btn-undo'),
   btnFlip: document.getElementById('btn-flip'),
   verdictPanel: document.getElementById('verdict-panel'),
+  verdictMode: document.getElementById('verdict-mode'),
   verdictMotif: document.getElementById('verdict-motif'),
   verdictVerified: document.getElementById('verdict-verified'),
   verdictNps: document.getElementById('verdict-nps'),
@@ -263,6 +406,7 @@ export const el = {
   verdictBadge: document.getElementById('verdict-badge'),
   verdictSetupBadge: document.getElementById('verdict-setup-badge'),
   verdictReason: document.getElementById('verdict-reason'),
+  verdictReasons: document.getElementById('verdict-reasons'),
   architectPlan: document.getElementById('architect-plan'),
   architectTitle: document.getElementById('architect-title'),
   architectLossChip: document.getElementById('architect-loss-chip'),
@@ -279,6 +423,10 @@ export const el = {
   wdlWinTxt: document.getElementById('wdl-win-txt'),
   wdlDrawTxt: document.getElementById('wdl-draw-txt'),
   wdlLossTxt: document.getElementById('wdl-loss-txt'),
+  modePickerPanel: document.getElementById('mode-picker-panel'),
+  modePills: [...document.querySelectorAll('.mode-pill')],
+  modeDesc: document.getElementById('mode-desc'),
+  modeLimitChip: document.getElementById('mode-limit-chip'),
   playControls: document.getElementById('play-controls'),
   btnToggleEnginePlay: document.getElementById('btn-toggle-engine-play'),
   sidePickerWrap: document.getElementById('side-picker-wrap'),
@@ -286,12 +434,32 @@ export const el = {
   btnSideBlack: document.getElementById('btn-side-black'),
   selectClock: document.getElementById('select-clock'),
   btnEngineMove: document.getElementById('btn-engine-move'),
-  personalityRow: document.getElementById('personality-row'),
-  selectStyle: document.getElementById('select-style'),
   eloWrap: document.getElementById('elo-wrap'),
   settingElo: document.getElementById('setting-elo'),
   valElo: document.getElementById('val-elo'),
   analyzeControls: document.getElementById('analyze-controls'),
+  subtabReview: document.getElementById('subtab-review'),
+  subtabAnalysis: document.getElementById('subtab-analysis'),
+  analyzeToolsPane: document.getElementById('analyze-tools-pane'),
+  analyzeReviewPane: document.getElementById('analyze-review-pane'),
+  coachCard: document.getElementById('coach-card'),
+  coachBadge: document.getElementById('coach-badge'),
+  coachHeadline: document.getElementById('coach-headline'),
+  coachText: document.getElementById('coach-text'),
+  coachActions: document.getElementById('coach-actions'),
+  btnCoachShow: document.getElementById('btn-coach-show'),
+  btnCoachRetry: document.getElementById('btn-coach-retry'),
+  btnCoachNext: document.getElementById('btn-coach-next'),
+  showMovesBar: document.getElementById('show-moves-bar'),
+  btnShowPrev: document.getElementById('btn-show-prev'),
+  btnShowNext: document.getElementById('btn-show-next'),
+  showMovesStep: document.getElementById('show-moves-step'),
+  btnShowExit: document.getElementById('btn-show-moves-exit'),
+  retryBar: document.getElementById('retry-bar'),
+  retryStatus: document.getElementById('retry-status'),
+  btnRetryHint: document.getElementById('btn-retry-hint'),
+  btnRetrySolution: document.getElementById('btn-retry-solution'),
+  btnRetryCancel: document.getElementById('btn-retry-cancel'),
   btnOnlineImport: document.getElementById('btn-online-import'),
   onlineImportPanel: document.getElementById('online-import-panel'),
   importPlatform: document.getElementById('import-platform'),
@@ -325,7 +493,11 @@ export const el = {
   reviewResults: document.getElementById('review-results'),
   accWhiteVal: document.getElementById('acc-white-val'),
   accBlackVal: document.getElementById('acc-black-val'),
+  ratingWhiteVal: document.getElementById('rating-white-val'),
+  ratingBlackVal: document.getElementById('rating-black-val'),
+  reviewPhases: document.getElementById('review-phases'),
   reviewCounts: document.getElementById('review-counts'),
+  btnStartGuided: document.getElementById('btn-start-guided-review'),
   reviewMoments: document.getElementById('review-moments'),
   trainerControls: document.getElementById('trainer-controls'),
   trainerProgress: document.getElementById('trainer-progress'),
@@ -344,6 +516,7 @@ export const el = {
   multipvList: document.getElementById('multipv-list'),
   historyPanel: document.getElementById('history-panel'),
   evalChart: document.getElementById('eval-chart'),
+  evalChartTooltip: document.getElementById('eval-chart-tooltip'),
   btnNavStart: document.getElementById('btn-nav-start'),
   btnNavPrev: document.getElementById('btn-nav-prev'),
   btnNavNext: document.getElementById('btn-nav-next'),
@@ -361,6 +534,7 @@ export const el = {
   settingMultiPV: document.getElementById('setting-multipv'),
   settingTolerance: document.getElementById('setting-tolerance'),
   settingOpeningBook: document.getElementById('setting-opening-book'),
+  settingSacrificeProbe: document.getElementById('setting-sacrifice-probe'),
   settingBrilliantHunt: document.getElementById('setting-brilliant-hunt'),
   settingDeepVerify: document.getElementById('setting-deep-verify'),
   settingThreads: document.getElementById('setting-threads'),
@@ -402,7 +576,7 @@ export function getCurrentPuzzle() {
 }
 
 export function isHumanTurn() {
-  if (state.mode === 'analyze' || state.mode === 'trainer' || !state.engineAutoPlay) return true;
+  if (state.mode === 'analyze' || state.mode === 'pure' || state.mode === 'trainer' || !state.engineAutoPlay) return true;
   return state.chess.turn() === state.playerColor;
 }
 
@@ -412,24 +586,63 @@ export function getLastViewedMove() {
 }
 
 export function getSearchSettings() {
+  if (state.mode === 'pure') {
+    const pureInf = Boolean(state.pureInfinite);
+    return {
+      depth: pureInf ? 40 : (Math.max(6, Math.min(50, Number(state.pureDepth) || 32))),
+      multiPV: Math.max(1, Math.min(3, Number(state.pureMultiPV) || 1)),
+      brilliantToleranceCp: 0,
+      brilliantHunt: false,
+      deepVerify: false,
+      useOpeningBook: false,
+      sacrificeProbe: false,
+      brilliantLookahead: false,
+      infinite: pureInf,
+      architectMode: false,
+      pureMode: true,
+      style: 'pure',
+      elo: state.elo
+    };
+  }
+  if (state.style === 'pure') {
+    return {
+      depth: parseInt(el.settingDepth.value, 10) || 20,
+      multiPV: 1,
+      brilliantToleranceCp: 0,
+      brilliantHunt: false,
+      deepVerify: false,
+      useOpeningBook: false,
+      sacrificeProbe: false,
+      brilliantLookahead: false,
+      infinite: Boolean(state.infiniteMode),
+      architectMode: false,
+      pureMode: true,
+      style: 'pure',
+      elo: state.elo
+    };
+  }
+  const probeEnabled = Boolean(el.settingSacrificeProbe?.checked ?? true);
   return {
     depth: parseInt(el.settingDepth.value, 10) || 20,
-    multiPV: parseInt(el.settingMultiPV.value, 10) || 4,
+    multiPV: parseInt(el.settingMultiPV.value, 10) || 6,
     brilliantToleranceCp: Number.isFinite(parseInt(el.settingTolerance.value, 10))
       ? parseInt(el.settingTolerance.value, 10)
-      : 30,
+      : 35,
     brilliantHunt: Boolean(el.settingBrilliantHunt?.checked),
     deepVerify: Boolean(el.settingDeepVerify?.checked),
     useOpeningBook: Boolean(el.settingOpeningBook?.checked),
+    sacrificeProbe: probeEnabled,
+    brilliantLookahead: probeEnabled,
     infinite: Boolean(state.infiniteMode),
     architectMode: Boolean(state.architectMode),
+    pureMode: false,
     style: state.style,
     elo: state.elo
   };
 }
 
 export function makeAnalysisCacheKey(fen, s) {
-  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}|${s.architectMode ? 1 : 0}`;
+  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}|${s.architectMode ? 1 : 0}|${s.sacrificeProbe ? 1 : 0}|${s.style || 'brilliant'}|${s.pureMode ? 1 : 0}`;
 }
 
 export function getCachedAnalysis(key, minDepth = 0) {

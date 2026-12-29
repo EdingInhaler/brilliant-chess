@@ -36,6 +36,17 @@ export function getRecommendedHardware() {
 }
 
 /**
+ * Berechnet maximale sinnvolle Threads/Hash-Werte für den puren Reckless-Max-Modus.
+ */
+export function getMaxHardware() {
+  const cpuCount = Math.max(1, (os.cpus() || []).length || 1);
+  const totalMemMb = Math.max(512, Math.round(os.totalmem() / (1024 * 1024)));
+  const threads = Math.max(1, Math.min(128, cpuCount));
+  const hash = Math.max(256, Math.min(8192, Math.floor((totalMemMb * 0.45) / 64) * 64));
+  return { cpuCount, totalMemMb, threads, hash };
+}
+
+/**
  * Findet lokale ausführbare UCI-Engine-Dateien im Projektordner.
  */
 export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.platform) {
@@ -73,7 +84,8 @@ export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.plat
 }
 
 /**
- * Parst Telemetrie-Kennzahlen (nodes, nps, hashfull, seldepth, timeMs) aus einer UCI-`info`-Zeile.
+ * Parst Telemetrie-Kennzahlen (nodes, nps, hashfull, seldepth, timeMs sowie optional tbhits, currmove)
+ * aus einer UCI-`info`-Zeile.
  */
 export function parseInfoTelemetry(line) {
   if (typeof line !== 'string' || !line.startsWith('info ') || line.startsWith('info string ')) {
@@ -84,17 +96,22 @@ export function parseInfoTelemetry(line) {
   const hashMatch = line.match(/\bhashfull\s+(\d+)/);
   const selMatch = line.match(/\bseldepth\s+(\d+)/);
   const timeMatch = line.match(/\btime\s+(\d+)/);
+  const tbMatch = line.match(/\btbhits\s+(\d+)/);
+  const currMatch = line.match(/\bcurrmove\s+([a-h][1-8][a-h][1-8][qrbn]?)/i);
 
-  if (!nodesMatch && !npsMatch && !hashMatch && !selMatch && !timeMatch) {
+  if (!nodesMatch && !npsMatch && !hashMatch && !selMatch && !timeMatch && !tbMatch && !currMatch) {
     return null;
   }
-  return {
+  const out = {
     nodes: nodesMatch ? parseInt(nodesMatch[1], 10) : null,
     nps: npsMatch ? parseInt(npsMatch[1], 10) : null,
     hashfull: hashMatch ? parseInt(hashMatch[1], 10) : null,
     seldepth: selMatch ? parseInt(selMatch[1], 10) : null,
     timeMs: timeMatch ? parseInt(timeMatch[1], 10) : null
   };
+  if (tbMatch) out.tbhits = parseInt(tbMatch[1], 10);
+  if (currMatch) out.currmove = currMatch[1].toLowerCase();
+  return out;
 }
 
 export function fenCorePrefix(fen) {

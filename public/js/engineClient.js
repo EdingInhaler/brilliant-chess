@@ -66,7 +66,7 @@ export async function fetchThreat({ preemptStream = false } = {}) {
 }
 
 export function startAnalysisStream({ force = false, skipThreatPreFetch = false } = {}) {
-  if (state.mode === 'trainer' || state.busy || state.reviewing || state.editorActive || state.chess.isGameOver()) return;
+  if (state.mode === 'trainer' || state.busy || state.reviewing || state.editorActive || state.retryMode || state.showMoves || state.chess.isGameOver()) return;
   if (state.mode === 'play' && (!state.showHintArrows || !isHumanTurn())) return;
   if (state.analysisPaused && !force) return;
 
@@ -117,8 +117,12 @@ export function startAnalysisStream({ force = false, skipThreatPreFetch = false 
     brilliantHunt: String(s.brilliantHunt),
     deepVerify: String(s.deepVerify),
     infinite: String(Boolean(s.infinite)),
-    architectMode: String(Boolean(s.architectMode))
+    architectMode: String(Boolean(s.architectMode)),
+    sacrificeProbe: String(s.sacrificeProbe !== false),
+    brilliantLookahead: String(s.brilliantLookahead !== false)
   });
+  if (s.style && s.style !== 'human') qs.set('style', s.style);
+  if (s.pureMode) qs.set('pureMode', 'true');
   if (uciMoves.length > 0) qs.set('moves', uciMoves.join(','));
 
   state.streaming = true;
@@ -260,6 +264,9 @@ export async function requestEngineMove() {
 export async function runGameReview() {
   if (state.reviewing || state.moves.length === 0) return;
   stopAnalysisStream();
+  state.showMoves = null;
+  state.retryMode = null;
+  state.analyzeSubtab = 'review';
   state.reviewing = true;
   state.reviewSummary = null;
   state.reviewByPly.clear();
@@ -271,7 +278,7 @@ export async function runGameReview() {
   const moves = state.moves.map((m) => m.uci);
   const s = getSearchSettings();
   const reviewDepth = Math.max(14, Math.min(18, s.depth));
-  const reviewMultiPV = 2;
+  const reviewMultiPV = 3;
   const ac = new AbortController();
   state.reviewAbort = ac;
 
@@ -287,6 +294,41 @@ export async function runGameReview() {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    const processReviewLine = (line) => {
+      if (!line.trim()) return;
+      const msg = JSON.parse(line);
+      if (msg.type === 'progress') {
+        const pct = Math.round(((msg.index + 1) / msg.total) * 100);
+        el.reviewProgressBar.style.width = `${pct}%`;
+        el.reviewProgressText.textContent = `${msg.index + 1} / ${msg.total}`;
+        state.reviewByPly.set(msg.ply.ply, {
+          ply: msg.ply.ply,
+          color: msg.ply.color,
+          move: msg.ply.move,
+          san: msg.ply.san,
+          fenBefore: msg.ply.fenBefore,
+          fenAfter: msg.ply.fenAfter,
+          scoreWhite: msg.ply.scoreWhite,
+          mateWhite: msg.ply.mateWhite,
+          wdlWhite: msg.ply.bestAnalysis?.wdlWhite || null,
+          classification: msg.ply.classification,
+          bestAnalysis: msg.ply.bestAnalysis
+        });
+        state.evalHistory.set(msg.ply.ply, {
+          scoreType: msg.ply.mateWhite !== null ? 'mate' : 'cp',
+          scoreWhite: msg.ply.scoreWhite,
+          mateWhite: msg.ply.mateWhite,
+          wdlWhite: msg.ply.bestAnalysis?.wdlWhite || null
+        });
+        cbs.renderEvalChart();
+        cbs.renderMoveHistory();
+      } else if (msg.type === 'done') {
+        state.reviewSummary = msg.summary;
+      } else if (msg.type === 'error') {
+        showToast(msg.error);
+      }
+    };
+
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -294,33 +336,12 @@ export async function runGameReview() {
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
       for (const line of lines) {
-        if (!line.trim()) continue;
-        const msg = JSON.parse(line);
-        if (msg.type === 'progress') {
-          const pct = Math.round(((msg.index + 1) / msg.total) * 100);
-          el.reviewProgressBar.style.width = `${pct}%`;
-          el.reviewProgressText.textContent = `${msg.index + 1} / ${msg.total}`;
-          state.reviewByPly.set(msg.ply.ply, {
-            scoreWhite: msg.ply.scoreWhite,
-            mateWhite: msg.ply.mateWhite,
-            wdlWhite: msg.ply.bestAnalysis?.wdlWhite || null,
-            classification: msg.ply.classification,
-            bestAnalysis: msg.ply.bestAnalysis
-          });
-          state.evalHistory.set(msg.ply.ply, {
-            scoreType: msg.ply.mateWhite !== null ? 'mate' : 'cp',
-            scoreWhite: msg.ply.scoreWhite,
-            mateWhite: msg.ply.mateWhite,
-            wdlWhite: msg.ply.bestAnalysis?.wdlWhite || null
-          });
-          cbs.renderEvalChart();
-          cbs.renderMoveHistory();
-        } else if (msg.type === 'done') {
-          state.reviewSummary = msg.summary;
-        } else if (msg.type === 'error') {
-          showToast(msg.error);
-        }
+        processReviewLine(line);
       }
+    }
+    const tail = buffer.trim();
+    if (tail) {
+      processReviewLine(tail);
     }
     showToast('Partie-Auswertung abgeschlossen!');
   } catch (err) {
@@ -348,7 +369,10 @@ export async function fetchStatus() {
       if (data.supportsLimitStrength) caps.push('UCI-Elo');
       if (data.supportsSyzygy) caps.push('Syzygy');
       const capStr = caps.length > 0 ? ` · ${caps.join('/')}` : '';
-      el.hwHint.textContent = `Auto-Hardware: ${data.hardware.cpuCount} CPU-Kerne · ${data.hardware.totalMemMb} MB RAM → Empfohlen ${data.hardware.threads} Threads, ${data.hardware.hash} MB Hash${capStr}`;
+      const maxPart = data.maxHardware
+        ? ` · Max: ${data.maxHardware.threads}T / ${data.maxHardware.hash} MB`
+        : '';
+      el.hwHint.textContent = `Auto-Hardware: ${data.hardware.cpuCount} CPU-Kerne · ${data.hardware.totalMemMb} MB RAM → Empfohlen ${data.hardware.threads} Threads, ${data.hardware.hash} MB Hash${maxPart}${capStr}`;
     }
     if (Array.isArray(data.availableEngines) && el.selectEngine) {
       if (data.availableEngines.length > 1) {
@@ -369,4 +393,5 @@ export async function fetchStatus() {
     state.engineStatus = { ready: false, engineName: null, error: err.message };
   }
   cbs.updateStatusPill();
+  cbs.renderAll();
 }

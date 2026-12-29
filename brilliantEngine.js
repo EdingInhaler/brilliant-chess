@@ -1,4 +1,4 @@
-// Fassade für Brilliant Chess v3.4 (re-exportiert alle modularen Engine-Komponenten)
+// Fassade für Brilliant Chess v4.0 (re-exportiert alle modularen Engine-Komponenten)
 export {
   ATTACKER_ORDER,
   ENGINE_NAME_RE,
@@ -12,6 +12,7 @@ export {
   cpToWinProb,
   discoverLocalEngines,
   findKingSquareOnBoard,
+  getMaxHardware,
   getRecommendedHardware,
   makeOpponentTurnFen,
   manhattanDist,
@@ -27,6 +28,7 @@ export {
 export {
   detectTacticMotif,
   evaluateSacrifice,
+  findTacticalSacrificeMoves,
   isSacrifice,
   staticExchangeGainForMover
 } from './engine/sacrifice.js';
@@ -39,8 +41,27 @@ export {
 } from './engine/setup.js';
 
 export {
+  PLAY_MODES,
+  buildPureEngineResult,
+  evaluateDrawlessCandidate,
+  evaluateEndgamelessCandidate,
+  evaluateFortresslessCandidate,
+  evaluateGambitlessCandidate,
+  evaluateTrickielessCandidate,
+  getModeConfig,
+  listPlayModes,
+  normalizeModeId,
+  selectMoveByMode
+} from './engine/modes.js';
+
+export {
+  CLASSIFICATION_META,
+  buildKeyMoments,
   classifyMove,
   computeAccuracy,
+  computePhaseRatings,
+  createEmptyCounts,
+  estimateGameRating,
   pickMoveForStyle
 } from './engine/review.js';
 
@@ -55,7 +76,7 @@ import { BrilliantEngine } from './engine/uci.js';
 /**
  * Rückwärtskompatible Einzelfunktion (startet einmalig eine Engine-Instanz mit Auto-Hardware und schließt sie danach).
  */
-export async function getBrilliantOrBestMove(fen, depth = 20, multiPV = 4, extraOptions = {}) {
+export async function getBrilliantOrBestMove(fen, depth = 20, multiPV = 6, extraOptions = {}) {
   const hw = getRecommendedHardware();
   const engine = new BrilliantEngine({
     threads: hw.threads,

@@ -12,7 +12,7 @@ import { detectTacticMotif, evaluateSacrifice } from './sacrifice.js';
 
 const ZONE_WEIGHTS = { q: 2.2, r: 1.5, b: 1.3, n: 1.3, p: 0.7, k: 0 };
 
-function kingZonePressure(chess, enemyKingSq, attackerColor) {
+export function kingZonePressure(chess, enemyKingSq, attackerColor) {
   if (!enemyKingSq) return 0;
   const kf = enemyKingSq.charCodeAt(0);
   const kr = parseInt(enemyKingSq[1], 10);
@@ -35,7 +35,7 @@ function kingZonePressure(chess, enemyKingSq, attackerColor) {
   return total;
 }
 
-function isQueenTradeMove(fen, pvMoves) {
+export function isQueenTradeMove(fen, pvMoves) {
   if (!Array.isArray(pvMoves) || pvMoves.length === 0) return false;
   const parsedFirst = parseUciMove(pvMoves[0]);
   if (!parsedFirst) return false;
@@ -66,7 +66,7 @@ function isQueenTradeMove(fen, pvMoves) {
  */
 export function findPlannedSacrificeInPv(fen, pvMoves, options = {}) {
   if (!Array.isArray(pvMoves) || pvMoves.length < 3) return null;
-  const horizonMoves = Math.max(1, Math.min(10, Number(options.maxMoves) || 3));
+  const horizonMoves = Math.max(1, Math.min(15, Number(options.maxMoves) || 3));
   let chess;
   try {
     chess = new Chess(fen);
@@ -124,7 +124,7 @@ export function findPlannedSacrificeInPv(fen, pvMoves, options = {}) {
  * Bewertet einen Kandidatenzug über bis zu 10 Vollzüge (20 Halbzüge) für den Null-Verlust-Planer.
  */
 export function evaluateLongHorizonPlan(fen, cand, bestCand, options = {}) {
-  const maxMoves = Math.max(1, Math.min(10, Number(options.maxMoves) || 10));
+  const maxMoves = Math.max(1, Math.min(12, Number(options.maxMoves) || 10));
   const maxLossCp = Number.isFinite(options.maxLossCp) ? Math.max(0, Number(options.maxLossCp)) : 10;
   const baselineOwnDanger = Number.isFinite(options.baselineOwnDanger) ? options.baselineOwnDanger : null;
   const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
@@ -175,7 +175,7 @@ export function evaluateLongHorizonPlan(fen, cand, bestCand, options = {}) {
     }
   }
 
-  const plannedSacrifice = findPlannedSacrificeInPv(fen, pv, { maxMoves });
+  const plannedSacrifice = cand?.lookaheadSacrifice || findPlannedSacrificeInPv(fen, pv, { maxMoves });
   const maxPlies = Math.min(pv.length, maxMoves * 2);
   const replayedSan = [];
   let replayedPlies = 0;
@@ -305,7 +305,8 @@ export function evaluateLongHorizonPlan(fen, cand, bestCand, options = {}) {
   let rawScore = 0;
 
   if (plannedSacrifice) {
-    rawScore += Math.max(55, 190 - plannedSacrifice.inMoves * 13);
+    rawScore += Math.max(55, 190 - plannedSacrifice.inMoves * 13) +
+      (plannedSacrifice.verifiedByLookahead ? 18 : 0);
     const zLabel = plannedSacrifice.inMoves === 1 ? 'Zug' : 'Zügen';
     goals.push(`Opfer ${plannedSacrifice.san}!! in ${plannedSacrifice.inMoves} ${zLabel}`);
   }
@@ -364,10 +365,22 @@ export function evaluateLongHorizonPlan(fen, cand, bestCand, options = {}) {
   const netScore = Math.round((rawScore - evalLossCp * 1.6 - winDropPct * 12) * 10) / 10;
   const roadmapEnd = plannedSacrifice ? Math.min(pv.length, plannedSacrifice.plyOffset + 1) : replayedPlies;
   const sanSource = cand?.pvSan && cand.pvSan.length >= replayedPlies ? cand.pvSan : replayedSan;
+  const useLookaheadRoadmap = Boolean(
+    plannedSacrifice?.verifiedByLookahead &&
+    Array.isArray(plannedSacrifice.lineUci) &&
+    plannedSacrifice.lineUci.length > pv.length
+  );
+  const roadmapUci = useLookaheadRoadmap
+    ? plannedSacrifice.lineUci.slice(0, plannedSacrifice.plyOffset + 1)
+    : pv.slice(0, roadmapEnd);
+  const roadmapSan = useLookaheadRoadmap && Array.isArray(plannedSacrifice.lineSan)
+    ? plannedSacrifice.lineSan.slice(0, plannedSacrifice.plyOffset + 1)
+    : sanSource.slice(0, roadmapEnd);
+  const effectivePlies = useLookaheadRoadmap ? Math.max(replayedPlies, roadmapUci.length) : replayedPlies;
 
   return {
-    horizonMoves: Math.max(1, Math.ceil(replayedPlies / 2)),
-    horizonPlies: replayedPlies,
+    horizonMoves: Math.max(1, Math.ceil(effectivePlies / 2)),
+    horizonPlies: effectivePlies,
     evalLossCp,
     winDropPct: Math.round(winDropPct * 10) / 10,
     zeroLossGuaranteed: evalLossCp <= maxLossCp && winDropPct <= 1.0,
@@ -377,12 +390,72 @@ export function evaluateLongHorizonPlan(fen, cand, bestCand, options = {}) {
     attackGain: Math.round(attackGain * 10) / 10,
     plannedSacrifice,
     phase: plannedSacrifice ? 'sacrifice_planned' : 'strategic_buildup',
-    roadmapUci: pv.slice(0, roadmapEnd),
-    roadmapSan: sanSource.slice(0, roadmapEnd),
+    roadmapUci,
+    roadmapSan,
     goals: goals.slice(0, 4),
     rawScore,
     netScore
   };
+}
+
+export function formsBatteryTowardKing(chessAfter, moveObj, myColor, enemyKingSq) {
+  if (!enemyKingSq || !['q', 'b', 'r'].includes(moveObj.piece)) return false;
+  const kf = enemyKingSq.charCodeAt(0) - 97;
+  const kr = parseInt(enemyKingSq[1], 10) - 1;
+  const mx = moveObj.to.charCodeAt(0) - 97;
+  const my = parseInt(moveObj.to[1], 10) - 1;
+
+  for (const row of chessAfter.board()) {
+    for (const sq of row) {
+      if (!sq || sq.color !== myColor || sq.square === moveObj.to) continue;
+      if (!['q', 'b', 'r'].includes(sq.type)) continue;
+
+      const ox = sq.square.charCodeAt(0) - 97;
+      const oy = parseInt(sq.square[1], 10) - 1;
+      const dx = mx - ox;
+      const dy = my - oy;
+      if (dx === 0 && dy === 0) continue;
+
+      const isOrtho = dx === 0 || dy === 0;
+      const isDiag = Math.abs(dx) === Math.abs(dy);
+      if (!isOrtho && !isDiag) continue;
+      if (isOrtho && (moveObj.piece === 'b' || sq.type === 'b')) continue;
+      if (isDiag && (moveObj.piece === 'r' || sq.type === 'r')) continue;
+
+      const stepX = Math.sign(dx);
+      const stepY = Math.sign(dy);
+      let cx = ox + stepX;
+      let cy = oy + stepY;
+      let clearBetween = true;
+      while (cx !== mx || cy !== my) {
+        if (chessAfter.get(`${String.fromCharCode(97 + cx)}${cy + 1}`)) {
+          clearBetween = false;
+          break;
+        }
+        cx += stepX;
+        cy += stepY;
+      }
+      if (!clearBetween) continue;
+
+      // Prüfe in beide Richtungen entlang der Batterie-Linie, ob die 3×3-Königszone getroffen wird
+      for (const dir of [1, -1]) {
+        const sx = stepX * dir;
+        const sy = stepY * dir;
+        const startX = dir === 1 ? mx : ox;
+        const startY = dir === 1 ? my : oy;
+        let rx = startX + sx;
+        let ry = startY + sy;
+        while (rx >= 0 && rx <= 7 && ry >= 0 && ry <= 7) {
+          if (Math.abs(rx - kf) <= 1 && Math.abs(ry - kr) <= 1) {
+            return true;
+          }
+          rx += sx;
+          ry += sy;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -413,9 +486,17 @@ export function evaluateBrilliantSetup(fen, cand, bestCand) {
   const reasons = [];
   let rawScore = 0;
 
-  const plannedSacrifice = findPlannedSacrificeInPv(fen, pv);
+  const plannedSacrifice = cand.lookaheadSacrifice || findPlannedSacrificeInPv(fen, pv, { maxMoves: 6 });
   if (plannedSacrifice) {
-    const bonus = plannedSacrifice.inMoves === 1 ? 120 : plannedSacrifice.inMoves === 2 ? 75 : 40;
+    const bonus = plannedSacrifice.inMoves === 1
+      ? 130 + (plannedSacrifice.verifiedByLookahead ? 20 : 0)
+      : plannedSacrifice.inMoves === 2
+        ? 85
+        : plannedSacrifice.inMoves === 3
+          ? 58
+          : plannedSacrifice.inMoves === 4
+            ? 42
+            : 30;
     rawScore += bonus;
     const zLabel = plannedSacrifice.inMoves === 1 ? 'Zug' : 'Zügen';
     reasons.push(`Bereitet Opfer ${plannedSacrifice.san}!! in ${plannedSacrifice.inMoves} ${zLabel} vor`);
@@ -455,14 +536,56 @@ export function evaluateBrilliantSetup(fen, cand, bestCand) {
     reasons.push('Erhöht Königsangriff');
   }
 
+  const rankTo = parseInt(moveObj.to[1], 10);
+  const inEnemyTerritory = myColor === 'w' ? rankTo >= 5 : rankTo <= 4;
+  const hasAttackersFn = typeof chessAfter.attackers === 'function';
+
   if (['q', 'r', 'b', 'n'].includes(moveObj.piece) && enemyKingSq) {
     const dBefore = manhattanDist(moveObj.from, enemyKingSq);
     const dAfter = manhattanDist(moveObj.to, enemyKingSq);
-    const rankTo = parseInt(moveObj.to[1], 10);
-    const inEnemyTerritory = myColor === 'w' ? rankTo >= 5 : rankTo <= 4;
     if (dAfter < dBefore && inEnemyTerritory) {
       rawScore += dAfter <= 3 ? 14 : 10;
       reasons.push('Figuren in Angriffsstellung');
+    }
+  }
+
+  // Angriffsbatterie (z. B. Dame + Läufer / Turm + Dame) auf den gegnerischen König
+  if (formsBatteryTowardKing(chessAfter, moveObj, myColor, enemyKingSq)) {
+    rawScore += 14;
+    reasons.push('Angriffsbatterie auf König');
+  }
+
+  // Springer-Vorposten am gegnerischen König
+  if (
+    moveObj.piece === 'n' &&
+    enemyKingSq &&
+    inEnemyTerritory &&
+    manhattanDist(moveObj.to, enemyKingSq) <= 3 &&
+    (!hasAttackersFn ||
+      chessAfter.attackers(moveObj.to, oppColor).length === 0 ||
+      chessAfter.attackers(moveObj.to, myColor).length > 0)
+  ) {
+    rawScore += 10;
+    reasons.push('Springer-Vorposten am König');
+  }
+
+  // Turm-Angriffslinie / Turmschwenk
+  if (moveObj.piece === 'r' && enemyKingSq) {
+    const fileIdx = moveObj.to.charCodeAt(0) - 97;
+    const enemyFileIdx = enemyKingSq.charCodeAt(0) - 97;
+    const fileDist = Math.abs(fileIdx - enemyFileIdx);
+    let hasOwnPawnOnFile = false;
+    for (const row of chessAfter.board()) {
+      const sq = row[fileIdx];
+      if (sq && sq.color === myColor && sq.type === 'p') {
+        hasOwnPawnOnFile = true;
+        break;
+      }
+    }
+    const isRookLift = rankTo === 3 || rankTo === 6;
+    if ((fileDist <= 1 && !hasOwnPawnOnFile) || isRookLift) {
+      rawScore += 12;
+      reasons.push('Turm-Angriffslinie');
     }
   }
 
@@ -486,7 +609,6 @@ export function evaluateBrilliantSetup(fen, cand, bestCand) {
     const enemyOnWing = enemyFileIdx <= 2 || enemyFileIdx >= 5;
     const sameWing = (enemyFileIdx <= 2 && myFileIdx <= 2) || (enemyFileIdx >= 5 && myFileIdx >= 5);
     const fileDist = Math.abs(moveObj.to.charCodeAt(0) - enemyKingSq.charCodeAt(0));
-    const rankTo = parseInt(moveObj.to[1], 10);
     const advancedRank = myColor === 'w' ? (rankTo >= 4 && rankTo <= 6) : (rankTo <= 5 && rankTo >= 3);
     if (enemyOnWing && !sameWing && fileDist <= 1 && advancedRank) {
       rawScore += 12;
@@ -499,7 +621,7 @@ export function evaluateBrilliantSetup(fen, cand, bestCand) {
     reasons.push('Scharfes Schachgebot');
   }
 
-  if (moveObj.piece !== 'k' && !moveObj.captured && typeof chessAfter.attackers === 'function') {
+  if (moveObj.piece !== 'k' && !moveObj.captured && hasAttackersFn) {
     let createsTension = false;
     for (const row of chessAfter.board()) {
       for (const sq of row) {
@@ -532,7 +654,7 @@ export function evaluateBrilliantSetup(fen, cand, bestCand) {
   };
 }
 
-function candidateMoverWinProb(cand) {
+export function candidateMoverWinProb(cand) {
   if (cand?.wdl && Number.isFinite(cand.wdl.win) && Number.isFinite(cand.wdl.draw)) {
     return Math.max(0, Math.min(100, (cand.wdl.win + 0.5 * cand.wdl.draw) / 10));
   }
@@ -548,7 +670,7 @@ function candidateMoverWinProb(cand) {
 export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
   const {
     brilliantHunt = true,
-    brilliantToleranceCp = 30,
+    brilliantToleranceCp = 35,
     minEvalCp = -60,
     maxBestEvalCp = 450,
     maxMateDelay = 0,
@@ -582,7 +704,25 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
   if (sortedRaw.length === 0) return null;
 
   const bestRaw = sortedRaw[0];
+  const secondRaw = sortedRaw[1] || null;
   const bestWinProb = candidateMoverWinProb(bestRaw);
+
+  let alreadyCrushingQuietly = false;
+  if (bestRaw.scoreType === 'cp' && (bestRaw.cp ?? bestRaw.score ?? 0) > effectiveMaxBest) {
+    let bestNonSacCp = null;
+    for (const rc of sortedRaw) {
+      const rcPv = Array.isArray(rc.pv) && rc.pv.length > 0 ? rc.pv : [rc.move];
+      const rcMate = rc.scoreType === 'mate' && rc.mateIn > 0;
+      const rcSac = evaluateSacrifice(fen, rcPv, { isForcedMate: rcMate });
+      if (!rcSac.isSacrifice) {
+        const val = rc.scoreType === 'mate' && rc.mateIn > 0
+          ? effectiveMaxBest + 1000
+          : (rc.cp ?? rc.score ?? 0);
+        if (bestNonSacCp === null || val > bestNonSacCp) bestNonSacCp = val;
+      }
+    }
+    alreadyCrushingQuietly = sortedRaw.length === 1 || (bestNonSacCp !== null && bestNonSacCp > effectiveMaxBest);
+  }
 
   const candidates = sortedRaw.map((c) => {
     const pv = Array.isArray(c.pv) && c.pv.length > 0 ? c.pv : [c.move];
@@ -608,21 +748,30 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
       closeEnough = false;
     } else if (bestRaw.scoreType === 'cp') {
       const bestCp = bestRaw.cp ?? bestRaw.score ?? 0;
-      const notAlreadyCrushing = bestCp <= effectiveMaxBest;
+      const notAlreadyCrushing = !alreadyCrushingQuietly;
+      const isOnlyMoveSave = Boolean(
+        c === bestRaw &&
+        secondRaw &&
+        bestRaw.scoreType === 'cp' &&
+        secondRaw.scoreType === 'cp' &&
+        (bestCp - (secondRaw.cp ?? secondRaw.score ?? 0)) >= 150
+      );
+      const evalFloor = isOnlyMoveSave ? Math.min(effectiveMinEval, -95) : effectiveMinEval;
       if (scoreType === 'cp') {
         const winDrop = Math.max(0, bestWinProb - candidateMoverWinProb(c));
         const maxWinDrop = architectMode ? 1.2 : Math.max(3.5, effectiveTolerance * 0.08);
         closeEnough = notAlreadyCrushing &&
           (bestCp - cp) <= effectiveTolerance &&
-          cp >= effectiveMinEval &&
+          cp >= evalFloor &&
           winDrop <= maxWinDrop;
       } else if (scoreType === 'mate' && mateIn > 0) {
         closeEnough = true;
       }
     }
 
+    const isForcedMate = scoreType === 'mate' && mateIn > 0;
     const sacrifice = closeEnough
-      ? evaluateSacrifice(fen, pv)
+      ? evaluateSacrifice(fen, pv, { isForcedMate })
       : isProgress
         ? {
             isSacrifice: false,
@@ -634,7 +783,7 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
             _suppressedByFilter: true
           }
         : {
-            ...evaluateSacrifice(fen, pv),
+            ...evaluateSacrifice(fen, pv, { isForcedMate }),
             _suppressedByFilter: true
           };
 
@@ -656,6 +805,8 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
       mateWhite,
       pv,
       pvSan,
+      fromSacrificeProbe: Boolean(c.fromSacrificeProbe),
+      lookaheadSacrifice: c.lookaheadSacrifice || null,
       sacrifice: {
         isSacrifice: sacrifice.isSacrifice,
         accepted: sacrifice.accepted,
@@ -697,14 +848,14 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
   if (architectMode && !skipSetup && (!isProgress || (best.depth || 0) >= 8)) {
     if (brilliant) {
       const readyPlan = evaluateLongHorizonPlan(fen, brilliant, best, {
-        maxMoves: 10,
+        maxMoves: 12,
         maxLossCp: Math.max(clampedArchLoss, 15)
       });
       brilliant.architect = { ...readyPlan, phase: 'sacrifice_ready' };
       architectPlan = brilliant.architect;
     } else {
       const bestPlan = evaluateLongHorizonPlan(fen, best, best, {
-        maxMoves: 10,
+        maxMoves: 12,
         maxLossCp: clampedArchLoss,
         baselineOwnDanger: null
       });
@@ -734,7 +885,7 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
       for (const c of zeroLossPool) {
         if (c === best) continue;
         c.architect = evaluateLongHorizonPlan(fen, c, best, {
-          maxMoves: 10,
+          maxMoves: 12,
           maxLossCp: clampedArchLoss,
           baselineOwnDanger: bestPlan.ownDangerIncrease
         });
@@ -821,13 +972,16 @@ export function selectBrilliantOrBest(fen, rawCandidates, options = {}) {
       if (c.setup?.plannedSacrifice && c.setup.plannedSacrifice.inMoves <= 2) {
         return loss <= maxPlannedLoss;
       }
+      if (c.setup?.plannedSacrifice && c.setup.plannedSacrifice.inMoves <= 6) {
+        return loss <= Math.min(18, effectiveTolerance);
+      }
       return loss <= maxPositionalLoss;
     });
 
     if (eligible.length > 0) {
       eligible.sort((a, b) => (b.setup?.netScore || 0) - (a.setup?.netScore || 0));
       const bestSetup = eligible[0];
-      const hasPlanned = Boolean(bestSetup.setup?.plannedSacrifice && bestSetup.setup.plannedSacrifice.inMoves <= 2);
+      const hasPlanned = Boolean(bestSetup.setup?.plannedSacrifice && bestSetup.setup.plannedSacrifice.inMoves <= 6);
       if (
         hasPlanned ||
         (bestSetup.move !== best.move && ((bestSetup.setup?.netScore || 0) - bestBaseScore) >= 14)

@@ -65,6 +65,35 @@ const SCRIPTED_POSITIONS = new Map([
       { pv: ['c2c4', 'e7e5', 'b1c3', 'g8f6'], cp: 18 },
       { pv: ['e2e3', 'd7d5', 'd2d4', 'g8f6'], cp: 5 }
     ]
+  ],
+  [
+    // v3.5 Position A: echtes Opfer d3h7 liegt auf Rang 5 außerhalb von Top-4 MultiPV
+    'r1bq1rk1/1ppn1ppp/p3p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1',
+    [
+      { pv: ['c2c3', 'c7c5'], cp: 90 },
+      { pv: ['f1e1', 'c7c5'], cp: 86 },
+      { pv: ['b2b3', 'c7c5'], cp: 82 },
+      { pv: ['a2a4', 'c7c5'], cp: 80 },
+      { pv: ['d3h7', 'g8h8', 'f3g5'], cp: 82 }
+    ]
+  ],
+  [
+    // v3.5 Position B1: Root ohne Opfer in der PV; e2d3 c7c5 führt zu Position B2
+    'r1bq1rk1/p1pn1ppp/1p2p3/3pP3/3P4/5N2/PPP1BPPP/R1BQ1RK1 w - - 0 1',
+    [
+      { pv: ['c2c3', 'c7c5'], cp: 110 },
+      { pv: ['e2d3', 'c7c5'], cp: 102 },
+      { pv: ['b2b3', 'c7c5'], cp: 98 },
+      { pv: ['f1e1', 'c7c5'], cp: 95 }
+    ]
+  ],
+  [
+    // v3.5 Position B2 (nach e2d3 c7c5): echtes Opfer d3h7 auf Rang #2
+    'r1bq1rk1/p2n1ppp/1p2p3/2ppP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 2',
+    [
+      { pv: ['c2c3', 'c5c4'], cp: 108 },
+      { pv: ['d3h7', 'g8h8', 'f3g5'], cp: 102 }
+    ]
   ]
 ]);
 
@@ -190,6 +219,7 @@ rl.on('line', (raw) => {
     emit('option name UCI_LimitStrength type check default false');
     emit('option name UCI_Elo type spin default 1500 min 800 max 2850');
     emit('option name SyzygyPath type string default <empty>');
+    emit('option name Clear Hash type button');
     if (!noMultiPV) {
       emit('option name MultiPV type spin default 1 min 1 max 218');
     }
@@ -350,7 +380,9 @@ rl.on('line', (raw) => {
           : (c.mate !== undefined ? `score mate ${c.mate}` : `score cp ${c.cp}`);
         const wdlStr = showWdl ? ` ${computeWdlPart(c, useRefute)}` : '';
         const nodes = 12500 * Math.max(1, d);
-        emit(`info depth ${d} seldepth ${d + 2} multipv ${idx + 1} ${scorePart}${wdlStr} nodes ${nodes} nps 2500000 pv ${c.pv.join(' ')}`);
+        const hashfull = Math.min(1000, d * 15);
+        const timeMs = Math.max(5, d * 12);
+        emit(`info depth ${d} seldepth ${d + 2} multipv ${idx + 1} ${scorePart}${wdlStr} nodes ${nodes} nps 2500000 hashfull ${hashfull} time ${timeMs} pv ${c.pv.join(' ')}`);
       });
     };
 

@@ -1,0 +1,1790 @@
+import { Chess } from 'chess.js';
+import {
+  PIECE_VALUES,
+  compareCandidates,
+  findKingSquareOnBoard,
+  manhattanDist,
+  parseUciMove
+} from './utils.js';
+import {
+  candidateMoverWinProb,
+  formsBatteryTowardKing,
+  isQueenTradeMove,
+  kingZonePressure
+} from './setup.js';
+
+export const PLAY_MODES = {
+  pure: {
+    id: 'pure',
+    group: 'reckless',
+    label: 'Reckless Max',
+    shortLabel: 'Reckless Max',
+    badge: '⚡ Max Power',
+    accent: '#ff7a18',
+    limitLabel: '0 cp · 100% Raw',
+    maxLossCp: 0,
+    maxWinDropPct: 0,
+    minEvalCp: null,
+    minMultiPV: 1,
+    pureEngine: true,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: '100% reine Engine-Stärke (MultiPV 1, kein Opfer-Overhead, kein Abbruch, volle Hardware).'
+  },
+  trickieless: {
+    id: 'trickieless',
+    group: 'reckless',
+    label: 'Trickieless',
+    shortLabel: 'Trickieless',
+    badge: '🎭 Trickieless',
+    accent: '#ff4d94',
+    limitLabel: '≤ 28 cp',
+    maxLossCp: 28,
+    maxWinDropPct: 2.8,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Giftige, hinterhältige Taktik-Züge, Doppelangriffe & versteckte Fallen (≤ 28 cp).'
+  },
+  drawless: {
+    id: 'drawless',
+    group: 'reckless',
+    label: 'Drawless',
+    shortLabel: 'Drawless',
+    badge: '⚖️ Drawless',
+    accent: '#7c9cb0',
+    limitLabel: 'Ziel 0.00',
+    maxLossCp: null,
+    maxWinDropPct: null,
+    minEvalCp: -35,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Gleichgewichts-Meister: hält die Bewertung aktiv nahe 0.00 (Equal), vereinfacht & vermeidet Patzer.'
+  },
+  endgameless: {
+    id: 'endgameless',
+    group: 'reckless',
+    label: 'Endgameless',
+    shortLabel: 'Endgameless',
+    badge: '♟️ Endgameless',
+    accent: '#4db6ac',
+    limitLabel: '≤ 15 cp',
+    maxLossCp: 15,
+    maxWinDropPct: 1.5,
+    minEvalCp: -60,
+    minMultiPV: 6,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Endspiel-Techniker: forciert Damentausch, Freibauern & Königszentralisierung (≤ 15 cp).'
+  },
+  gambitless: {
+    id: 'gambitless',
+    group: 'reckless',
+    label: 'Gambitless',
+    shortLabel: 'Gambitless',
+    badge: '🔥 Gambitless',
+    accent: '#ff9800',
+    limitLabel: '≤ 35 cp',
+    maxLossCp: 35,
+    maxWinDropPct: 3.8,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Romantischer Initiative-Gambler: sucht aktive Bauern- & Figurenopfer und Tempo-Druck (≤ 35 cp).'
+  },
+  fortressless: {
+    id: 'fortressless',
+    group: 'reckless',
+    label: 'Fortressless',
+    shortLabel: 'Fortressless',
+    badge: '🏰 Fortressless',
+    accent: '#90a4ae',
+    limitLabel: '≤ 12 cp',
+    maxLossCp: 12,
+    maxWinDropPct: 1.2,
+    minEvalCp: -60,
+    minMultiPV: 6,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Unbezwingbare Festung & Prophylaxe: maximale Königssicherheit & solide Struktur (≤ 12 cp).'
+  },
+  brilliant: {
+    id: 'brilliant',
+    group: 'classic',
+    label: 'Brillant',
+    shortLabel: 'Brillant',
+    badge: '!! Brillant',
+    accent: '#1baca6',
+    limitLabel: '≤ 25 cp',
+    maxLossCp: 25,
+    maxWinDropPct: 2.0,
+    minEvalCp: -60,
+    minMultiPV: 6,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Maximiert echte !!-Opfer & Opfer-Aufbau bei ≤ 25 cp Verlust.'
+  },
+  crazy: {
+    id: 'crazy',
+    group: 'classic',
+    label: 'Crazy / Chaos',
+    shortLabel: 'Crazy',
+    badge: '⚡ Crazy',
+    accent: '#b366ff',
+    limitLabel: '≤ 25 cp',
+    maxLossCp: 25,
+    maxWinDropPct: 2.5,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Sucht maximale taktische Schärfe, Spannung & Komplikationen (≤ 25 cp, keine Patzer).'
+  },
+  aggressive: {
+    id: 'aggressive',
+    group: 'classic',
+    label: 'Aggressiv',
+    shortLabel: 'Aggressiv',
+    badge: '🔥 Aggressiv',
+    accent: '#ef5350',
+    limitLabel: '≤ 18 cp',
+    maxLossCp: 18,
+    maxWinDropPct: 1.8,
+    minEvalCp: -60,
+    minMultiPV: 6,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Maximiert direkten Königsangriff, Batterien & Linienöffnung (≤ 18 cp).'
+  },
+  architect: {
+    id: 'architect',
+    group: 'classic',
+    label: '10-Zug-Architekt',
+    shortLabel: 'Architekt',
+    badge: '📐 Architekt',
+    accent: '#26c2ba',
+    limitLabel: '≤ 10 cp',
+    maxLossCp: 10,
+    maxWinDropPct: 1.0,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: true,
+    description: 'Plant 10–12 Züge auf zukünftige Opfer mit Null-Verlust-Garantie (≤ 10 cp).'
+  },
+  trap: {
+    id: 'trap',
+    group: 'classic',
+    label: 'Taktik-Falle',
+    shortLabel: 'Falle',
+    badge: '🎯 Falle',
+    accent: '#f7c631',
+    limitLabel: '≤ 40 cp',
+    maxLossCp: 40,
+    maxWinDropPct: 4.5,
+    minEvalCp: -60,
+    minMultiPV: 6,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Erzwingende Schachs, taktische Fallen & scharfe Drohungen (≤ 40 cp).'
+  },
+  gm: {
+    id: 'gm',
+    group: 'classic',
+    label: 'Präzise / GM',
+    shortLabel: 'Präzise',
+    badge: '★ Präzise',
+    accent: '#81b64c',
+    limitLabel: '≤ 10 cp',
+    maxLossCp: 0,
+    brilliantMaxLossCp: 25,
+    maxWinDropPct: 1.0,
+    minEvalCp: -40,
+    minMultiPV: 3,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Objektiv stärkster Großmeister-Zug; weicht nur bei gleichwertigen Opfern ab.'
+  },
+  human: {
+    id: 'human',
+    group: 'classic',
+    label: 'Mensch (Elo)',
+    shortLabel: 'Mensch',
+    badge: '👤 Mensch',
+    accent: '#5c8bb0',
+    limitLabel: 'Elo',
+    maxLossCp: null,
+    maxWinDropPct: null,
+    minEvalCp: null,
+    minMultiPV: 4,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Menschlicher Trainingspartner mit wählbarer Elo-Stärke (800–2600).'
+  }
+};
+
+export function normalizeModeId(raw) {
+  if (typeof raw !== 'string') return null;
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  if (lower === 'chaos') return 'crazy';
+  if (lower === 'reckless' || lower === 'max' || lower === 'raw') return 'pure';
+  if (lower === 'tricky' || lower === 'trickyless') return 'trickieless';
+  if (lower === 'equal' || lower === 'equalless' || lower === 'balance') return 'drawless';
+  if (lower === 'grind' || lower === 'endgame' || lower === 'karpov') return 'endgameless';
+  if (lower === 'gambit' || lower === 'sacless' || lower === 'romantic') return 'gambitless';
+  if (lower === 'fortress' || lower === 'solid' || lower === 'petrosian' || lower === 'iron') return 'fortressless';
+  if (lower === 'tal' || lower === 'precise' || Object.prototype.hasOwnProperty.call(PLAY_MODES, lower)) {
+    return lower;
+  }
+  return null;
+}
+
+export function getModeConfig(modeId) {
+  const norm = normalizeModeId(modeId);
+  if (norm === 'tal') return PLAY_MODES.brilliant;
+  if (norm === 'precise') {
+    return { ...PLAY_MODES.gm, id: 'precise', brilliantMaxLossCp: 10 };
+  }
+  return (norm && PLAY_MODES[norm]) || PLAY_MODES.brilliant;
+}
+
+export function listPlayModes() {
+  return Object.values(PLAY_MODES);
+}
+
+function formatLossTag(evalLossCp) {
+  const loss = Math.max(0, Number(evalLossCp) || 0);
+  return loss <= 0 ? '±0.00' : `-${(loss / 100).toFixed(2)}`;
+}
+
+function getEvalLossCp(best, cand) {
+  if (best?.scoreType === 'cp' && cand?.scoreType === 'cp') {
+    return Math.max(0, (best.cp ?? best.score ?? 0) - (cand.cp ?? cand.score ?? 0));
+  }
+  return 0;
+}
+
+function filterNearPerfectPool(candidates, { maxLossCp, maxWinDropPct, minEvalCp = -60, onlyMoveGapCp = 45 }) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return [];
+  const best = candidates[0];
+  const second = candidates[1] || null;
+  const bestWinProb = candidateMoverWinProb(best);
+
+  // Regel 1: Gewinn-Matt niemals gegen langsameres Matt eintauschen
+  if (best.scoreType === 'mate' && best.mateIn > 0) {
+    return candidates.filter((c) => c.scoreType === 'mate' && c.mateIn > 0 && c.mateIn <= best.mateIn);
+  }
+  // Regel 2: Verlust-Matt zähest verteidigen
+  if (best.scoreType === 'mate' && best.mateIn < 0) {
+    return [best];
+  }
+  // Regel 3: Kritischer Only-Move
+  if (
+    second &&
+    best.scoreType === 'cp' &&
+    second.scoreType === 'cp' &&
+    ((best.cp ?? best.score ?? 0) - (second.cp ?? second.score ?? 0)) >= onlyMoveGapCp
+  ) {
+    return [best];
+  }
+  // Regel 4: Enges Top-Fenster
+  if (best.scoreType === 'cp') {
+    const bestCp = best.cp ?? best.score ?? 0;
+    return candidates.filter((c) => {
+      if (c === best) return true;
+      if (c.scoreType !== 'cp') return false;
+      const cCp = c.cp ?? c.score ?? 0;
+      const lossCp = bestCp - cCp;
+      const winDrop = Math.max(0, bestWinProb - candidateMoverWinProb(c));
+      return lossCp <= maxLossCp && winDrop <= maxWinDropPct && cCp >= minEvalCp;
+    });
+  }
+  return [best];
+}
+
+function countQueensOnBoard(chess) {
+  let myQueen = false;
+  let oppQueen = false;
+  const myColor = chess.turn();
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type !== 'q') continue;
+      if (sq.color === myColor) myQueen = true;
+      else oppQueen = true;
+    }
+  }
+  return { myQueen, oppQueen, both: myQueen && oppQueen };
+}
+
+function countMutualTension(chess) {
+  if (typeof chess.attackers !== 'function') return 0;
+  let tension = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type === 'k') continue;
+      const attackerColor = sq.color === 'w' ? 'b' : 'w';
+      if (chess.attackers(sq.square, attackerColor).length > 0) {
+        tension += 1;
+      }
+    }
+  }
+  return tension;
+}
+
+function getPlannedSac(cand) {
+  return cand?.architect?.plannedSacrifice || cand?.setup?.plannedSacrifice || cand?.lookaheadSacrifice || null;
+}
+
+export function evaluateCrazyCandidate(fen, cand, best) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startEnemyKingSq = findKingSquareOnBoard(chessStart, oppColor);
+  const startAttack = kingZonePressure(chessStart, startEnemyKingSq, myColor);
+  const startQueens = countQueensOnBoard(chessStart);
+
+  const immediateSac = Boolean(
+    cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter)
+  );
+  const plannedSac = getPlannedSac(cand);
+  const reasons = [];
+  let rawScore = 0;
+
+  if (immediateSac) {
+    rawScore += 90;
+    reasons.push('Scharfes Opfer');
+  } else if (plannedSac) {
+    rawScore += Math.max(28, 68 - plannedSac.inMoves * 10);
+    reasons.push(`Plant ${plannedSac.san}!! in ${plannedSac.inMoves}Z`);
+  }
+
+  const queenTrade = isQueenTradeMove(fen, pv);
+  if (startQueens.both) {
+    if (!queenTrade) {
+      rawScore += 26;
+      reasons.push('Damen bleiben für Komplikationen');
+    } else if (!immediateSac && !plannedSac) {
+      rawScore -= 44;
+    }
+  }
+
+  const mutualTension = countMutualTension(chessAfter);
+  if (mutualTension >= 3) {
+    rawScore += 18;
+    reasons.push('Maximale taktische Spannung');
+  } else if (mutualTension === 2) {
+    rawScore += 10;
+    reasons.push('Hohe Figurenspannung');
+  }
+
+  if (chessAfter.isCheck()) {
+    rawScore += 14;
+    reasons.push('Scharfes Schach');
+  }
+
+  const rankTo = parseInt(moveObj.to[1], 10);
+  const inEnemyHalf = myColor === 'w' ? rankTo >= 5 : rankTo <= 4;
+  const afterEnemyKingSq = findKingSquareOnBoard(chessAfter, oppColor);
+  if (
+    moveObj.piece !== 'k' &&
+    inEnemyHalf &&
+    afterEnemyKingSq &&
+    manhattanDist(moveObj.to, afterEnemyKingSq) <= 3
+  ) {
+    rawScore += 14;
+    reasons.push('Tiefer Vorstoß');
+  }
+
+  const replay = new Chess(chessAfter.fen());
+  let peakAttack = kingZonePressure(replay, afterEnemyKingSq, myColor);
+  let oppositeWings = false;
+  const checkWings = (ch) => {
+    const mk = findKingSquareOnBoard(ch, myColor);
+    const ek = findKingSquareOnBoard(ch, oppColor);
+    if (mk && ek) {
+      const mf = mk.charCodeAt(0) - 97;
+      const ef = ek.charCodeAt(0) - 97;
+      if ((mf >= 5 && ef <= 2) || (mf <= 2 && ef >= 5)) {
+        oppositeWings = true;
+      }
+    }
+  };
+  checkWings(replay);
+
+  const maxPlies = Math.min(pv.length, 6);
+  for (let i = 1; i < maxPlies; i++) {
+    const parsed = parseUciMove(pv[i]);
+    if (!parsed) break;
+    try {
+      const mv = replay.move(parsed);
+      if (!mv) break;
+    } catch {
+      break;
+    }
+    const curOppK = findKingSquareOnBoard(replay, oppColor);
+    const att = kingZonePressure(replay, curOppK, myColor);
+    if (att > peakAttack) peakAttack = att;
+    checkWings(replay);
+    if (replay.isGameOver()) break;
+  }
+
+  let piecesLeft = 0;
+  for (const row of replay.board()) {
+    for (const sq of row) {
+      if (sq && sq.type !== 'p' && sq.type !== 'k') piecesLeft += 1;
+    }
+  }
+  if (piecesLeft >= 10) {
+    rawScore += 14;
+    reasons.push('Volles Brett');
+  } else if (piecesLeft < 6 && !immediateSac) {
+    rawScore -= 20;
+  }
+
+  if (oppositeWings) {
+    rawScore += 22;
+    reasons.push('Entgegengesetzte Flügel');
+  }
+
+  const attackGain = Math.max(peakAttack - startAttack, 0);
+  if (attackGain >= 1.2) {
+    rawScore += Math.min(28, Math.round(attackGain * 8));
+    reasons.push('Wilder Königsangriff');
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 1.1) * 10) / 10;
+  return { rawScore, netScore, evalLossCp, reasons };
+}
+
+export function evaluateAggressiveCandidate(fen, cand, best, baselineOwnDanger = null) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, ownDangerIncrease: 0, kingSafe: true, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startEnemyKingSq = findKingSquareOnBoard(chessStart, oppColor);
+  const startMyKingSq = findKingSquareOnBoard(chessStart, myColor);
+  const startAttack = kingZonePressure(chessStart, startEnemyKingSq, myColor);
+  const startOwnDanger = kingZonePressure(chessStart, startMyKingSq, oppColor);
+
+  const afterEnemyKingSq = findKingSquareOnBoard(chessAfter, oppColor);
+  const afterAttack = kingZonePressure(chessAfter, afterEnemyKingSq, myColor);
+  let peakAttack = afterAttack;
+  let peakOwnDanger = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, myColor), oppColor);
+
+  const replay = new Chess(chessAfter.fen());
+  const maxPlies = Math.min(pv.length, 6);
+  for (let i = 1; i < maxPlies; i++) {
+    const parsed = parseUciMove(pv[i]);
+    if (!parsed) break;
+    try {
+      const mv = replay.move(parsed);
+      if (!mv) break;
+    } catch {
+      break;
+    }
+    const att = kingZonePressure(replay, findKingSquareOnBoard(replay, oppColor), myColor);
+    const ownD = kingZonePressure(replay, findKingSquareOnBoard(replay, myColor), oppColor);
+    if (att > peakAttack) peakAttack = att;
+    if (ownD > peakOwnDanger) peakOwnDanger = ownD;
+    if (replay.isGameOver()) break;
+  }
+
+  const ownDangerIncrease = Math.max(0, peakOwnDanger - startOwnDanger);
+  const immediateSac = Boolean(
+    cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter)
+  );
+  const plannedSac = getPlannedSac(cand);
+  const reasons = [];
+  let rawScore = 0;
+
+  if (immediateSac) {
+    rawScore += 85;
+    reasons.push('Angriffsopfer');
+  } else if (plannedSac) {
+    rawScore += Math.max(24, 60 - plannedSac.inMoves * 8);
+    reasons.push(`Opfer-Aufbau ${plannedSac.san}!!`);
+  }
+
+  const attackGain = Math.max(peakAttack - startAttack, (afterAttack - startAttack) * 1.15);
+  if (attackGain >= 1.0) {
+    rawScore += Math.min(50, Math.round(attackGain * 14));
+    reasons.push(`Königsangriff +${attackGain.toFixed(1)}`);
+  }
+
+  if (formsBatteryTowardKing(chessAfter, moveObj, myColor, afterEnemyKingSq)) {
+    rawScore += 22;
+    reasons.push('Angriffsbatterie auf König');
+  }
+
+  if (['r', 'q'].includes(moveObj.piece) && afterEnemyKingSq) {
+    const fileIdx = moveObj.to.charCodeAt(0) - 97;
+    const enemyFileIdx = afterEnemyKingSq.charCodeAt(0) - 97;
+    if (Math.abs(fileIdx - enemyFileIdx) <= 1) {
+      let hasOwnPawn = false;
+      for (const row of chessAfter.board()) {
+        const sq = row[fileIdx];
+        if (sq && sq.color === myColor && sq.type === 'p') {
+          hasOwnPawn = true;
+          break;
+        }
+      }
+      if (!hasOwnPawn) {
+        rawScore += 18;
+        reasons.push('Offene Angriffslinie');
+      }
+    }
+  }
+
+  const rankTo = parseInt(moveObj.to[1], 10);
+  const inEnemyHalf = myColor === 'w' ? rankTo >= 5 : rankTo <= 4;
+  if (moveObj.piece === 'p' && afterEnemyKingSq) {
+    const fileDist = Math.abs(moveObj.to.charCodeAt(0) - afterEnemyKingSq.charCodeAt(0));
+    const stormRank = myColor === 'w' ? (rankTo >= 4 && rankTo <= 6) : (rankTo <= 5 && rankTo >= 3);
+    if (fileDist <= 1 && stormRank) {
+      rawScore += 18;
+      reasons.push('Bauernsturm am König');
+    }
+  }
+
+  if (['q', 'r', 'b', 'n'].includes(moveObj.piece) && afterEnemyKingSq) {
+    const dBefore = manhattanDist(moveObj.from, startEnemyKingSq);
+    const dAfter = manhattanDist(moveObj.to, afterEnemyKingSq);
+    if (dAfter < dBefore && inEnemyHalf && dAfter <= 3) {
+      rawScore += 16;
+      reasons.push('Figuren in Königszone');
+    }
+  }
+
+  if (chessAfter.isCheck()) {
+    rawScore += 14;
+    reasons.push('Zwingendes Schach');
+  }
+
+  const queenTrade = isQueenTradeMove(fen, pv);
+  if (queenTrade && !immediateSac && !plannedSac) {
+    rawScore -= 42;
+  }
+
+  const kingSafe = baselineOwnDanger === null || immediateSac || chessAfter.isCheck()
+    ? true
+    : ownDangerIncrease <= baselineOwnDanger + 3.0;
+  if (!kingSafe) {
+    rawScore -= 40;
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 1.3) * 10) / 10;
+  return { rawScore, netScore, evalLossCp, ownDangerIncrease, kingSafe, reasons };
+}
+
+function countAttackedEnemyPieces(chess, moverColor) {
+  if (typeof chess.attackers !== 'function') {
+    return { total: 0, heavy: 0, list: [] };
+  }
+  const oppColor = moverColor === 'w' ? 'b' : 'w';
+  let total = 0;
+  let heavy = 0;
+  const list = [];
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.color !== oppColor || sq.type === 'p' || sq.type === 'k') continue;
+      if (chess.attackers(sq.square, moverColor).length > 0) {
+        total += 1;
+        if (sq.type === 'q' || sq.type === 'r') heavy += 1;
+        list.push({ square: sq.square, type: sq.type });
+      }
+    }
+  }
+  return { total, heavy, list };
+}
+
+function countPassedPawns(chess, color) {
+  const oppColor = color === 'w' ? 'b' : 'w';
+  const myPawns = [];
+  const oppPawns = [];
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type !== 'p') continue;
+      const file = sq.square.charCodeAt(0) - 97;
+      const rank = parseInt(sq.square[1], 10);
+      if (sq.color === color) myPawns.push({ file, rank });
+      else oppPawns.push({ file, rank });
+    }
+  }
+  let total = 0;
+  let advanced = 0;
+  for (const p of myPawns) {
+    const blocked = oppPawns.some((op) => {
+      if (Math.abs(op.file - p.file) > 1) return false;
+      return color === 'w' ? op.rank > p.rank : op.rank < p.rank;
+    });
+    if (!blocked) {
+      total += 1;
+      if (color === 'w' ? p.rank >= 5 : p.rank <= 4) advanced += 1;
+    }
+  }
+  return { total, advanced };
+}
+
+function countDoubledPawns(chess, color) {
+  const files = new Map();
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.color !== color || sq.type !== 'p') continue;
+      const f = sq.square[0];
+      files.set(f, (files.get(f) || 0) + 1);
+    }
+  }
+  let doubled = 0;
+  for (const count of files.values()) {
+    if (count > 1) doubled += count - 1;
+  }
+  return doubled;
+}
+
+function countNonPawnPieces(chess) {
+  let count = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.type !== 'p' && sq.type !== 'k') count += 1;
+    }
+  }
+  return count;
+}
+
+function countForkTargetsFromSquare(chess, fromSq, moverColor) {
+  const oppColor = moverColor === 'w' ? 'b' : 'w';
+  if (typeof chess.attackers !== 'function') {
+    return { total: 0, valuable: 0, attacksKing: false };
+  }
+  let total = 0;
+  let valuable = 0;
+  let attacksKing = false;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.color !== oppColor) continue;
+      if (chess.attackers(sq.square, moverColor).includes(fromSq)) {
+        total += 1;
+        if (sq.type !== 'p') valuable += 1;
+        if (sq.type === 'k') attacksKing = true;
+      }
+    }
+  }
+  return { total, valuable, attacksKing };
+}
+
+function kingDistToCenter(sq) {
+  if (!sq) return 6;
+  const f = sq.charCodeAt(0) - 97;
+  const r = parseInt(sq[1], 10) - 1;
+  const cf = f <= 3 ? 3 : 4;
+  const cr = r <= 3 ? 3 : 4;
+  return Math.abs(f - cf) + Math.abs(r - cr);
+}
+
+/**
+ * Trickieless-Evaluator: belohnt giftige Taktik-Drohungen, Gabeln, stille Fallen & Zwischenzüge.
+ */
+export function evaluateTrickielessCandidate(fen, cand, best) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const startTargets = countAttackedEnemyPieces(chessStart, myColor);
+  const afterTargets = countAttackedEnemyPieces(chessAfter, myColor);
+  const startQueens = countQueensOnBoard(chessStart);
+  const tensionStart = countMutualTension(chessStart);
+  const tensionAfter = countMutualTension(chessAfter);
+
+  const immediateSac = Boolean(
+    cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter)
+  );
+  const plannedSac = getPlannedSac(cand);
+  const reasons = [];
+  let rawScore = 0;
+
+  if (cand.isBrilliantCandidate) {
+    rawScore += 34;
+    reasons.push('Giftiges !!-Opfer');
+  } else if (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter) {
+    rawScore += 24;
+    reasons.push('Verstecktes Opfer');
+  } else if (plannedSac) {
+    rawScore += 22;
+    reasons.push(`Falle plant ${plannedSac.san}!!`);
+  }
+
+  const fork = countForkTargetsFromSquare(chessAfter, moveObj.to, myColor);
+  const newHeavyTargets = afterTargets.heavy - startTargets.heavy;
+  const newTotalTargets = afterTargets.total - startTargets.total;
+
+  if (fork.attacksKing && fork.valuable >= 2) {
+    rawScore += 30;
+    reasons.push('Königsgabel!');
+  } else if ((fork.total >= 2 && fork.valuable >= 1) || newHeavyTargets >= 2) {
+    rawScore += 24;
+    reasons.push('Gabel / Doppelangriff');
+  } else if (newHeavyTargets > 0) {
+    rawScore += 16;
+    reasons.push('Drohung auf Schwerfigur');
+  }
+
+  if (!moveObj.captured && (newTotalTargets >= 2 || tensionAfter - tensionStart >= 2)) {
+    rawScore += 18;
+    reasons.push('Versteckte Taktik-Drohung');
+  }
+
+  if (chessAfter.isCheck()) {
+    rawScore += 12;
+    reasons.push('Giftiges Schach');
+  }
+
+  const rankTo = parseInt(moveObj.to[1], 10);
+  const inEnemyHalf = myColor === 'w' ? rankTo >= 5 : rankTo <= 4;
+  if (moveObj.piece === 'n' && inEnemyHalf) {
+    rawScore += 12;
+    reasons.push('Giftiger Springer-Vorstoß');
+  }
+
+  const queenTrade = isQueenTradeMove(fen, pv);
+  if (startQueens.both && queenTrade && !immediateSac && !plannedSac) {
+    rawScore -= 26;
+  } else if (
+    moveObj.captured &&
+    moveObj.captured !== 'p' &&
+    !chessAfter.isCheck() &&
+    rawScore < 16
+  ) {
+    rawScore -= 8;
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 0.9) * 10) / 10;
+  return { rawScore, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Drawless-Evaluator: hält die Bewertung aktiv so nah wie möglich an 0.00 (Equal).
+ */
+export function evaluateDrawlessCandidate(fen, cand, best) {
+  const empty = { absCp: 9999, tieBonus: 0, netScore: -9999, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startQueens = countQueensOnBoard(chessStart);
+  const tensionStart = countMutualTension(chessStart);
+  const tensionAfter = countMutualTension(chessAfter);
+  const startOwnDanger = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, myColor), oppColor);
+  const afterOwnDanger = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, myColor), oppColor);
+  const ownDangerIncrease = Math.max(0, afterOwnDanger - startOwnDanger);
+
+  const isImmediateDraw = Boolean(
+    chessAfter.isDraw() ||
+    chessAfter.isStalemate() ||
+    chessAfter.isThreefoldRepetition() ||
+    chessAfter.isInsufficientMaterial()
+  );
+  const cCp = isImmediateDraw ? 0 : (cand.scoreType === 'cp' ? (cand.cp ?? cand.score ?? 0) : 9999);
+  const absCp = Math.abs(cCp);
+  const reasons = [];
+  let tieBonus = 0;
+
+  if (isImmediateDraw) {
+    tieBonus += 30;
+    reasons.unshift('Sofortiges Remis / Wiederholung');
+  }
+  if (startQueens.both && isQueenTradeMove(fen, pv)) {
+    tieBonus += 12;
+    reasons.push('Damentausch zur Ausgeglichenheit');
+  }
+  if (moveObj.captured && moveObj.captured !== 'p') {
+    tieBonus += 8;
+    reasons.push('Figurenabtausch');
+  }
+  if (cand.wdl && Number.isFinite(cand.wdl.draw) && cand.wdl.draw >= 500) {
+    tieBonus += Math.min(10, Math.round((cand.wdl.draw - 400) / 60));
+    reasons.push('Hohe Remis-Tendenz');
+  }
+  if (chessAfter.isCheck() && absCp <= 30) {
+    tieBonus += 8;
+    reasons.push('Ausgleichendes Schach');
+  }
+  if (tensionAfter < tensionStart) {
+    tieBonus += 6;
+    reasons.push('Spannung neutralisiert');
+  }
+  if (ownDangerIncrease === 0) {
+    tieBonus += 4;
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const bonusCap = isImmediateDraw ? 40 : 28;
+  const netScore = Math.round((-absCp * 2.0 + Math.min(bonusCap, tieBonus)) * 10) / 10;
+  return { absCp, tieBonus, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Endgameless-Evaluator: forciert Damentausch, Freibauern, Vereinfachung & Königszentralisierung.
+ */
+export function evaluateEndgamelessCandidate(fen, cand, best) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startQueens = countQueensOnBoard(chessStart);
+  const passedStart = countPassedPawns(chessStart, myColor);
+  const passedAfter = countPassedPawns(chessAfter, myColor);
+  const doubledStart = countDoubledPawns(chessStart, myColor);
+  const doubledAfter = countDoubledPawns(chessAfter, myColor);
+  const startOwnDanger = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, myColor), oppColor);
+  const afterOwnDanger = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, myColor), oppColor);
+  const ownDangerIncrease = Math.max(0, afterOwnDanger - startOwnDanger);
+  const nonPawnPieces = countNonPawnPieces(chessStart);
+
+  const reasons = [];
+  let rawScore = 0;
+  const candCp = cand.scoreType === 'cp' ? (cand.cp ?? cand.score ?? 0) : 0;
+  const bestCp = best?.scoreType === 'cp' ? (best.cp ?? best.score ?? 0) : 0;
+
+  if (startQueens.both && isQueenTradeMove(fen, pv) && candCp >= -20) {
+    rawScore += 24;
+    reasons.push('Damentausch ins Endspiel');
+  }
+  if (bestCp >= 50 && moveObj.captured && moveObj.captured !== 'p') {
+    rawScore += 14;
+    reasons.push('Vorteil vereinfacht');
+  }
+  if (passedAfter.total > passedStart.total) {
+    rawScore += 20;
+    reasons.push('Freibauer geschaffen');
+  } else if (moveObj.piece === 'p' && passedAfter.advanced > passedStart.advanced) {
+    rawScore += 14;
+    reasons.push('Freibauer vorgestoßen');
+  }
+  if (nonPawnPieces <= 8 && moveObj.piece === 'k') {
+    if (kingDistToCenter(moveObj.to) < kingDistToCenter(moveObj.from)) {
+      rawScore += 16;
+      reasons.push('König aktiv zentralisiert');
+    }
+  }
+  if (ownDangerIncrease <= 0) {
+    rawScore += 8;
+  }
+  if (doubledAfter > doubledStart) {
+    rawScore -= 10;
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 1.1) * 10) / 10;
+  return { rawScore, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Gambitless-Evaluator: sucht aktive Bauern- & Figurenopfer, Bauernhebel & Tempo-Initiative.
+ */
+export function evaluateGambitlessCandidate(fen, cand, best) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startQueens = countQueensOnBoard(chessStart);
+  const startAttack = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, oppColor), myColor);
+  const afterAttack = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, oppColor), myColor);
+  const attackGain = Math.max(0, afterAttack - startAttack);
+
+  const immediateSac = Boolean(
+    cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter)
+  );
+  const plannedSac = getPlannedSac(cand);
+  const reasons = [];
+  let rawScore = 0;
+
+  if (cand.isBrilliantCandidate) {
+    rawScore += 40;
+    reasons.push('Romantisches Opfer !!');
+  } else if (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter) {
+    rawScore += 28;
+    reasons.push('Aktives Gambit-Opfer');
+  } else if (plannedSac) {
+    rawScore += 22;
+    reasons.push(`Plant ${plannedSac.san}!!`);
+  }
+
+  const fromRank = parseInt(moveObj.from[1], 10);
+  const toRank = parseInt(moveObj.to[1], 10);
+  const isLeverPawn = moveObj.piece === 'p' && (
+    (myColor === 'w' && (toRank === 4 || toRank === 5)) ||
+    (myColor === 'b' && (toRank === 5 || toRank === 4))
+  );
+  if (isLeverPawn) {
+    rawScore += 14;
+    reasons.push('Scharfer Bauernhebel');
+  }
+
+  const isBackRankDev = (moveObj.piece === 'n' || moveObj.piece === 'b') && (
+    (myColor === 'w' && fromRank === 1) || (myColor === 'b' && fromRank === 8)
+  );
+  if (isBackRankDev) {
+    rawScore += 14;
+    reasons.push('Tempo-Entwicklung');
+  }
+
+  if (attackGain >= 0.8) {
+    rawScore += Math.min(20, Math.round(attackGain * 10));
+    reasons.push('Initiative am Königsflügel');
+  }
+
+  if (chessAfter.isCheck()) {
+    rawScore += 10;
+    reasons.push('Zwingendes Schach');
+  }
+
+  if (startQueens.both && isQueenTradeMove(fen, pv) && !immediateSac) {
+    rawScore -= 24;
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 0.8) * 10) / 10;
+  return { rawScore, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Fortressless-Evaluator: maximale Königssicherheit, Rochade, Prophylaxe & solide Struktur.
+ */
+export function evaluateFortresslessCandidate(fen, cand, best, baselineOwnDanger = null) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, ownDangerIncrease: 0, kingSafe: true, reasons: [] };
+  if (!cand?.move) return empty;
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startOwnDanger = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, myColor), oppColor);
+  const afterOwnDanger = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, myColor), oppColor);
+  const ownDangerIncrease = Math.max(0, afterOwnDanger - startOwnDanger);
+  const oppTargetsStart = countAttackedEnemyPieces(chessStart, oppColor).total;
+  const oppTargetsAfter = countAttackedEnemyPieces(chessAfter, oppColor).total;
+  const tensionStart = countMutualTension(chessStart);
+  const tensionAfter = countMutualTension(chessAfter);
+  const doubledStart = countDoubledPawns(chessStart, myColor);
+  const doubledAfter = countDoubledPawns(chessAfter, myColor);
+
+  const reasons = [];
+  let rawScore = 0;
+
+  if (moveObj.flags && (moveObj.flags.includes('k') || moveObj.flags.includes('q'))) {
+    rawScore += 24;
+    reasons.push('Rochade in die Festung');
+  }
+  if (ownDangerIncrease <= 0) {
+    rawScore += 16;
+    reasons.push('König unantastbar');
+    if (afterOwnDanger < startOwnDanger) {
+      rawScore += 10;
+      reasons.push('Königsgefahr entschärft');
+    }
+  }
+  const kingSafe = ownDangerIncrease <= Math.max(0.5, (baselineOwnDanger ?? 0) + 0.4);
+  if (!kingSafe) {
+    rawScore -= 24;
+  }
+  if (oppTargetsAfter < oppTargetsStart) {
+    rawScore += 16;
+    reasons.push('Prophylaxe gegen Gegenspiel');
+  }
+  if (tensionAfter < tensionStart) {
+    rawScore += 10;
+    reasons.push('Stellung konsolidiert');
+  }
+  if (doubledAfter > doubledStart) {
+    rawScore -= 14;
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 1.3) * 10) / 10;
+  return { rawScore, netScore, evalLossCp, ownDangerIncrease, kingSafe, reasons };
+}
+
+function buildModeResult(result, chosen, cfg, reasonOverride = null, overrides = {}) {
+  const isBrilliant = overrides.isBrilliant !== undefined
+    ? Boolean(overrides.isBrilliant)
+    : Boolean(chosen.isBrilliantCandidate);
+  const plannedSacrifice = overrides.plannedSacrifice !== undefined
+    ? overrides.plannedSacrifice
+    : getPlannedSac(chosen);
+  const isBrilliantSetup = overrides.isBrilliantSetup !== undefined
+    ? Boolean(overrides.isBrilliantSetup)
+    : false;
+  return {
+    ...result,
+    move: chosen.move,
+    san: chosen.san,
+    from: chosen.from,
+    to: chosen.to,
+    promotion: chosen.promotion,
+    isBrilliant,
+    isBrilliantSetup,
+    plannedSacrifice,
+    setupReasons: overrides.setupReasons ?? (isBrilliantSetup ? (chosen.setup?.reasons || []) : []),
+    score: chosen.score,
+    scoreType: chosen.scoreType,
+    cp: chosen.cp,
+    mateIn: chosen.mateIn,
+    scoreWhite: chosen.scoreWhite,
+    mateWhite: chosen.mateWhite,
+    wdlWhite: chosen.wdlWhite ?? null,
+    depth: chosen.depth,
+    pv: chosen.pv,
+    pvSan: chosen.pvSan,
+    motif: chosen.sacrifice?.motif || plannedSacrifice?.motif || null,
+    sacrifice: chosen.sacrifice,
+    reason: reasonOverride || (isBrilliant ? chosen.sacrifice?.reason : result.reason),
+    mode: cfg.id,
+    modeLabel: cfg.label,
+    modeAccent: cfg.accent,
+    modeReasons: overrides.modeReasons || []
+  };
+}
+
+/**
+ * Zero-Overhead-Formatter für den puren Reckless-Max-Modus (ohne Opfer-/Setup-Heuristiken).
+ */
+export function buildPureEngineResult(fen, rawCandidates, { telemetry = null, isProgress = false } = {}) {
+  if (!Array.isArray(rawCandidates) || rawCandidates.length === 0) return null;
+  let chessBase;
+  try {
+    chessBase = new Chess(fen);
+  } catch {
+    return null;
+  }
+  const turn = chessBase.turn();
+  const sign = turn === 'w' ? 1 : -1;
+  const sorted = [...rawCandidates].sort(compareCandidates);
+
+  const candidates = [];
+  for (const cand of sorted) {
+    if (!cand?.move) continue;
+    const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+    const parsedFirst = parseUciMove(cand.move);
+    if (!parsedFirst) continue;
+
+    let firstMoveObj = null;
+    const pvSan = [];
+    const replay = new Chess(fen);
+    const maxPlies = Math.min(24, pv.length);
+    for (let i = 0; i < maxPlies; i++) {
+      const p = parseUciMove(pv[i]);
+      if (!p) break;
+      try {
+        const mv = replay.move(p);
+        if (!mv) break;
+        if (i === 0) firstMoveObj = mv;
+        pvSan.push(mv.san);
+      } catch {
+        break;
+      }
+    }
+    if (!firstMoveObj) continue;
+
+    const scoreWhite = cand.scoreType === 'cp' ? ((cand.cp ?? cand.score ?? 0) * sign) : null;
+    const mateWhite = cand.scoreType === 'mate' ? ((cand.mateIn ?? 0) * sign) : null;
+    const wdlWhite = cand.wdl
+      ? (turn === 'w'
+          ? { win: cand.wdl.win, draw: cand.wdl.draw, loss: cand.wdl.loss }
+          : { win: cand.wdl.loss, draw: cand.wdl.draw, loss: cand.wdl.win })
+      : null;
+
+    candidates.push({
+      pvIdx: cand.pvIdx || (candidates.length + 1),
+      depth: cand.depth || 0,
+      move: cand.move,
+      san: firstMoveObj.san,
+      from: firstMoveObj.from,
+      to: firstMoveObj.to,
+      promotion: firstMoveObj.promotion || null,
+      score: cand.score,
+      scoreType: cand.scoreType,
+      cp: cand.cp ?? null,
+      mateIn: cand.mateIn ?? null,
+      scoreWhite,
+      mateWhite,
+      wdl: cand.wdl || null,
+      wdlWhite,
+      pv,
+      pvSan,
+      isBrilliantCandidate: false,
+      sacrifice: { isSacrifice: false },
+      setup: null,
+      architect: null
+    });
+  }
+
+  if (candidates.length === 0) return null;
+  const top = candidates[0];
+  const cfg = PLAY_MODES.pure;
+  const selPart = telemetry && Number.isFinite(telemetry.seldepth) && telemetry.seldepth > 0
+    ? ` / sel ${telemetry.seldepth}`
+    : '';
+  const reason = `Reckless Max (Tiefe ${top.depth || 0}${selPart}, 100% reine Engine-Stärke, 0 cp Abweichung)`;
+
+  return {
+    move: top.move,
+    san: top.san,
+    from: top.from,
+    to: top.to,
+    promotion: top.promotion,
+    isBrilliant: false,
+    isBrilliantSetup: false,
+    pureMode: true,
+    plannedSacrifice: null,
+    setupReasons: [],
+    score: top.score,
+    scoreType: top.scoreType,
+    cp: top.cp,
+    mateIn: top.mateIn,
+    scoreWhite: top.scoreWhite,
+    mateWhite: top.mateWhite,
+    wdlWhite: top.wdlWhite,
+    depth: top.depth,
+    pv: top.pv,
+    pvSan: top.pvSan,
+    motif: null,
+    sacrifice: { isSacrifice: false },
+    bestMove: top.move,
+    candidates,
+    mode: cfg.id,
+    modeLabel: cfg.label,
+    modeAccent: cfg.accent,
+    modeReasons: ['100% Raw Engine'],
+    reason,
+    isProgress: Boolean(isProgress)
+  };
+}
+
+/**
+ * Zentrale Modus-Auswahl: jeder starke Modus prägt einen eigenen Stil innerhalb enger Qualitätsgrenzen.
+ */
+export function selectMoveByMode(fen, result, { style = 'tal', elo = 1600, rng = Math.random, nativeEloActive = false } = {}) {
+  if (!result || !Array.isArray(result.candidates) || result.candidates.length === 0) {
+    return result;
+  }
+
+  const normStyle = normalizeModeId(style) || 'brilliant';
+  const cfg = getModeConfig(normStyle);
+  const candidates = result.candidates;
+  const best = candidates[0];
+
+  if (normStyle === 'pure') {
+    return {
+      ...buildModeResult(
+        result,
+        best,
+        cfg,
+        'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)',
+        { isBrilliant: false, isBrilliantSetup: false, plannedSacrifice: null, modeReasons: ['100% Raw Engine'] }
+      ),
+      pureMode: true
+    };
+  }
+
+  if (normStyle === 'trickieless') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateTrickielessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.cand.isBrilliantCandidate || (top.eval.netScore - bestEntry.eval.netScore) >= 12)
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Trickieless (${lossTag}): ${topReasons || 'Giftigste taktische Variante'}`,
+      {
+        isBrilliantSetup: isSetup,
+        setupReasons: isSetup ? picked.eval.reasons : [],
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'drawless') {
+    // Sicherheitsregel 1: Verlust-Matt zähest verteidigen
+    if (best.scoreType === 'mate' && best.mateIn < 0) {
+      return buildModeResult(
+        result,
+        best,
+        cfg,
+        'Drawless (Verteidigung): Zäheste Abwehr gegen Matt',
+        { isBrilliantSetup: false, modeReasons: ['Matt-Verteidigung'] }
+      );
+    }
+    // Sicherheitsregel 2: Wenn bereits klar schlechter, niemals kampflos aufgeben
+    if (best.scoreType === 'cp' && (best.cp ?? best.score ?? 0) < -40) {
+      return buildModeResult(
+        result,
+        best,
+        cfg,
+        'Drawless (Verteidigung): Hält Stellung zusammen',
+        { isBrilliantSetup: false, modeReasons: ['Zäheste Verteidigung'] }
+      );
+    }
+    const safePool = candidates.filter((c) => {
+      if (c.scoreType === 'cp' && (c.cp ?? c.score ?? 0) >= (cfg.minEvalCp ?? -35)) {
+        return true;
+      }
+      if (!c?.move) return false;
+      try {
+        const parsed = parseUciMove(c.move);
+        if (!parsed) return false;
+        const probe = new Chess(fen);
+        const mv = probe.move(parsed);
+        return Boolean(
+          mv && (
+            probe.isDraw() ||
+            probe.isStalemate() ||
+            probe.isThreefoldRepetition() ||
+            probe.isInsufficientMaterial()
+          )
+        );
+      } catch {
+        return false;
+      }
+    });
+    const pool = safePool.length > 0 ? safePool : [best];
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateDrawlessCandidate(fen, c, best) }));
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const cpVal = top.cand.scoreType === 'cp' ? ((top.cand.cp ?? top.cand.score ?? 0) / 100) : 0;
+    const eqTag = `${cpVal >= 0 ? '+' : ''}${cpVal.toFixed(2)}`;
+    const topReasons = top.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      top.cand,
+      cfg,
+      `Drawless (Ziel 0.00, ${eqTag}): ${topReasons || 'Hält perfektes Gleichgewicht'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: top.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'endgameless') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateEndgamelessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 10
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Endgameless (${lossTag}): ${topReasons || 'Saubere Endspiel-Technik'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'gambitless') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateGambitlessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.cand.isBrilliantCandidate || top.cand.sacrifice?.isSacrifice || (top.eval.netScore - bestEntry.eval.netScore) >= 12)
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Gambitless (${lossTag}): ${topReasons || 'Maximale Initiative & Gambit-Druck'}`,
+      {
+        isBrilliantSetup: isSetup,
+        setupReasons: isSetup ? picked.eval.reasons : [],
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'fortressless') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const bestEval = evaluateFortresslessCandidate(fen, best, best, null);
+    const scored = pool.map((c) => ({
+      cand: c,
+      eval: c === best ? bestEval : evaluateFortresslessCandidate(fen, c, best, bestEval.ownDangerIncrease)
+    }));
+    const safe = scored.filter((s) => s.cand === best || s.eval.kingSafe !== false);
+    const bestEntry = safe.find((s) => s.cand === best) || safe[0];
+    safe.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = safe[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 10
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Fortressless (${lossTag}): ${topReasons || 'Unbezwingbare Festung'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  // Legacy-Kompatibilität für 'tal'
+  if (normStyle === 'tal') {
+    return {
+      ...result,
+      mode: 'tal',
+      modeLabel: PLAY_MODES.brilliant.label,
+      modeAccent: PLAY_MODES.brilliant.accent
+    };
+  }
+
+  if (normStyle === 'architect') {
+    return {
+      ...result,
+      mode: 'architect',
+      modeLabel: PLAY_MODES.architect.label,
+      modeAccent: PLAY_MODES.architect.accent
+    };
+  }
+
+  if (normStyle === 'brilliant') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const brilliantCand = pool.find((c) => c.isBrilliantCandidate);
+    if (brilliantCand) {
+      const lossTag = formatLossTag(getEvalLossCp(best, brilliantCand));
+      return buildModeResult(
+        result,
+        brilliantCand,
+        cfg,
+        `Brillant-Modus (${lossTag}): ${brilliantCand.sacrifice?.reason || 'Starkes Opfer'}`,
+        { isBrilliantSetup: false, modeReasons: [brilliantCand.sacrifice?.motif || 'Opfer'] }
+      );
+    }
+    const plannedCand = pool.find((c) => Boolean(getPlannedSac(c)));
+    if (plannedCand) {
+      const ps = getPlannedSac(plannedCand);
+      const lossTag = formatLossTag(getEvalLossCp(best, plannedCand));
+      const zLabel = ps.inMoves === 1 ? 'Zug' : 'Zügen';
+      return buildModeResult(
+        result,
+        plannedCand,
+        cfg,
+        `Brillant-Modus (${lossTag}): bereitet Opfer ${ps.san}!! in ${ps.inMoves} ${zLabel} vor`,
+        {
+          isBrilliantSetup: true,
+          plannedSacrifice: ps,
+          setupReasons: plannedCand.setup?.reasons || [],
+          modeReasons: [`Plan ${ps.san}!! (${ps.inMoves}Z)`]
+        }
+      );
+    }
+    const setupCand = result.isBrilliantSetup ? pool.find((c) => c.move === result.move) : null;
+    if (setupCand) {
+      const lossTag = formatLossTag(getEvalLossCp(best, setupCand));
+      return buildModeResult(
+        result,
+        setupCand,
+        cfg,
+        `Brillant-Modus (${lossTag}): ${result.reason || 'Brillant-Aufbau'}`,
+        {
+          isBrilliantSetup: true,
+          setupReasons: result.setupReasons || [],
+          modeReasons: result.setupReasons || []
+        }
+      );
+    }
+    return buildModeResult(
+      result,
+      best,
+      cfg,
+      `Brillant-Modus (±0.00): ${result.reason || 'Stärkster Zug'}`,
+      { isBrilliantSetup: false }
+    );
+  }
+
+  if (normStyle === 'crazy') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateCrazyCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.cand.isBrilliantCandidate || (top.eval.netScore - bestEntry.eval.netScore) >= 14)
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Crazy-Modus (${lossTag}): ${topReasons || 'Schärfste spielbare Variante'}`,
+      {
+        isBrilliantSetup: isSetup,
+        setupReasons: isSetup ? picked.eval.reasons : [],
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'aggressive') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const bestEval = evaluateAggressiveCandidate(fen, best, best, null);
+    const scored = pool.map((c) => ({
+      cand: c,
+      eval: c === best ? bestEval : evaluateAggressiveCandidate(fen, c, best, bestEval.ownDangerIncrease)
+    }));
+    const safe = scored.filter((s) => s.cand === best || s.eval.kingSafe !== false);
+    const bestEntry = safe.find((s) => s.cand === best) || safe[0];
+    safe.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = safe[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.cand.isBrilliantCandidate || (top.eval.netScore - bestEntry.eval.netScore) >= 12)
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Aggressiv-Modus (${lossTag}): ${topReasons || 'Maximaler Königsangriff ohne Verlust'}`,
+      {
+        isBrilliantSetup: isSetup,
+        setupReasons: isSetup ? picked.eval.reasons : [],
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'gm' || normStyle === 'precise') {
+    const brilLimit = normStyle === 'precise' ? 10 : 25;
+    const brilliant = candidates.find((c) => c.isBrilliantCandidate);
+    if (
+      brilliant &&
+      best.scoreType === 'cp' &&
+      brilliant.scoreType === 'cp' &&
+      ((best.cp ?? best.score ?? 0) - (brilliant.cp ?? brilliant.score ?? 0)) <= brilLimit
+    ) {
+      return buildModeResult(
+        result,
+        brilliant,
+        cfg,
+        `Großmeister-Opfer: ${brilliant.sacrifice?.reason || ''}`,
+        { isBrilliantSetup: false, modeReasons: [brilliant.sacrifice?.motif || 'Opfer'] }
+      );
+    }
+    if (brilliant && best.scoreType === 'mate' && brilliant.scoreType === 'mate' && brilliant.mateIn === best.mateIn) {
+      return buildModeResult(
+        result,
+        brilliant,
+        cfg,
+        'Großmeister-Matt-Opfer',
+        { isBrilliantSetup: false, modeReasons: ['Matt-Opfer'] }
+      );
+    }
+    return buildModeResult(
+      result,
+      best,
+      cfg,
+      'Objektiv stärkster Großmeister-Zug',
+      { isBrilliantSetup: false, plannedSacrifice: null }
+    );
+  }
+
+  if (normStyle === 'trap') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 45
+    });
+    const brilliant = pool.find((c) => c.isBrilliantCandidate);
+    if (brilliant) {
+      return buildModeResult(result, brilliant, cfg, 'Taktik-Falle mit Opfer', { isBrilliantSetup: false });
+    }
+    const trapSac = pool.find((c) => c.sacrifice?.isSacrifice && (c.scoreType === 'mate' || (c.cp ?? 0) >= -60));
+    if (trapSac) {
+      return buildModeResult(result, trapSac, cfg, 'Taktik-Falle mit Opfer', { isBrilliantSetup: false, isBrilliant: true });
+    }
+    const planned = pool.find((c) => Boolean(getPlannedSac(c)));
+    if (planned) {
+      const ps = getPlannedSac(planned);
+      return buildModeResult(
+        result,
+        planned,
+        cfg,
+        `Taktik-Falle: bereitet ${ps.san}!! in ${ps.inMoves} ${ps.inMoves === 1 ? 'Zug' : 'Zügen'} vor`,
+        { isBrilliantSetup: true, plannedSacrifice: ps }
+      );
+    }
+    const setupCand = pool.find((c) => c.move === result.move && result.isBrilliantSetup);
+    if (setupCand) {
+      return buildModeResult(result, setupCand, cfg, result.reason, {
+        isBrilliantSetup: true,
+        setupReasons: result.setupReasons
+      });
+    }
+    const checking = pool.find((c) => (c.san || '').includes('+') || (c.san || '').includes('#'));
+    if (checking) {
+      return buildModeResult(result, checking, cfg, 'Taktik-Falle: scharfes Schachgebot', { isBrilliantSetup: false });
+    }
+    const capturing = pool.find((c) => (c.san || '').includes('x'));
+    if (capturing) {
+      return buildModeResult(result, capturing, cfg, 'Taktik-Falle: erzwingendes Schlagen', { isBrilliantSetup: false });
+    }
+    return buildModeResult(result, best, cfg, 'Schärfster Engine-Zug', { isBrilliantSetup: false });
+  }
+
+  if (normStyle === 'human') {
+    const clampedElo = Math.max(800, Math.min(2600, Number(elo) || 1600));
+    if (nativeEloActive) {
+      const tag = best.isBrilliantCandidate
+        ? `Menschlich (~${clampedElo} Elo, UCI-Elo): geniales Opfer entdeckt!`
+        : `Menschlich (~${clampedElo} Elo, UCI-Elo)`;
+      return buildModeResult(result, best, cfg, tag, { isBrilliantSetup: false });
+    }
+
+    const safePool = candidates.filter(
+      (c) => !(c.scoreType === 'mate' && c.mateIn === -1)
+    );
+    const pool = safePool.length > 0 ? safePool : candidates;
+    const temperature = Math.max(8, 300 * Math.exp(-0.0020 * (clampedElo - 800)));
+
+    const maxScore = Math.max(...pool.map((c) => c.score));
+    const weights = pool.map((c) => {
+      const diff = Math.min(600, Math.max(0, maxScore - c.score));
+      return Math.exp(-diff / temperature);
+    });
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let r = Math.max(0, Math.min(0.999999, rng())) * total;
+    let picked = pool[0];
+    for (let i = 0; i < pool.length; i++) {
+      r -= weights[i];
+      if (r <= 0) {
+        picked = pool[i];
+        break;
+      }
+    }
+    const tag = picked.isBrilliantCandidate
+      ? `Menschlich (~${clampedElo} Elo): geniales Opfer entdeckt!`
+      : `Menschlich (~${clampedElo} Elo)`;
+    return buildModeResult(result, picked, cfg, tag);
+  }
+
+  return result;
+}

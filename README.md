@@ -1,6 +1,6 @@
-# Brilliant Chess v3.4
+# Brilliant Chess v4.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), kombiniert mit **10-Zug-Brillant-Planer (Null-Verlust)**, **Chess.com / Lichess 1-Klick-Import**, Echtzeit-SSE-Streaming, WDL-Anzeige, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), kombiniert mit **ETag/304-Caching, Security-Headern & SSE-Keepalive**, **präziser Royal-Fork- & Sofort-Remis-Erkennung**, **5 spezialisierten Reckless-Modellen (`trickieless`, `drawless`, `endgameless`, `gambitless`, `fortressless`)**, **Chess.com-Style Game Review (10 Zugkategorien, Coach, Rating-Schätzung, Phasen-Bewertung, „Züge zeigen“ & „Erneut versuchen“)**, dem puren Max-Power-Modus **Reckless Max (`pure`)**, insgesamt **13 wählbaren Spiel- & Analyse-Modi**, **Opfer-Radar (`searchmoves`) & 2-Zug-Lookahead**, **10-Zug-Brillant-Planer (Null-Verlust)**, **Chess.com / Lichess 1-Klick-Import**, Echtzeit-SSE-Streaming, WDL-Anzeige, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr und Brillant-Trainer.
 
 ## Installation & Updates über GitHub
 
@@ -25,18 +25,88 @@ npm start
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
 
+## Features in v4.0 (Full-Stack Upgrade)
+
+- **Engine-Präzision (`engine/modes.js`):** Fehlerfreie Königsgabel-Erkennung direkt über `chess.attackers()` auch während Schachgebot (`Royal Fork!`), sowie automatischer Sofort-Remis-/Patt-/Wiederholungs-Bonus im `drawless`-Modus.
+- **Coach-Upgrade (`engine/review.js`):** Korrekte deutsche Grammatik („eine Ungenauigkeit“) und direkte Erklärung verpasster freier Figuren-/Qualitätsgewinne (`Rxa8`, ungedeckte Figuren).
+- **HTTP-Server (`server.js`):** `ETag`/`304`-Caching, `HEAD`-Support, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, sicheres URL-Parsing (`400` bei fehlerhafter URL) und 15s-SSE-Keepalive-Heartbeat.
+- **UI & Ergonomie (`public/`):** Modus-Begründungs-Chips (`#verdict-reasons`), Hervorhebung gewählter Nicht-`#1`-Linien in der MultiPV-Liste inkl. `Enter`/`Leertaste`-Bedienung, klickbare Zähler in der 10-Kategorien-Review-Tabelle, `Escape`-Schließen & Modifier-Shortcut-Schutz (`Ctrl`/`Alt`/`Meta`), sowie vollständiges NDJSON-Tail-Flushing beim Game Review.
+
+## Features in v3.9 (Reckless-Modelle)
+
+Im Modus-Picker stehen neben den klassischen Stilen nun **6 Reckless-Modelle** in einer eigenen Gruppe bereit (insgesamt **13 Modi**), jeweils mit eigener Bewertungs-Heuristik, Eröffnungsbuch-Gewichtung und Server-MultiPV-Steuerung:
+
+| Modell | Aliase | Limit | Spielstil |
+| :--- | :--- | :--- | :--- |
+| **Reckless Max** (`pure`) | `reckless`, `max`, `raw` | `0 cp · 100% Raw` | 100% reine Engine-Stärke (`MultiPV 1`, kein Opfer-Overhead, volle Hardware). |
+| **Trickieless** (`trickieless`) | `tricky`, `trickyless` | `≤ 28 cp` | Giftige, hinterhältige Taktik-Züge, Doppelangriffe/Gabeln, stille Fallen & Springer-Vorstöße. |
+| **Drawless** (`drawless`) | `equal`, `equalless`, `balance` | `Ziel 0.00` | Gleichgewichts-Meister: hält die Bewertung aktiv nahe `0.00` (Equal), vereinfacht & vermeidet Patzer. |
+| **Endgameless** (`endgameless`) | `grind`, `endgame`, `karpov` | `≤ 15 cp` | Endspiel-Techniker: forciert Damentausch, Freibauern, Vereinfachung & Königszentralisierung. |
+| **Gambitless** (`gambitless`) | `gambit`, `sacless`, `romantic` | `≤ 35 cp` | Romantischer Initiative-Gambler: sucht aktive Bauern-/Figurenopfer, Bauernhebel & Tempo-Druck. |
+| **Fortressless** (`fortressless`) | `fortress`, `solid`, `petrosian`, `iron` | `≤ 12 cp` | Unbezwingbare Festung & Prophylaxe: Rochade, maximale Königssicherheit & solide Struktur. |
+
+## Features in v3.8 (Chess.com-Style Game Review & Coach)
+
+- **10 vollständige Zugkategorien (`engine/review.js`):** `Brillant (!!)`, `Großartig (!)`, `Bester Zug (★)`, `Exzellent (✓)`, `Gut (○)`, `Buchzug (📖)`, `Ungenauigkeit (?!)`, `Fehler (?)`, `Verpasste Chance (✕)` und `Patzer (??)` — WDL-primär mit CP-Fallback.
+- **Bericht-Dashboard (`Bericht / Review` & `Analyse` Sub-Tabs):**
+  - Genauigkeitskarten mit **geschätztem Game Rating (`~400–3000`)** für Weiß und Schwarz.
+  - **Phasen-Bewertung** für *Eröffnung*, *Mittelspiel* und *Endspiel* mit Symbol & Prozentwert.
+  - **Zweispaltige 10-Kategorien-Tabelle** mit runden farbigen Badges sowie automatisch erkannten **Schlüsselmomenten**.
+- **Interaktiver Coach & 3 Aktionen:**
+  - Deutsche **Coach-Sprechblase** erklärt jeden Zug verständlich (hängende Figur, verpasstes/erlaubtes Matt, Only-Move, Opfermotiv, besserer Zug).
+  - **`Züge zeigen`**: spielt die beste Variante bzw. Widerlegung Schritt für Schritt direkt auf dem Brett ab, ohne die Hauptpartie zu verändern.
+  - **`Erneut versuchen`**: blendet Lösungen aus und lässt dich Fehler/Patzer selbst auf dem Brett korrigieren (mit Tipp & Auflösung).
+  - **`Weiter →` / `Schlüsselmomente durchgehen`**: führt flüssig durch die Partie.
+- **Brett-Badges & Hover-Graph:** Runde Badges auf Zielfeld und Zugliste, gestrichelter grüner *Bester Zug*-Pfeil bei `?!`/`?`/`✕`/`??` und interaktiver Hover-Tooltip auf dem Bewertungsgraphen.
+
+## Features in v3.7 (Reckless Max — Pure Engine-Power)
+
+- **Dedizierter `⚡ Reckless Max`-Tab (Taste `R`) & `pure`-Modus (Aliase `reckless`, `max`, `raw`):**
+  - **100% reine Engine-Stärke:** Schaltet `MultiPV 1` (optional `2–3 PV`), umgeht Opfer-Radar, 2-Zug-Lookahead, Setup-Heuristiken, `deepVerify`, `smartStop`, Forced-Mate-Early-Stop, `fastForcedMove` und das Eröffnungsbuch — null Overhead, 0 cp Abweichung.
+  - **Volle Hardware-Auslastung (`getMaxHardware()`):** 1-Klick-Button **`⚡ Max Hardware`** weist alle logischen CPU-Kerne (bis 128 Threads) und bis zu 45 % RAM als Hash (bis 8192 MB, manuell bis 16384 MB) zu; bei mehreren lokalen Engines bietet `#btn-switch-reckless` den direkten 1-Klick-Wechsel zur Reckless-Binary.
+  - **Live-Telemetrie-Dashboard & Heartbeat:** Zeigt Tiefe/SelDepth, Knoten, NPS, Hash-Füllung (inkl. Fortschrittsbalken), Suchzeit und Syzygy-TB-Treffer; `engine/uci.js` sendet alle 180 ms Telemetrie-Updates auch bei langen Tiefenschritten.
+  - **Hash-Reset (`POST /api/clear-hash`):** Leert Transposition Table (`Clear Hash` bzw. `ucinewgame`) und Analyse-Cache mit einem Klick.
+  - **Zero-Overhead-Formatter (`buildPureEngineResult()`):** Berechnet bis zu 24 Halbzüge SAN-Hauptvariante mit minimalem JS-Overhead; im `pure`-Tab direkt hoverbar für Brett-Vorschau und klickbar zum Ausführen.
+
+## Features in v3.6 (Near-Perfect Modi mit eigenem Stil)
+
+- **7 direkt wählbare Modi (`#mode-picker-panel` in *Spielen* und *Analyse-Labor*, gespeichert in `localStorage`):**
+  - **Brillant (`brilliant`, Alias `tal`):** `≤ 25 cp` / `≤ 2.0%` WDL — maximiert echte `!!`-Opfer und Brillant-Aufbauzüge.
+  - **Crazy / Chaos (`crazy`, Alias `chaos`):** `≤ 25 cp` / `≤ 2.5%` WDL — maximiert Spannung, Komplikationen, Damen auf dem Brett, entgegengesetzte Flügel und scharfe Angriffe.
+  - **Aggressiv (`aggressive`):** `≤ 18 cp` / `≤ 1.8%` WDL — maximiert Königsangriff, Batterien, offene Linien und Bauernstürme mit Schutz der eigenen Königssicherheit.
+  - **10-Zug-Architekt (`architect`):** `≤ 10 cp` / `≤ 1.0%` WDL — Null-Verlust-Langzeitplaner (10–12 Vollzüge) auf kommende Opfer.
+  - **Taktik-Falle (`trap`):** `≤ 40 cp` / `≤ 4.5%` WDL — forzierende Schachs, taktische Motive und Opfer.
+  - **Präzise / GM (`gm` / `precise`):** `≤ 10 cp` (`gm`) bzw. `0 cp` (`precise`) — objektiv stärkster Zug; Brillanz-Ausnahme nur innerhalb von `25 cp` (`gm`) bzw. `10 cp` (`precise`).
+  - **Mensch (`human`):** optionaler Elo-begrenzter Trainingsmodus (800–2600 Elo); in Live-Analyse-Streams wird `style` automatisch entfernt, damit Hinweise nie absichtlich schwächer werden.
+- **Einheitliche Sicherheitsgarantien (`engine/modes.js`):** Keine Blunder, keine langsameren Matts, strikter Only-Move-Schutz und `deepVerify` auf jeder Abweichung vom objektiv besten Zug `#1`.
+- **Stilprofilierte Eröffnungsbuch-Auswahl (`engine/book.js`):** `pickBookMove()` gewichtet Eröffnungszüge passend zum gewählten Modus (`crazy`, `aggressive`, `architect`, `brilliant`/`trap`, `gm`/`precise`).
+- **Sichtbarer Modus-Indikator & API:** Aktiver Modus-Chip (`#verdict-mode`) im Ergebnis-Panel, getrennte Analyse-Cache-Schlüssel pro Modus (`|st:<style>`) und `playModes`-Metadaten in `GET /api/status`.
+
+## Features in v3.5 (Mehr Züge, Opfer-Radar & mehr Brilliants)
+
+- **Opfer-Radar (`#setting-sacrifice-probe`, `searchmoves`):**
+  - Scannt taktische Opfer- und Gegenopfer-Züge auch **außerhalb der Top-MultiPV** gezielt über `findTacticalSacrificeMoves()` + `go depth ... searchmoves ...` nach und hebt gefundene Linien mit dem `Radar`-Badge hervor.
+- **2-Zug-Lookahead für versteckte Brillant-Aufbauzüge:**
+  - Prüft aussichtsreiche Top-Züge aktiv einen Vollzug tiefer auf kommende echte `!!`-Opfer oder geplante Opfer (bis zu 6 Züge im normalen *Brillant-Aufbau* und bis zu 12 Züge im *10-Zug-Plan*).
+- **Präzisere Opfer-Erkennung (mehr echte `!!`):**
+  - **Gewinn- & Rettungsopfer:** Erkennt jetzt auch Gewinn-Opfer (`> +4.50`), sofern keine ruhige Alternative bereits ähnlich klar gewinnt, sowie Only-Move-Rettungsopfer bis `-95 cp`.
+  - **Spite-Sacrifice- & Matt-Fix:** Verzweiflungs-Zwischenopfer des Gegners (z. B. `1. Qxh7+!! Kxh7 2. Rh3+ Qh4 3. Rxh4+`) sowie verzögerte PV-Annahmen auf Halbzug 4 verfälschen den 5-Halbzug-Filter nicht mehr.
+- **Breitere Suche & schärferes Repertoire:**
+  - Neue Defaults: `MultiPV 6` (`8` im *Brillant-Architekt*-Modus bzw. *Brillant-Jagd*-Preset), Toleranz `35 cp` (`45 cp` im *Taktik-Falle*-Stil), Slider bis **Tiefe 32 / MultiPV 16** (API bis 35/20), Live-Zähler für geprüfte Züge (`N Züge`) und **10 neue scharfe Eröffnungslinien** in `openings.js`.
+  - Neue Aufbau-Heuristiken für **Angriffsbatterien**, **Springer-Vorposten am König** und **Turm-Angriffslinien/Turmschwenks**.
+
 ## Features in v3.4 (10-Zug-Brillant-Planer, Null-Verlust)
 
 - **10-Zug-Plan (`#btn-architect`, Taste `L`, Spielstil *Brillant-Architekt*):**
-  - Scannt bis zu **10 Vollzüge (20 Halbzüge)** in die PV nach kommenden echten Opfern und bewertet langfristige Angriffsstrukturen (Damen behalten, Königsangriff, offene Linien, entgegengesetzte Rochaden, Figurenspannung).
+  - Scannt bis zu **10–12 Vollzüge** in die PV nach kommenden echten Opfern und bewertet langfristige Angriffsstrukturen (Damen behalten, Königsangriff, offene Linien, entgegengesetzte Rochaden, Figurenspannung).
   - **Null-Verlust-Garantie:** Weicht vom objektiv stärksten Zug `#1` nur ab bei `<= 10 cp` Bewertungsdifferenz, `<= 1.0%` WDL-Verlust und sicherem eigenen König (`kingSafe`).
   - **Interaktive Roadmap & Vorschau:** Zeigt Verlust-Chip (`±0.00 Verlust`), Horizont, Ziel-Pills und Zugfolge inkl. hervorgehobenem `!!`-Opfer; beim Drüberfahren zeichnet das Brett bis zu 6 Züge plus einen gestrichelten Ziel-Pfeil auf das spätere Opfer.
   - **Solides scharfes Eröffnungsbuch:** Bevorzugt im *Brillant-Architekt*-Stil druckvolle, aber korrekte Eröffnungen (z. B. Sizilianisch Drachen/Najdorf, Marshall, Evans, Grünfeld) gegenüber zweifelhaften Gambits.
 - **Speed-Upgrade aus v3.3 (3×–8× schneller, kein Effizienzverlust):**
   - **Server- & Client-Analyse-Cache (`⚡ Cache`):** LRU-Cache (200 Positionen) in `engine/uci.js` für sofortige Ergebnisse beim Zurückspringen im Zugverlauf; wird bei `configure()`/`switchEngine()` automatisch geleert.
   - **Fast-SEE & Opfer-Memoisierung (`engine/sacrifice.js`):** `chess.attackers()` Fast-Path überspringt unangegriffene Figuren, und eine 512-Einträge-LRU-Memoisierung eliminiert redundante Opfer-Berechnungen über Tiefen 4–20.
-  - **Smart-Stop, Early-Stop & `fastForcedMove` (`engine/uci.js`, `server.js`):** Sofortiger Zug bei nur 1 legalem Zug (`depth <= 8`), früher Abbruch bei erzwungenem Matt (≤ 5) oder stabiler Top-Linie (`smartStop`), schlankeres `deepVerify` (+2 auf warmer TT), 30-ms-Progress-Throttling und opportunistisches Background-`prefetchPosition`.
-  - **Schnelleres Game Review & flüssige UI (`server.js`, `public/js/engineClient.js`, `public/app.js`):** Game Review nutzt `multiPV: 2` ohne Setup-Heuristiken (`skipSetup` / `skipSetupVerify`), SSE-Progress-Events werden per `requestAnimationFrame` gebündelt (`renderProgress()`), und `getRecommendedHardware()` nutzt `CPU - 1` Threads (ab 4 Kernen).
+  - **Smart-Stop, Early-Stop & `fastForcedMove` (`engine/uci.js`, `server.js`):** Sofortiger Zug bei nur 1 legalem Zug (`depth <= 8`), früher Abbruch bei erzwungenem Matt (≤ 5) oder stabiler Top-Linie (`smartStop`), schlankeres `deepVerify` (+2/+3 auf warmer TT), 30-ms-Progress-Throttling und opportunistisches Background-`prefetchPosition`.
+  - **Schnelleres Game Review & flüssige UI (`server.js`, `public/js/engineClient.js`, `public/app.js`):** Server-Game-Review nutzt standardmäßig `multiPV: 2` (UI: `multiPV: 3`) ohne Setup-Heuristiken (`skipSetup` / `skipSetupVerify`), SSE-Progress-Events werden per `requestAnimationFrame` gebündelt (`renderProgress()`), und `getRecommendedHardware()` nutzt `CPU - 1` Threads (ab 4 Kernen).
 - **Chess.com & Lichess 1-Klick-Import** (`engine/gameImport.js`, `public/js/onlineImport.js`):
   - Im **Analyse-Labor** auf **Chess.com / Lichess** klicken, Benutzernamen eingeben und **Partien laden** drücken.
   - Jede Standard-Partie lässt sich direkt mit **Laden** öffnen oder mit **Auswerten** automatisch auf deine Farbe ausrichten und per Game Review analysieren (inkl. Buchzug-Erkennung).

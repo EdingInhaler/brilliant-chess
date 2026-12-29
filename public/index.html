@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v3.4 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v4.0 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -25,6 +25,9 @@
         </button>
         <button id="tab-analyze" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="analyze">
           Analyse-Labor
+        </button>
+        <button id="tab-pure" class="mode-tab mode-tab-pure" type="button" role="tab" aria-selected="false" data-mode="pure" title="Reine Max-Power-Analyse mit Reckless (R)">
+          ⚡ Reckless Max
         </button>
         <button id="tab-trainer" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="trainer">
           Brillant-Trainer
@@ -119,6 +122,7 @@
           <div class="verdict-header">
             <span class="section-label">Engine-Urteil</span>
             <div class="verdict-meta">
+              <span id="verdict-mode" class="chip chip-mode" hidden></span>
               <span id="verdict-motif" class="chip chip-motif" hidden></span>
               <span id="verdict-verified" class="chip chip-verified" hidden>✓ Verifiziert</span>
               <span id="verdict-nps" class="chip" hidden></span>
@@ -157,6 +161,7 @@
           <p id="verdict-reason" class="verdict-reason">
             Spiele frei beide Seiten oder schalte auf „Engine spielt: An“ um.
           </p>
+          <div id="verdict-reasons" class="verdict-reasons" hidden></div>
           <div id="architect-plan" class="architect-plan" hidden>
             <div class="architect-head">
               <span id="architect-title" class="architect-title">10-Zug-Brillant-Plan</span>
@@ -167,6 +172,38 @@
             </div>
             <div id="architect-goals" class="architect-goals"></div>
             <div id="architect-roadmap" class="architect-roadmap mono" title="Maus drüberfahren für Brett-Vorschau"></div>
+          </div>
+        </section>
+
+        <!-- Sichtbare Spiel- & Analyse-Modi (fast perfekt) -->
+        <section class="panel mode-picker-panel" id="mode-picker-panel" aria-label="Spiel- und Analyse-Modus">
+          <div class="panel-head">
+            <span class="section-label">Spiel- &amp; Analyse-Modus</span>
+            <span id="mode-limit-chip" class="chip chip-mode-limit">≤ 25 cp</span>
+          </div>
+          <div class="mode-group-label">Reckless-Modelle</div>
+          <div id="mode-pills-reckless" class="mode-pills" role="group" aria-label="Reckless-Modelle">
+            <button type="button" class="mode-pill" data-style="pure" aria-pressed="false" style="--mode-accent: #ff7a18">Reckless Max</button>
+            <button type="button" class="mode-pill" data-style="trickieless" aria-pressed="false" style="--mode-accent: #ff4d94">Trickieless</button>
+            <button type="button" class="mode-pill" data-style="drawless" aria-pressed="false" style="--mode-accent: #7c9cb0">Drawless</button>
+            <button type="button" class="mode-pill" data-style="endgameless" aria-pressed="false" style="--mode-accent: #4db6ac">Endgameless</button>
+            <button type="button" class="mode-pill" data-style="gambitless" aria-pressed="false" style="--mode-accent: #ff9800">Gambitless</button>
+            <button type="button" class="mode-pill" data-style="fortressless" aria-pressed="false" style="--mode-accent: #90a4ae">Fortressless</button>
+          </div>
+          <div class="mode-group-label">Klassische Stile</div>
+          <div id="mode-pills" class="mode-pills" role="group" aria-label="Klassische Stile">
+            <button type="button" class="mode-pill active" data-style="brilliant" aria-pressed="true" style="--mode-accent: #1baca6">Brillant</button>
+            <button type="button" class="mode-pill" data-style="crazy" aria-pressed="false" style="--mode-accent: #b366ff">Crazy</button>
+            <button type="button" class="mode-pill" data-style="aggressive" aria-pressed="false" style="--mode-accent: #ef5350">Aggressiv</button>
+            <button type="button" class="mode-pill" data-style="architect" aria-pressed="false" style="--mode-accent: #26c2ba">Architekt</button>
+            <button type="button" class="mode-pill" data-style="trap" aria-pressed="false" style="--mode-accent: #f7c631">Falle</button>
+            <button type="button" class="mode-pill" data-style="gm" aria-pressed="false" style="--mode-accent: #81b64c">Präzise</button>
+            <button type="button" class="mode-pill" data-style="human" aria-pressed="false" style="--mode-accent: #5c8bb0">Mensch</button>
+          </div>
+          <p id="mode-desc" class="mode-desc muted-meta">Maximiert echte !!-Opfer &amp; Opfer-Aufbau bei ≤ 25 cp Verlust.</p>
+          <div id="elo-wrap" class="elo-wrap" hidden>
+            <label for="setting-elo" class="mono slider-val" id="val-elo">1600 Elo</label>
+            <input id="setting-elo" type="range" min="800" max="2600" step="50" value="1600" />
           </div>
         </section>
 
@@ -195,32 +232,51 @@
             </div>
             <button id="btn-engine-move" class="btn btn-accent btn-sm" type="button" title="Leertaste">1 Zug ziehen</button>
           </div>
-          <div id="personality-row" class="personality-row" hidden>
-            <div class="field-inline">
-              <label for="select-style" class="section-label">Spielstil</label>
-              <select id="select-style" class="select-compact">
-                <option value="tal">Mikhail Tal (Opfer)</option>
-                <option value="architect">Brillant-Architekt (10 Züge, 0 Verlust)</option>
-                <option value="gm">Großmeister (Objektiv)</option>
-                <option value="trap">Taktik-Falle (Scharf)</option>
-                <option value="human">Mensch (Elo-Regler)</option>
-              </select>
-            </div>
-            <div id="elo-wrap" class="elo-wrap" hidden>
-              <label for="setting-elo" class="mono slider-val" id="val-elo">1600 Elo</label>
-              <input id="setting-elo" type="range" min="800" max="2600" step="50" value="1600" />
-            </div>
-          </div>
         </section>
 
-        <!-- Analyse-Labor-Steuerung -->
+        <!-- Analyse-Labor-Steuerung (Chess.com-Style Bericht & Selbst-Analyse) -->
         <section class="panel" id="analyze-controls" hidden>
           <div class="panel-head">
-            <span class="section-label">Test-Stellungen &amp; Game Review</span>
+            <span class="section-label">Analyse-Labor &amp; Game Review</span>
             <div class="inline-actions">
               <button id="btn-online-import" class="btn btn-secondary btn-xs" type="button">Chess.com / Lichess</button>
               <button id="btn-board-editor" class="btn btn-secondary btn-xs" type="button">Brett-Editor</button>
               <button id="btn-game-review" class="btn btn-accent btn-xs" type="button">Partie auswerten</button>
+            </div>
+          </div>
+
+          <div class="analyze-subtabs" id="analyze-subtabs" role="tablist" aria-label="Analyse-Ansicht">
+            <button id="subtab-review" class="subtab-btn" type="button" role="tab" aria-selected="false" data-subtab="review">Bericht / Review</button>
+            <button id="subtab-analysis" class="subtab-btn active" type="button" role="tab" aria-selected="true" data-subtab="analysis">Analyse</button>
+          </div>
+
+          <!-- Interaktive Coach-Karte (Chess.com-Style) -->
+          <div id="coach-card" class="coach-card" hidden aria-live="polite">
+            <div class="coach-main">
+              <div id="coach-badge" class="coach-badge" aria-hidden="true">★</div>
+              <div class="coach-bubble">
+                <strong id="coach-headline" class="coach-headline">Bester Zug</strong>
+                <p id="coach-text" class="coach-text"></p>
+              </div>
+            </div>
+            <div class="coach-actions" id="coach-actions">
+              <button id="btn-coach-show" class="btn btn-secondary btn-xs" type="button" hidden>Züge zeigen</button>
+              <button id="btn-coach-retry" class="btn btn-secondary btn-xs" type="button" hidden>Erneut versuchen</button>
+              <button id="btn-coach-next" class="btn btn-accent btn-xs" type="button">Weiter &rarr;</button>
+            </div>
+            <div id="show-moves-bar" class="coach-inline-bar show-moves-bar" hidden>
+              <button id="btn-show-prev" class="btn btn-secondary btn-xs mono" type="button">&lsaquo; Zurück</button>
+              <span id="show-moves-step" class="muted-meta mono">0 / 0</span>
+              <button id="btn-show-next" class="btn btn-secondary btn-xs mono" type="button">Weiter &rsaquo;</button>
+              <button id="btn-show-moves-exit" class="btn btn-accent btn-xs" type="button">Zurück zur Partie</button>
+            </div>
+            <div id="retry-bar" class="coach-inline-bar retry-bar" hidden>
+              <span id="retry-status" class="retry-status">Finde den besseren Zug auf dem Brett!</span>
+              <div class="inline-actions">
+                <button id="btn-retry-hint" class="btn btn-secondary btn-xs" type="button">Tipp</button>
+                <button id="btn-retry-solution" class="btn btn-secondary btn-xs" type="button">Lösung</button>
+                <button id="btn-retry-cancel" class="btn btn-secondary btn-xs" type="button">Abbrechen</button>
+              </div>
             </div>
           </div>
 
@@ -270,51 +326,151 @@
             </div>
           </div>
 
-          <div class="preset-grid" id="preset-grid">
-            <button id="preset-smothered" class="preset-btn" type="button" data-fen="2r2r1k/6pp/7N/3Q4/8/8/1q4PP/7K w - - 0 1">
-              <span class="preset-title">Ersticktes Matt</span>
-              <span class="preset-sub">Dg8+!! Damenopfer</span>
+          <div id="analyze-tools-pane" class="analyze-pane">
+            <div class="preset-grid" id="preset-grid">
+              <button id="preset-smothered" class="preset-btn" type="button" data-fen="2r2r1k/6pp/7N/3Q4/8/8/1q4PP/7K w - - 0 1">
+                <span class="preset-title">Ersticktes Matt</span>
+                <span class="preset-sub">Dg8+!! Damenopfer</span>
+              </button>
+              <button id="preset-declined" class="preset-btn" type="button" data-fen="r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1">
+                <span class="preset-title">Abgelehntes Opfer</span>
+                <span class="preset-sub">Lxh7+!! Kh8</span>
+              </button>
+              <button id="preset-opening" class="preset-btn" type="button" data-fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
+                <span class="preset-title">Normale Eröffnung</span>
+                <span class="preset-sub">Kein Opfer</span>
+              </button>
+              <button id="preset-trapped" class="preset-btn" type="button" data-fen="N1r3k1/p4ppp/1p1b4/8/8/8/5PPP/6K1 w - - 0 1">
+                <span class="preset-title">Gefangene Figur</span>
+                <span class="preset-sub">Kein Fehlalarm</span>
+              </button>
+            </div>
+
+            <div class="fen-row">
+              <label for="fen-input" class="sr-only">FEN-Stellung</label>
+              <input id="fen-input" class="text-input mono" type="text" placeholder="FEN eingeben…" spellcheck="false" autocomplete="off" />
+              <button id="btn-load-fen" class="btn btn-secondary btn-xs" type="button">Laden</button>
+              <button id="btn-analyze" class="btn btn-secondary btn-xs" type="button">Analysieren</button>
+            </div>
+          </div>
+
+          <div id="analyze-review-pane" class="analyze-pane">
+            <div id="review-summary" class="review-summary" hidden>
+              <div class="review-progress-wrap" id="review-progress-wrap" hidden>
+                <div class="review-progress-bar" id="review-progress-bar"></div>
+                <span id="review-progress-text" class="muted-meta mono">0 / 0</span>
+              </div>
+              <div id="review-results" hidden>
+                <div class="accuracy-row">
+                  <div class="acc-box acc-white">
+                    <div class="acc-col">
+                      <span class="acc-side">Weiß</span>
+                      <span id="rating-white-val" class="rating-pill mono">~–</span>
+                    </div>
+                    <span id="acc-white-val" class="mono acc-val">–</span>
+                  </div>
+                  <div class="acc-box acc-black">
+                    <div class="acc-col">
+                      <span class="acc-side">Schwarz</span>
+                      <span id="rating-black-val" class="rating-pill mono">~–</span>
+                    </div>
+                    <span id="acc-black-val" class="mono acc-val">–</span>
+                  </div>
+                </div>
+                <div id="review-phases" class="review-phases"></div>
+                <div id="review-counts" class="review-counts review-table"></div>
+                <button id="btn-start-guided-review" class="btn btn-accent btn-xs btn-full" type="button" hidden>
+                  Schlüsselmomente durchgehen &rarr;
+                </button>
+                <div id="review-moments" class="review-moments"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Reckless Max — Pure Engine-Power -->
+        <section class="panel pure-panel" id="pure-controls" hidden aria-label="Reckless Max Analyse-Dashboard">
+          <div class="panel-head">
+            <span class="section-label">⚡ Reckless Max — Pure Engine-Power</span>
+            <div class="pure-head-badges">
+              <span id="pure-engine-badge" class="chip chip-pure">Engine –</span>
+              <button id="btn-switch-reckless" class="btn btn-secondary btn-xs" type="button" hidden title="Direkt auf lokale Reckless-Binary wechseln">
+                Zu Reckless wechseln
+              </button>
+            </div>
+          </div>
+
+          <div class="pure-telemetry-grid" aria-live="polite">
+            <div class="pure-tel-card">
+              <span class="pure-tel-label">Tiefe / SelDepth</span>
+              <span id="pure-tel-depth" class="pure-tel-val mono">–</span>
+            </div>
+            <div class="pure-tel-card">
+              <span class="pure-tel-label">Knoten</span>
+              <span id="pure-tel-nodes" class="pure-tel-val mono">–</span>
+            </div>
+            <div class="pure-tel-card">
+              <span class="pure-tel-label">Tempo (NPS)</span>
+              <span id="pure-tel-nps" class="pure-tel-val mono">–</span>
+            </div>
+            <div class="pure-tel-card">
+              <span class="pure-tel-label">Hash-Füllung</span>
+              <span id="pure-tel-hash" class="pure-tel-val mono">–</span>
+              <div class="pure-hash-bar"><div id="pure-hash-fill" class="pure-hash-fill"></div></div>
+            </div>
+            <div class="pure-tel-card">
+              <span class="pure-tel-label">Zeit</span>
+              <span id="pure-tel-time" class="pure-tel-val mono">–</span>
+            </div>
+            <div class="pure-tel-card">
+              <span class="pure-tel-label">TB-Treffer</span>
+              <span id="pure-tel-tbhits" class="pure-tel-val mono">–</span>
+            </div>
+          </div>
+
+          <div class="pure-controls-row">
+            <button id="btn-pure-max-hw" class="btn btn-pure-max btn-xs" type="button" title="Alle CPU-Kerne und maximalen Hash zuweisen">
+              ⚡ Max Hardware
             </button>
-            <button id="preset-declined" class="preset-btn" type="button" data-fen="r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1">
-              <span class="preset-title">Abgelehntes Opfer</span>
-              <span class="preset-sub">Lxh7+!! Kh8</span>
+            <button id="btn-pure-toggle" class="btn btn-secondary btn-xs" type="button" title="Analyse pausieren oder starten (P)">
+              ⏸ Pause
             </button>
-            <button id="preset-opening" class="preset-btn" type="button" data-fen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1">
-              <span class="preset-title">Normale Eröffnung</span>
-              <span class="preset-sub">Kein Opfer</span>
+            <button id="btn-pure-clear-hash" class="btn btn-secondary btn-xs" type="button" title="Hash-Tabelle und Analyse-Cache komplett leeren">
+              Hash leeren
             </button>
-            <button id="preset-trapped" class="preset-btn" type="button" data-fen="N1r3k1/p4ppp/1p1b4/8/8/8/5PPP/6K1 w - - 0 1">
-              <span class="preset-title">Gefangene Figur</span>
-              <span class="preset-sub">Kein Fehlalarm</span>
+            <button id="btn-pure-apply" class="btn btn-accent btn-xs" type="button" hidden>
+              Besten Zug ziehen
             </button>
+          </div>
+
+          <div class="pure-pill-group-wrap">
+            <div class="pure-pill-group" role="group" aria-label="Suchziel">
+              <span class="pure-group-label">Ziel</span>
+              <button type="button" class="pure-pill pure-target-btn active" data-target="inf" aria-pressed="true">∞ Unendlich</button>
+              <button type="button" class="pure-pill pure-target-btn" data-target="26" aria-pressed="false">T26</button>
+              <button type="button" class="pure-pill pure-target-btn" data-target="32" aria-pressed="false">T32</button>
+              <button type="button" class="pure-pill pure-target-btn" data-target="40" aria-pressed="false">T40</button>
+            </div>
+            <div class="pure-pill-group" role="group" aria-label="Hauptvarianten">
+              <span class="pure-group-label">Linien</span>
+              <button type="button" class="pure-pill pure-pv-btn active" data-pv="1" aria-pressed="true">1 PV (Max)</button>
+              <button type="button" class="pure-pill pure-pv-btn" data-pv="2" aria-pressed="false">2 PV</button>
+              <button type="button" class="pure-pill pure-pv-btn" data-pv="3" aria-pressed="false">3 PV</button>
+            </div>
+          </div>
+
+          <div id="pure-pv-box" class="pure-pv-box" title="Drüberfahren für Brett-Vorschau · Klicken um Zug #1 auszuführen">
+            <div class="pure-pv-head">
+              <span class="pure-tel-label">Hauptvariante (100% Raw)</span>
+              <span class="muted-meta mono">0 cp · kein Overhead</span>
+            </div>
+            <div id="pure-pv-line" class="pure-pv-line mono">Warte auf Engine…</div>
           </div>
 
           <div class="fen-row">
-            <label for="fen-input" class="sr-only">FEN-Stellung</label>
-            <input id="fen-input" class="text-input mono" type="text" placeholder="FEN eingeben…" spellcheck="false" autocomplete="off" />
-            <button id="btn-load-fen" class="btn btn-secondary btn-xs" type="button">Laden</button>
-            <button id="btn-analyze" class="btn btn-secondary btn-xs" type="button">Analysieren</button>
-          </div>
-
-          <div id="review-summary" class="review-summary" hidden>
-            <div class="review-progress-wrap" id="review-progress-wrap" hidden>
-              <div class="review-progress-bar" id="review-progress-bar"></div>
-              <span id="review-progress-text" class="muted-meta mono">0 / 0</span>
-            </div>
-            <div id="review-results" hidden>
-              <div class="accuracy-row">
-                <div class="acc-box acc-white">
-                  <span class="acc-side">Weiß</span>
-                  <span id="acc-white-val" class="mono acc-val">–</span>
-                </div>
-                <div class="acc-box acc-black">
-                  <span class="acc-side">Schwarz</span>
-                  <span id="acc-black-val" class="mono acc-val">–</span>
-                </div>
-              </div>
-              <div id="review-counts" class="review-counts"></div>
-              <div id="review-moments" class="review-moments"></div>
-            </div>
+            <label for="pure-fen-input" class="sr-only">FEN für Reckless Max</label>
+            <input id="pure-fen-input" class="text-input mono" type="text" placeholder="FEN für tiefe Analyse eingeben…" spellcheck="false" autocomplete="off" />
+            <button id="btn-pure-load-fen" class="btn btn-secondary btn-xs" type="button">Laden &amp; Start</button>
           </div>
         </section>
 
@@ -368,6 +524,7 @@
 
           <div class="chart-wrap">
             <svg id="eval-chart" class="eval-chart" viewBox="0 0 360 58" preserveAspectRatio="none" aria-label="Bewertungskurve"></svg>
+            <div id="eval-chart-tooltip" class="chart-tooltip mono" hidden></div>
           </div>
 
           <div class="nav-row">
@@ -402,6 +559,10 @@
                 <input id="setting-opening-book" type="checkbox" checked />
                 <span>Eröffnungsbuch</span>
               </label>
+              <label class="hunt-toggle" for="setting-sacrifice-probe" title="Durchsucht zusätzlich versteckte Opferzüge (searchmoves) &amp; 2-Zug-Folgen">
+                <input id="setting-sacrifice-probe" type="checkbox" checked />
+                <span>Opfer-Radar</span>
+              </label>
               <label class="hunt-toggle" for="setting-deep-verify" title="Verifiziert Opfer &amp; Aufbauzüge extra tief im 1-PV-Modus">
                 <input id="setting-deep-verify" type="checkbox" checked />
                 <span>Tiefen-Check</span>
@@ -413,10 +574,10 @@
             </div>
           </div>
           <div class="preset-strength-row" role="group" aria-label="Rechenstärke-Profil">
-            <button type="button" class="strength-btn" data-preset="fast" data-depth="16" data-multipv="4" data-tolerance="30">Schnell <span class="mono muted-meta">T16</span></button>
-            <button type="button" class="strength-btn active" data-preset="strong" data-depth="20" data-multipv="4" data-tolerance="30">Stark <span class="mono muted-meta">T20</span></button>
-            <button type="button" class="strength-btn" data-preset="ultra" data-depth="24" data-multipv="3" data-tolerance="25">Ultra <span class="mono muted-meta">T24</span></button>
-            <button type="button" class="strength-btn" data-preset="infinite" data-infinite="true" data-multipv="3" data-tolerance="30">Unendlich <span class="mono muted-meta">∞</span></button>
+            <button type="button" class="strength-btn" data-preset="fast" data-depth="16" data-multipv="6" data-tolerance="35">Schnell <span class="mono muted-meta">T16·6PV</span></button>
+            <button type="button" class="strength-btn active" data-preset="strong" data-depth="20" data-multipv="6" data-tolerance="35">Stark <span class="mono muted-meta">T20·6PV</span></button>
+            <button type="button" class="strength-btn" data-preset="ultra" data-depth="24" data-multipv="8" data-tolerance="40">Brillant-Jagd <span class="mono muted-meta">T24·8PV</span></button>
+            <button type="button" class="strength-btn" data-preset="infinite" data-infinite="true" data-multipv="6" data-tolerance="35">Unendlich <span class="mono muted-meta">∞·6PV</span></button>
           </div>
           <div class="slider-group">
             <div class="slider-item">
@@ -424,31 +585,31 @@
                 <label for="setting-depth">Tiefe</label>
                 <span id="val-depth" class="mono slider-val">20</span>
               </div>
-              <input id="setting-depth" type="range" min="6" max="28" step="1" value="20" />
+              <input id="setting-depth" type="range" min="6" max="40" step="1" value="20" />
             </div>
             <div class="slider-item">
               <div class="slider-label-row">
                 <label for="setting-multipv">MultiPV</label>
-                <span id="val-multipv" class="mono slider-val">4</span>
+                <span id="val-multipv" class="mono slider-val">6</span>
               </div>
-              <input id="setting-multipv" type="range" min="1" max="10" step="1" value="4" />
+              <input id="setting-multipv" type="range" min="1" max="16" step="1" value="6" />
             </div>
             <div class="slider-item">
               <div class="slider-label-row">
                 <label for="setting-tolerance">Toleranz</label>
-                <span id="val-tolerance" class="mono slider-val">30 cp</span>
+                <span id="val-tolerance" class="mono slider-val">35 cp</span>
               </div>
-              <input id="setting-tolerance" type="range" min="0" max="100" step="5" value="30" title="Toleranz für Brillant &amp; Aufbau (Chess.com-echt: 25–35 cp)" />
+              <input id="setting-tolerance" type="range" min="0" max="100" step="5" value="35" title="Toleranz für Brillant &amp; Aufbau (Chess.com-echt: 25–40 cp)" />
             </div>
           </div>
           <div class="hw-row">
             <div class="field-inline">
               <label for="setting-threads" class="muted-meta">Threads</label>
-              <input id="setting-threads" class="text-input mono num-input" type="number" min="1" max="64" value="2" />
+              <input id="setting-threads" class="text-input mono num-input" type="number" min="1" max="128" value="2" />
             </div>
             <div class="field-inline">
               <label for="setting-hash" class="muted-meta">Hash (MB)</label>
-              <input id="setting-hash" class="text-input mono num-input" type="number" min="16" max="4096" step="16" value="256" />
+              <input id="setting-hash" class="text-input mono num-input" type="number" min="16" max="16384" step="16" value="256" />
             </div>
             <select id="select-engine" class="select-compact" title="Lokale UCI-Engine wechseln" hidden></select>
             <button id="btn-apply-hw" class="btn btn-secondary btn-xs" type="button">Übernehmen</button>
