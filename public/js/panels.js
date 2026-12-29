@@ -719,7 +719,15 @@ export function renderMoveHistory() {
   el.moveList.innerHTML = '';
   el.moveList.appendChild(frag);
   const active = el.moveList.querySelector('.move-cell.active');
-  if (active) active.scrollIntoView({ block: 'nearest' });
+  if (active) {
+    const listRect = el.moveList.getBoundingClientRect();
+    const actRect = active.getBoundingClientRect();
+    if (actRect.top < listRect.top) {
+      el.moveList.scrollTop -= (listRect.top - actRect.top) + 4;
+    } else if (actRect.bottom > listRect.bottom) {
+      el.moveList.scrollTop += (actRect.bottom - listRect.bottom) + 4;
+    }
+  }
 }
 
 export function renderAnalyzeSubtabs() {
