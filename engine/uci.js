@@ -800,7 +800,7 @@ export class BrilliantEngine {
 
       const applyEngineMode = (res, isProg = false) => {
         if (engineStyle && res && !skipSetup && (!isProg || (res.depth || 0) >= 8)) {
-          return selectMoveByMode(fen, res, { style: engineStyle });
+          return selectMoveByMode(fen, res, { style: engineStyle, baseFen, uciMoves });
         }
         return res;
       };
@@ -1579,6 +1579,63 @@ export class BrilliantEngine {
 
           if (lookaheadUpdated && !aborted) {
             finalResult = applyEngineMode(selectBrilliantOrBest(fen, sorted, finalSelectionOpts));
+          }
+        }
+
+        // Stufe 3b: Kurze Fallen-Dichte-Probe für Trickieless (Only-Move-Druck & verlierende Antworten)
+        if (
+          engineStyle === 'trickieless' &&
+          !pureMode &&
+          !skipSetup &&
+          !infinite &&
+          !fastForcedMove &&
+          !movetime &&
+          !reqLimitEnabled &&
+          this.supportsMultiPV &&
+          !aborted &&
+          effDepth >= 8 &&
+          sorted.length >= 2 &&
+          sorted[0].scoreType === 'cp'
+        ) {
+          const topCpTrap = sorted[0].cp ?? sorted[0].score ?? 0;
+          const trapCandidates = sorted
+            .filter((c) => c.scoreType === 'cp' && (topCpTrap - (c.cp ?? c.score ?? 0)) <= 28)
+            .slice(0, 3);
+          if (trapCandidates.length >= 2) {
+            let trapUpdated = false;
+            const trapDepth = Math.min(10, Math.max(6, Math.floor(effDepth * 0.55)));
+            const trapSoftMs = 180;
+            for (const cand of trapCandidates) {
+              if (aborted || signal?.aborted) break;
+              try {
+                const probeChess = new Chess(fen);
+                const mv = probeChess.move({
+                  from: cand.move.slice(0, 2),
+                  to: cand.move.slice(2, 4),
+                  ...(cand.move[4] ? { promotion: cand.move[4] } : {})
+                });
+                if (!mv || probeChess.isGameOver()) continue;
+                const oppLegal = probeChess.moves().length;
+                const oppFen = probeChess.fen();
+                const oppUciMoves = Array.isArray(uciMoves) ? [...uciMoves, cand.move] : null;
+                const oppPosCmd = buildPositionCommand(oppFen, baseFen, oppUciMoves);
+                const oppCands = await runPositionLookahead(oppPosCmd, oppLegal, trapDepth, Math.min(4, oppLegal), trapSoftMs);
+                if (oppCands.length >= 2 && !aborted) {
+                  oppCands.sort(compareCandidates);
+                  const bestOpp = oppCands[0].score;
+                  const secondOpp = oppCands[1].score;
+                  const onlyMoveGapCp = Math.max(0, bestOpp - secondOpp);
+                  const losingReplies = oppCands.slice(1).filter((o) => (bestOpp - o.score) >= 120).length;
+                  cand.trapProbe = { onlyMoveGapCp, losingReplies };
+                  trapUpdated = true;
+                }
+              } catch {
+                // Trap-Probe ist rein opportunistisch
+              }
+            }
+            if (trapUpdated && !aborted) {
+              finalResult = applyEngineMode(selectBrilliantOrBest(fen, sorted, finalSelectionOpts));
+            }
           }
         }
 

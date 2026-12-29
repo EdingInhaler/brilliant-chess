@@ -1,10 +1,11 @@
 {
   "name": "brilliant-chess",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "main": "brilliantEngine.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test.js"
+    "test": "node --test test.js",
+    "bench": "node scripts/benchmark.mjs"
   },
   "keywords": [
     "chess",

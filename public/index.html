@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v4.0 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v5.0 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -29,6 +29,9 @@
         <button id="tab-pure" class="mode-tab mode-tab-pure" type="button" role="tab" aria-selected="false" data-mode="pure" title="Reine Max-Power-Analyse mit Reckless (R)">
           ⚡ Reckless Max
         </button>
+        <button id="tab-arena" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="arena" title="Modell vs. Modell Live-Arena">
+          ⚔️ Arena
+        </button>
         <button id="tab-trainer" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="trainer">
           Brillant-Trainer
         </button>
@@ -45,6 +48,10 @@
 
         <button id="btn-sound" class="btn btn-secondary btn-xs btn-icon" type="button" aria-pressed="true" title="Sound umschalten (M)">
           Ton: An
+        </button>
+
+        <button id="btn-open-settings" class="btn btn-secondary btn-xs btn-icon" type="button" title="Engine-Parameter &amp; Darstellung">
+          ⚙ Parameter
         </button>
 
         <div id="status-pill" class="status-pill status-loading" role="status" aria-live="polite">
@@ -113,6 +120,10 @@
             <button id="btn-undo" class="btn btn-secondary btn-xs" type="button">Zurück</button>
             <button id="btn-flip" class="btn btn-secondary btn-xs" type="button" title="Brett drehen (F)">Drehen</button>
           </div>
+        </div>
+        <div id="book-explorer" class="book-explorer" hidden aria-label="Eröffnungs-Explorer">
+          <span class="book-exp-label">📖 Buch</span>
+          <div id="book-explorer-moves" class="book-exp-moves"></div>
         </div>
       </section>
 
@@ -241,6 +252,11 @@
             <div class="inline-actions">
               <button id="btn-online-import" class="btn btn-secondary btn-xs" type="button">Chess.com / Lichess</button>
               <button id="btn-board-editor" class="btn btn-secondary btn-xs" type="button">Brett-Editor</button>
+              <select id="select-review-speed" class="select-compact" title="Auswertungs-Tempo wählen">
+                <option value="fast">Schnell · T12</option>
+                <option value="standard" selected>Standard · T16</option>
+                <option value="deep">Tief · T20</option>
+              </select>
               <button id="btn-game-review" class="btn btn-accent btn-xs" type="button">Partie auswerten</button>
             </div>
           </div>
@@ -474,6 +490,54 @@
           </div>
         </section>
 
+        <!-- Modell-Arena (Modell vs. Modell) -->
+        <section class="panel arena-panel" id="arena-controls" hidden aria-label="Modell-Arena">
+          <div class="panel-head">
+            <span class="section-label">⚔️ Modell-Arena</span>
+            <span class="chip">Live Match</span>
+          </div>
+          <div class="arena-match-row">
+            <div class="arena-side">
+              <label for="arena-white-model" class="muted-meta">Weiß</label>
+              <select id="arena-white-model" class="select-compact"></select>
+            </div>
+            <button id="btn-arena-swap" class="btn btn-secondary btn-xs arena-swap-btn" type="button" title="Farben tauschen">⇄</button>
+            <div class="arena-side">
+              <label for="arena-black-model" class="muted-meta">Schwarz</label>
+              <select id="arena-black-model" class="select-compact"></select>
+            </div>
+          </div>
+          <div class="arena-opts-row">
+            <div class="field-inline">
+              <label for="arena-depth" class="muted-meta">Tiefe</label>
+              <select id="arena-depth" class="select-compact">
+                <option value="10">Blitz T10</option>
+                <option value="14" selected>Schnell T14</option>
+                <option value="18">Stark T18</option>
+              </select>
+            </div>
+            <div class="field-inline">
+              <label for="arena-delay" class="muted-meta">Tempo</label>
+              <select id="arena-delay" class="select-compact">
+                <option value="300">300 ms</option>
+                <option value="600" selected>600 ms</option>
+                <option value="1200">1200 ms</option>
+              </select>
+            </div>
+            <label class="hunt-toggle" for="arena-use-book">
+              <input id="arena-use-book" type="checkbox" checked />
+              <span>Buch</span>
+            </label>
+          </div>
+          <div class="arena-actions-row">
+            <button id="btn-arena-start" class="btn btn-accent btn-xs" type="button">▶ Match starten</button>
+            <button id="btn-arena-pause" class="btn btn-secondary btn-xs" type="button" disabled>⏸ Pause</button>
+            <button id="btn-arena-stop" class="btn btn-secondary btn-xs" type="button" disabled>⏹ Stop</button>
+            <button id="btn-arena-review" class="btn btn-secondary btn-xs" type="button" hidden>Partie auswerten</button>
+          </div>
+          <div id="arena-status" class="muted-meta arena-status">Bereit für Modell vs. Modell.</div>
+        </section>
+
         <!-- Brillant-Trainer -->
         <section class="panel" id="trainer-controls" hidden>
           <div class="panel-head">
@@ -550,78 +614,99 @@
           </div>
         </section>
 
-        <!-- Engine-Einstellungen -->
-        <section class="panel settings-panel">
-          <div class="panel-head">
-            <span class="section-label">Engine-Parameter</span>
-            <div class="settings-toggles">
-              <label class="hunt-toggle" for="setting-opening-book" title="Scharfes eingebautes Eröffnungsbuch (oder lokales book.json) im Spielmodus">
-                <input id="setting-opening-book" type="checkbox" checked />
-                <span>Eröffnungsbuch</span>
-              </label>
-              <label class="hunt-toggle" for="setting-sacrifice-probe" title="Durchsucht zusätzlich versteckte Opferzüge (searchmoves) &amp; 2-Zug-Folgen">
-                <input id="setting-sacrifice-probe" type="checkbox" checked />
-                <span>Opfer-Radar</span>
-              </label>
-              <label class="hunt-toggle" for="setting-deep-verify" title="Verifiziert Opfer &amp; Aufbauzüge extra tief im 1-PV-Modus">
-                <input id="setting-deep-verify" type="checkbox" checked />
-                <span>Tiefen-Check</span>
-              </label>
-              <label class="hunt-toggle" for="setting-brilliant-hunt">
-                <input id="setting-brilliant-hunt" type="checkbox" checked />
-                <span>Brillant-Aufbau</span>
-              </label>
-            </div>
+        <!-- Kompakte Parameter-Leiste (1080p-optimiert) -->
+        <section class="panel settings-summary-panel" id="settings-summary-bar">
+          <div class="settings-summary-row">
+            <span id="settings-summary-text" class="muted-meta mono">T20 · 6PV · 35cp · Buch ✓</span>
+            <button id="btn-settings-summary-open" class="btn btn-secondary btn-xs" type="button">⚙ Anpassen</button>
           </div>
-          <div class="preset-strength-row" role="group" aria-label="Rechenstärke-Profil">
-            <button type="button" class="strength-btn" data-preset="fast" data-depth="16" data-multipv="6" data-tolerance="35">Schnell <span class="mono muted-meta">T16·6PV</span></button>
-            <button type="button" class="strength-btn active" data-preset="strong" data-depth="20" data-multipv="6" data-tolerance="35">Stark <span class="mono muted-meta">T20·6PV</span></button>
-            <button type="button" class="strength-btn" data-preset="ultra" data-depth="24" data-multipv="8" data-tolerance="40">Brillant-Jagd <span class="mono muted-meta">T24·8PV</span></button>
-            <button type="button" class="strength-btn" data-preset="infinite" data-infinite="true" data-multipv="6" data-tolerance="35">Unendlich <span class="mono muted-meta">∞·6PV</span></button>
-          </div>
-          <div class="slider-group">
-            <div class="slider-item">
-              <div class="slider-label-row">
-                <label for="setting-depth">Tiefe</label>
-                <span id="val-depth" class="mono slider-val">20</span>
-              </div>
-              <input id="setting-depth" type="range" min="6" max="40" step="1" value="20" />
-            </div>
-            <div class="slider-item">
-              <div class="slider-label-row">
-                <label for="setting-multipv">MultiPV</label>
-                <span id="val-multipv" class="mono slider-val">6</span>
-              </div>
-              <input id="setting-multipv" type="range" min="1" max="16" step="1" value="6" />
-            </div>
-            <div class="slider-item">
-              <div class="slider-label-row">
-                <label for="setting-tolerance">Toleranz</label>
-                <span id="val-tolerance" class="mono slider-val">35 cp</span>
-              </div>
-              <input id="setting-tolerance" type="range" min="0" max="100" step="5" value="35" title="Toleranz für Brillant &amp; Aufbau (Chess.com-echt: 25–40 cp)" />
-            </div>
-          </div>
-          <div class="hw-row">
-            <div class="field-inline">
-              <label for="setting-threads" class="muted-meta">Threads</label>
-              <input id="setting-threads" class="text-input mono num-input" type="number" min="1" max="128" value="2" />
-            </div>
-            <div class="field-inline">
-              <label for="setting-hash" class="muted-meta">Hash (MB)</label>
-              <input id="setting-hash" class="text-input mono num-input" type="number" min="16" max="16384" step="16" value="256" />
-            </div>
-            <select id="select-engine" class="select-compact" title="Lokale UCI-Engine wechseln" hidden></select>
-            <button id="btn-apply-hw" class="btn btn-secondary btn-xs" type="button">Übernehmen</button>
-          </div>
-          <div class="syzygy-row">
-            <label for="setting-syzygy" class="muted-meta">Syzygy-Pfad</label>
-            <input id="setting-syzygy" class="text-input mono" type="text" placeholder="Optional, z. B. C:\tablebases\3-4-5" spellcheck="false" autocomplete="off" />
-          </div>
-          <span id="hw-hint" class="muted-meta hw-hint"></span>
         </section>
       </aside>
     </main>
+  </div>
+
+  <!-- Engine-Parameter Modal -->
+  <div id="settings-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <h2 id="settings-modal-title">Engine-Parameter &amp; Darstellung</h2>
+        <button id="btn-close-settings" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <div class="settings-panel settings-modal-body">
+        <div class="settings-toggles">
+          <label class="hunt-toggle" for="setting-opening-book" title="Scharfes eingebautes Eröffnungsbuch (oder lokales book.json) im Spielmodus">
+            <input id="setting-opening-book" type="checkbox" checked />
+            <span>Eröffnungsbuch</span>
+          </label>
+          <label class="hunt-toggle" for="setting-sacrifice-probe" title="Durchsucht zusätzlich versteckte Opferzüge (searchmoves) &amp; 2-Zug-Folgen">
+            <input id="setting-sacrifice-probe" type="checkbox" checked />
+            <span>Opfer-Radar</span>
+          </label>
+          <label class="hunt-toggle" for="setting-deep-verify" title="Verifiziert Opfer &amp; Aufbauzüge extra tief im 1-PV-Modus">
+            <input id="setting-deep-verify" type="checkbox" checked />
+            <span>Tiefen-Check</span>
+          </label>
+          <label class="hunt-toggle" for="setting-brilliant-hunt">
+            <input id="setting-brilliant-hunt" type="checkbox" checked />
+            <span>Brillant-Aufbau</span>
+          </label>
+          <label class="hunt-toggle" for="setting-compact-arrows" title="Saubere Pfeile ohne überlagernde Zug-Labels (Chess.com-Stil)">
+            <input id="setting-compact-arrows" type="checkbox" checked />
+            <span>Kompakte Pfeile</span>
+          </label>
+          <label class="hunt-toggle" for="setting-est-wdl" title="Zeigt eine geschätzte WDL-Leiste, falls die Engine kein natives UCI_ShowWDL meldet">
+            <input id="setting-est-wdl" type="checkbox" checked />
+            <span>Geschätzte WDL</span>
+          </label>
+        </div>
+        <div class="preset-strength-row" role="group" aria-label="Rechenstärke-Profil">
+          <button type="button" class="strength-btn" data-preset="fast" data-depth="16" data-multipv="6" data-tolerance="35">Schnell <span class="mono muted-meta">T16·6PV</span></button>
+          <button type="button" class="strength-btn active" data-preset="strong" data-depth="20" data-multipv="6" data-tolerance="35">Stark <span class="mono muted-meta">T20·6PV</span></button>
+          <button type="button" class="strength-btn" data-preset="ultra" data-depth="24" data-multipv="8" data-tolerance="40">Brillant-Jagd <span class="mono muted-meta">T24·8PV</span></button>
+          <button type="button" class="strength-btn" data-preset="infinite" data-infinite="true" data-multipv="6" data-tolerance="35">Unendlich <span class="mono muted-meta">∞·6PV</span></button>
+        </div>
+        <div class="slider-group">
+          <div class="slider-item">
+            <div class="slider-label-row">
+              <label for="setting-depth">Tiefe</label>
+              <span id="val-depth" class="mono slider-val">20</span>
+            </div>
+            <input id="setting-depth" type="range" min="6" max="40" step="1" value="20" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-label-row">
+              <label for="setting-multipv">MultiPV</label>
+              <span id="val-multipv" class="mono slider-val">6</span>
+            </div>
+            <input id="setting-multipv" type="range" min="1" max="16" step="1" value="6" />
+          </div>
+          <div class="slider-item">
+            <div class="slider-label-row">
+              <label for="setting-tolerance">Toleranz</label>
+              <span id="val-tolerance" class="mono slider-val">35 cp</span>
+            </div>
+            <input id="setting-tolerance" type="range" min="0" max="100" step="5" value="35" title="Toleranz für Brillant &amp; Aufbau (Chess.com-echt: 25–40 cp)" />
+          </div>
+        </div>
+        <div class="hw-row">
+          <div class="field-inline">
+            <label for="setting-threads" class="muted-meta">Threads</label>
+            <input id="setting-threads" class="text-input mono num-input" type="number" min="1" max="128" value="2" />
+          </div>
+          <div class="field-inline">
+            <label for="setting-hash" class="muted-meta">Hash (MB)</label>
+            <input id="setting-hash" class="text-input mono num-input" type="number" min="16" max="16384" step="16" value="256" />
+          </div>
+          <select id="select-engine" class="select-compact" title="Lokale UCI-Engine wechseln" hidden></select>
+          <button id="btn-apply-hw" class="btn btn-secondary btn-xs" type="button">Übernehmen</button>
+        </div>
+        <div class="syzygy-row">
+          <label for="setting-syzygy" class="muted-meta">Syzygy-Pfad</label>
+          <input id="setting-syzygy" class="text-input mono" type="text" placeholder="Optional, z. B. C:\tablebases\3-4-5" spellcheck="false" autocomplete="off" />
+        </div>
+        <span id="hw-hint" class="muted-meta hw-hint"></span>
+      </div>
+    </div>
   </div>
 
   <!-- Bauernumwandlung Modal -->

@@ -19,6 +19,7 @@ import {
   detectTacticMotif,
   discoverLocalEngines,
   estimateGameRating,
+  estimateWdlFromCp,
   evaluateBrilliantSetup,
   evaluateLongHorizonPlan,
   evaluateSacrifice,
@@ -30,6 +31,7 @@ import {
   getModeConfig,
   getRecommendedHardware,
   isSacrifice,
+  listBookMoves,
   listPlayModes,
   normalizeModeId,
   parseInfoLine,
@@ -2774,6 +2776,130 @@ test('HTTP-Server v4.0: ETag/304, Security-Header, HEAD-Support & malformed URL'
 
     const status = await fetch(`${baseUrl}/api/status`);
     assert.equal(status.headers.get('x-content-type-options'), 'nosniff');
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v5.0: estimateWdlFromCp liefert plausible WDL-Verteilung für Eröffnung, Endspiel & Matt', () => {
+  const mateWin = estimateWdlFromCp(null, 2, FENS.startpos);
+  assert.deepEqual(mateWin, { win: 1000, draw: 0, loss: 0, estimated: true });
+
+  const mateLoss = estimateWdlFromCp(null, -2, FENS.startpos);
+  assert.deepEqual(mateLoss, { win: 0, draw: 0, loss: 1000, estimated: true });
+
+  const openingEq = estimateWdlFromCp(0, null, FENS.startpos);
+  assert.equal(openingEq.estimated, true);
+  assert.equal(openingEq.win + openingEq.draw + openingEq.loss, 1000);
+
+  const endgameFen = '4k3/8/8/4P3/4K3/8/8/8 w - - 0 1';
+  const endgameEq = estimateWdlFromCp(0, null, endgameFen);
+  assert.equal(endgameEq.estimated, true);
+  assert.equal(endgameEq.win + endgameEq.draw + endgameEq.loss, 1000);
+  assert.ok(endgameEq.draw > openingEq.draw, `Endspiel-Remis (${endgameEq.draw}) sollte über Eröffnungs-Remis (${openingEq.draw}) liegen`);
+
+  const bigAdv = estimateWdlFromCp(500, null, FENS.startpos);
+  assert.equal(bigAdv.win + bigAdv.draw + bigAdv.loss, 1000);
+  assert.ok(bigAdv.win > 800 && bigAdv.win > bigAdv.loss);
+});
+
+test('v5.0: listBookMoves liefert gewichtete Buchzüge & Prozentanteile für Eröffnungs-Explorer', () => {
+  const tricky = listBookMoves(FENS.startpos, { style: 'trickieless' });
+  const drawy = listBookMoves(FENS.startpos, { style: 'drawless' });
+  assert.ok(tricky.length > 0, 'Trickieless sollte Buchzüge liefern');
+  assert.ok(drawy.length > 0, 'Drawless sollte Buchzüge liefern');
+
+  const chess = new Chess(FENS.startpos);
+  const legalUcis = new Set(chess.moves({ verbose: true }).map((m) => m.from + m.to + (m.promotion || '')));
+  for (let i = 0; i < tricky.length; i++) {
+    assert.ok(legalUcis.has(tricky[i].move), `Illegaler Buchzug: ${tricky[i].move}`);
+    assert.ok(tricky[i].pct >= 1, `pct sollte >= 1 sein, war ${tricky[i].pct}`);
+    if (i > 0) {
+      assert.ok(tricky[i - 1].weight >= tricky[i].weight, 'Buchzüge müssen absteigend nach Gewicht sortiert sein');
+    }
+  }
+});
+
+test('v5.0: Trickieless Trap-Density (Only-Move-Druck) & Drawless 2-fache Wiederholung / Totes Endspiel', () => {
+  const best = makeCand('e2e4', ['e2e4'], { cp: 20, pvIdx: 1 });
+  const trickyCand = {
+    ...makeCand('e2e4', ['e2e4'], { cp: 15, pvIdx: 1 }),
+    trapProbe: { onlyMoveGapCp: 180, losingReplies: 2 }
+  };
+  const trickyEval = evaluateTrickielessCandidate(FENS.startpos, trickyCand, best);
+  assert.ok(trickyEval.reasons.includes('Gegner im Only-Move-Zwang!'));
+  assert.ok(trickyEval.reasons.includes('Hohe Fallen-Dichte'));
+  assert.ok(trickyEval.rawScore >= 48, `rawScore (${trickyEval.rawScore}) sollte >= 48 sein`);
+
+  // Drawless: 1x gesehen -> steuert Wiederholung an; 2x gesehen -> sofortiges Remis
+  const targetChess = new Chess(FENS.startpos);
+  targetChess.move('g1f3');
+  const coreAfter = targetChess.fen().split(' ').slice(0, 4).join(' ');
+  const eqCand = makeCand('g1f3', ['g1f3'], { cp: 25, pvIdx: 1 });
+
+  const oneSeen = evaluateDrawlessCandidate(FENS.startpos, eqCand, best, {
+    recentFens: new Map([[coreAfter, 1]])
+  });
+  assert.ok(oneSeen.reasons.includes('Steuert Zugwiederholung an'));
+
+  const twoSeen = evaluateDrawlessCandidate(FENS.startpos, eqCand, best, {
+    recentFens: new Map([[coreAfter, 2]])
+  });
+  assert.equal(twoSeen.absCp, 0);
+  assert.ok(twoSeen.reasons.includes('Sofortiges Remis / Wiederholung'));
+
+  // Drawless: ungleichfarbige Läufer als totes Remis-Endspiel
+  const oppBishopsFen = '4k3/8/8/3b4/4B3/8/8/4K3 w - - 0 1';
+  const oppCand = makeCand('e4f3', ['e4f3'], { cp: 10, pvIdx: 1 });
+  const oppBest = makeCand('e4f3', ['e4f3'], { cp: 10, pvIdx: 1 });
+  const oppEval = evaluateDrawlessCandidate(oppBishopsFen, oppCand, oppBest);
+  assert.ok(oppEval.reasons.includes('Totes Remis-Endspiel'));
+});
+
+test('HTTP-Server v5.0: GET /api/book & paralleles POST /api/review (workers=2, speed=fast)', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 2,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const bookRes = await fetch(`${baseUrl}/api/book?fen=${encodeURIComponent(FENS.startpos)}&style=trickieless`);
+    assert.equal(bookRes.status, 200);
+    const bookData = await bookRes.json();
+    assert.ok(Array.isArray(bookData.moves) && bookData.moves.length > 0);
+    assert.ok(bookData.moves[0].san && typeof bookData.moves[0].pct === 'number');
+
+    const c = new Chess(FENS.greekGiftDeclined);
+    const fens = [c.fen()];
+    const moves = [];
+    for (const uci of ['h2h4', 'c7c5', 'c2c3', 'f7f5']) {
+      const m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) });
+      assert.ok(m, `Illegaler Testzug: ${uci}`);
+      moves.push(uci);
+      fens.push(c.fen());
+    }
+
+    const revRes = await fetch(`${baseUrl}/api/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fens, moves, speed: 'fast', workers: 2, multiPV: 2 })
+    });
+    assert.equal(revRes.status, 200);
+    const raw = await revRes.text();
+    const lines = raw.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const progress = lines.filter((l) => l.type === 'progress');
+    const done = lines.find((l) => l.type === 'done');
+
+    assert.equal(progress.length, 4);
+    assert.deepEqual(progress.map((p) => p.index), [0, 1, 2, 3]);
+    assert.ok(done?.summary, 'Review done.summary fehlt');
+    assert.equal(done.summary.reviewDepth, 12);
+    assert.ok(done.summary.reviewWorkers >= 1);
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

@@ -286,7 +286,12 @@ export async function runGameReview() {
     const res = await fetch('/api/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fens, moves, depth: reviewDepth, multiPV: reviewMultiPV }),
+      body: JSON.stringify({
+        fens,
+        moves,
+        speed: state.reviewSpeed || 'standard',
+        multiPV: reviewMultiPV
+      }),
       signal: ac.signal
     });
     if (!res.ok) throw new Error('Game Review fehlgeschlagen');
@@ -394,4 +399,44 @@ export async function fetchStatus() {
   }
   cbs.updateStatusPill();
   cbs.renderAll();
+}
+
+const _bookCache = new Map();
+export async function fetchBookMoves() {
+  if (state.mode === 'trainer' || state.editorActive || state.chess.isGameOver()) {
+    state.bookMoves = [];
+    cbs.renderBookExplorer?.();
+    return [];
+  }
+  const fen = state.chess.fen();
+  const style = state.style || 'brilliant';
+  const cacheKey = `${fen}|${style}`;
+  if (_bookCache.has(cacheKey)) {
+    state.bookMoves = _bookCache.get(cacheKey);
+    cbs.renderBookExplorer?.();
+    return state.bookMoves;
+  }
+  try {
+    const qs = new URLSearchParams({ fen, style });
+    const res = await fetch(`/api/book?${qs.toString()}`);
+    if (!res.ok) throw new Error('Book fetch failed');
+    const data = await res.json();
+    const moves = Array.isArray(data.moves) ? data.moves : [];
+    _bookCache.set(cacheKey, moves);
+    while (_bookCache.size > 100) {
+      const oldest = _bookCache.keys().next().value;
+      _bookCache.delete(oldest);
+    }
+    if (state.chess.fen() === fen) {
+      state.bookMoves = moves;
+      cbs.renderBookExplorer?.();
+    }
+    return moves;
+  } catch {
+    if (state.chess.fen() === fen) {
+      state.bookMoves = [];
+      cbs.renderBookExplorer?.();
+    }
+    return [];
+  }
 }

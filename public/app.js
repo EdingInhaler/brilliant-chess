@@ -38,6 +38,7 @@ import {
 } from './js/board.js';
 import {
   renderAnalyzeSubtabs,
+  renderBookExplorer,
   renderCapturedAndOpening,
   renderCoachCard,
   renderEvalBar,
@@ -47,16 +48,20 @@ import {
   renderMultiPV,
   renderPurePanel,
   renderReviewSummary,
+  renderSettingsSummary,
   renderTrainerPanel,
   renderTurnAndControls,
   renderVerdict,
   setPanelCallbacks,
   updateStatusPill
 } from './js/panels.js';
+import { initArena, renderArenaPanel, stopArena } from './js/arena.js';
+import { initShortcuts } from './js/shortcuts.js';
 import { handleEditorSquareClick, initEditor, setEditorCallbacks } from './js/editor.js';
 import { closeOnlineImport, initOnlineImport } from './js/onlineImport.js';
 import { handleTrainerMove, loadTrainerPuzzle, setTrainerCallbacks } from './js/trainer.js';
 import {
+  fetchBookMoves,
   fetchStatus,
   fetchThreat,
   requestEngineMove,
@@ -78,6 +83,9 @@ function renderAll(animateMove = null) {
   renderAnalyzeSubtabs();
   renderCoachCard();
   renderPurePanel();
+  renderArenaPanel();
+  renderBookExplorer();
+  renderSettingsSummary();
   renderMultiPV();
   renderEvalChart();
   renderMoveHistory();
@@ -138,7 +146,10 @@ function persistSettings() {
     style: state.style,
     elo: state.elo,
     showArrows: state.showArrows,
-    showHintArrows: state.showHintArrows
+    showHintArrows: state.showHintArrows,
+    compactArrows: Boolean(state.compactArrows),
+    estimatedWdl: Boolean(state.estimatedWdl),
+    reviewSpeed: state.reviewSpeed || 'standard'
   });
 }
 
@@ -146,6 +157,7 @@ function restoreSettings() {
   const s = loadJsonStorage(STORAGE_KEY, null);
   if (!s) {
     syncStrengthPresetButtons();
+    renderSettingsSummary();
     return;
   }
   let needsPersist = false;
@@ -204,6 +216,15 @@ function restoreSettings() {
     if (Number.isFinite(s.pureMultiPV)) {
       state.pureMultiPV = Math.max(1, Math.min(3, Math.round(s.pureMultiPV)));
     }
+    if (typeof s.compactArrows === 'boolean') {
+      state.compactArrows = s.compactArrows;
+    }
+    if (typeof s.estimatedWdl === 'boolean') {
+      state.estimatedWdl = s.estimatedWdl;
+    }
+    if (['fast', 'standard', 'deep'].includes(s.reviewSpeed)) {
+      state.reviewSpeed = s.reviewSpeed;
+    }
   } else {
     el.settingDepth.value = '20';
     el.valDepth.textContent = '20';
@@ -216,11 +237,17 @@ function restoreSettings() {
     state.pureInfinite = true;
     state.pureDepth = 32;
     state.pureMultiPV = 1;
+    state.compactArrows = true;
+    state.estimatedWdl = true;
+    state.reviewSpeed = 'standard';
     if (el.settingOpeningBook) el.settingOpeningBook.checked = true;
     if (el.settingSacrificeProbe) el.settingSacrificeProbe.checked = true;
     if (el.settingDeepVerify) el.settingDeepVerify.checked = true;
     needsPersist = true;
   }
+  if (el.settingCompactArrows) el.settingCompactArrows.checked = Boolean(state.compactArrows);
+  if (el.settingEstWdl) el.settingEstWdl.checked = Boolean(state.estimatedWdl);
+  if (el.selectReviewSpeed) el.selectReviewSpeed.value = state.reviewSpeed || 'standard';
   if (typeof s.brilliantHunt === 'boolean') {
     el.settingBrilliantHunt.checked = s.brilliantHunt;
   }
@@ -247,6 +274,7 @@ function restoreSettings() {
   }
   syncStrengthPresetButtons();
   renderModePicker();
+  renderSettingsSummary();
   if (needsPersist) persistSettings();
 }
 
@@ -437,9 +465,36 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
   renderAll({ from: moved.from, to: moved.to });
   persistGameState();
 
-  if (state.chess.isGameOver() || state.clock.flagged) return true;
+  if (state.chess.isGameOver() || state.clock.flagged) {
+    state.premove = null;
+    state.premoveFrom = null;
+    return true;
+  }
 
+  if (state.mode !== 'arena') fetchBookMoves();
   if (state.showThreat) fetchThreat();
+
+  if (state.mode === 'arena') {
+    return true;
+  }
+
+  if (fromEngine && state.mode === 'play' && state.premove && isHumanTurn()) {
+    const pm = state.premove;
+    state.premove = null;
+    state.premoveFrom = null;
+    const isLegalPm = state.chess.moves({ verbose: true }).find(
+      (m) => m.from === pm.from && m.to === pm.to && (!m.promotion || m.promotion === (pm.promotion || 'q'))
+    );
+    if (isLegalPm) {
+      setTimeout(() => {
+        if (state.mode === 'play' && isHumanTurn() && !state.chess.isGameOver() && !state.clock.flagged) {
+          executeMoveObject({ from: pm.from, to: pm.to, promotion: isLegalPm.promotion || undefined }, { fromEngine: false });
+        }
+      }, 40);
+      return true;
+    }
+    renderBoard();
+  }
 
   if (state.mode === 'play') {
     if (state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
@@ -475,6 +530,8 @@ function jumpToPly(targetPly) {
   if (clamped === state.viewPly && !state.showMoves && !state.retryMode) return;
   stopAnalysisStream();
   clearSelection();
+  state.premove = null;
+  state.premoveFrom = null;
   state.showMoves = null;
   state.retryMode = null;
   state.previewLine = null;
@@ -500,6 +557,7 @@ function jumpToPly(targetPly) {
 
   renderAll();
   persistGameState();
+  if (state.mode !== 'trainer') fetchBookMoves();
   if (state.showThreat) fetchThreat();
   if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) {
     startAnalysisStream();
@@ -507,8 +565,11 @@ function jumpToPly(targetPly) {
 }
 
 async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
+  stopArena();
   stopAnalysisStream();
   stopClock();
+  state.premove = null;
+  state.premoveFrom = null;
   state.showMoves = null;
   state.retryMode = null;
   state.requestId += 1;
@@ -529,6 +590,9 @@ async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
   state.mainlineSnapshot = null;
   state.viewPly = 0;
   state.chess = new Chess(fen);
+  if (fen === START_FEN && !state.engineAutoPlay) {
+    state.orientation = 'w';
+  }
   clearSelection();
   state.analysis = null;
   state.previewLine = null;
@@ -547,6 +611,7 @@ async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
   });
   renderAll();
   persistGameState();
+  fetchBookMoves();
 
   const reqId = state.requestId;
   fetch('/api/new-game', { method: 'POST' })
@@ -566,7 +631,10 @@ async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
 }
 
 function setMode(mode) {
+  if (mode !== 'arena') stopArena();
   stopAnalysisStream();
+  state.premove = null;
+  state.premoveFrom = null;
   if (state.editorActive) {
     state.editorActive = false;
     el.editorPanel.hidden = true;
@@ -581,17 +649,22 @@ function setMode(mode) {
     el.tabPure.classList.toggle('active', mode === 'pure');
     el.tabPure.setAttribute('aria-selected', String(mode === 'pure'));
   }
+  if (el.tabArena) {
+    el.tabArena.classList.toggle('active', mode === 'arena');
+    el.tabArena.setAttribute('aria-selected', String(mode === 'arena'));
+  }
   el.tabTrainer.classList.toggle('active', mode === 'trainer');
   el.tabTrainer.setAttribute('aria-selected', String(mode === 'trainer'));
 
   el.playControls.hidden = mode !== 'play';
   el.analyzeControls.hidden = mode !== 'analyze';
   if (el.pureControls) el.pureControls.hidden = mode !== 'pure';
+  if (el.arenaControls) el.arenaControls.hidden = mode !== 'arena';
   el.trainerControls.hidden = mode !== 'trainer';
   el.btnToggleHints.hidden = mode !== 'play';
-  if (el.btnArchitect) el.btnArchitect.hidden = mode === 'trainer' || mode === 'pure';
+  if (el.btnArchitect) el.btnArchitect.hidden = mode === 'trainer' || mode === 'pure' || mode === 'arena';
   el.verdictPanel.hidden = mode === 'trainer';
-  if (el.modePickerPanel) el.modePickerPanel.hidden = mode === 'trainer' || mode === 'pure';
+  if (el.modePickerPanel) el.modePickerPanel.hidden = mode === 'trainer' || mode === 'pure' || mode === 'arena';
   el.multipvPanel.hidden = mode === 'trainer';
   el.historyPanel.hidden = mode === 'trainer';
   clearSelection();
@@ -600,6 +673,13 @@ function setMode(mode) {
   if (mode === 'trainer') {
     stopClock();
     loadTrainerPuzzle(state.trainerIdx);
+    return;
+  }
+
+  if (mode === 'arena') {
+    stopClock();
+    renderAll();
+    fetchBookMoves();
     return;
   }
 
@@ -615,6 +695,7 @@ function setMode(mode) {
   }
 
   renderAll();
+  fetchBookMoves();
   if (!state.chess.isGameOver()) {
     if (mode === 'play' && state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
       requestEngineMove();
@@ -692,11 +773,23 @@ setEngineCallbacks({
   renderAll,
   renderProgress,
   renderOverlay,
+  renderBookExplorer,
   updateStatusPill,
   renderEvalChart,
   renderMoveHistory,
   executeMoveObject
 });
+
+function canQueuePremove() {
+  return (
+    state.mode === 'play' &&
+    state.engineAutoPlay &&
+    !isHumanTurn() &&
+    !state.chess.isGameOver() &&
+    !state.clock.flagged &&
+    !state.editorActive
+  );
+}
 
 // Pointer & Rechtsklick
 el.board.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -713,6 +806,12 @@ el.board.addEventListener('pointerdown', (e) => {
   }
 
   if (e.button === 2) {
+    if (state.premove || state.premoveFrom) {
+      state.premove = null;
+      state.premoveFrom = null;
+      renderBoard();
+      return;
+    }
     state.rightDrag = { from: sq, shift: e.shiftKey, alt: e.altKey };
     return;
   }
@@ -724,7 +823,30 @@ el.board.addEventListener('pointerdown', (e) => {
     renderOverlay();
   }
 
-  if (state.busy || state.trainerLocked || state.clock.flagged || !isHumanTurn() || state.chess.isGameOver()) return;
+  if (canQueuePremove()) {
+    const piece = state.chess.get(sq);
+    if (state.premoveFrom && sq !== state.premoveFrom) {
+      const pPiece = state.chess.get(state.premoveFrom);
+      const backRank = pPiece?.type === 'p' && (sq[1] === '8' || sq[1] === '1');
+      state.premove = { from: state.premoveFrom, to: sq, promotion: backRank ? 'q' : undefined };
+      state.premoveFrom = null;
+      renderBoard();
+      return;
+    }
+    if (piece && piece.color === state.playerColor) {
+      state.premoveFrom = sq;
+      state.drag = { from: sq, code: `${piece.color}${piece.type}`, startX: e.clientX, startY: e.clientY, active: false, ghost: null, isPremove: true };
+      el.board.setPointerCapture(e.pointerId);
+      renderBoard();
+      return;
+    }
+    state.premove = null;
+    state.premoveFrom = null;
+    renderBoard();
+    return;
+  }
+
+  if (state.mode === 'arena' || state.busy || state.trainerLocked || state.clock.flagged || !isHumanTurn() || state.chess.isGameOver()) return;
 
   if (state.selectedSquare && state.legalTargets.some((m) => m.to === sq)) {
     tryMove(state.selectedSquare, sq);
@@ -782,6 +904,19 @@ el.board.addEventListener('pointerup', (e) => {
   const drag = state.drag;
   state.drag = null;
   if (drag.ghost) drag.ghost.remove();
+  if (drag.isPremove && drag.active) {
+    const targetSq = squareFromPoint(e.clientX, e.clientY);
+    if (targetSq && targetSq !== drag.from) {
+      const pPiece = state.chess.get(drag.from);
+      const backRank = pPiece?.type === 'p' && (targetSq[1] === '8' || targetSq[1] === '1');
+      state.premove = { from: drag.from, to: targetSq, promotion: backRank ? 'q' : undefined };
+      state.premoveFrom = null;
+      renderBoard();
+      return;
+    }
+    renderBoard();
+    return;
+  }
   if (drag.active) {
     const targetSq = squareFromPoint(e.clientX, e.clientY);
     if (targetSq && targetSq !== drag.from && state.legalTargets.some((m) => m.to === targetSq)) {
@@ -803,6 +938,7 @@ el.board.addEventListener('pointercancel', () => {
 el.tabPlay.addEventListener('click', () => setMode('play'));
 el.tabAnalyze.addEventListener('click', () => setMode('analyze'));
 if (el.tabPure) el.tabPure.addEventListener('click', () => setMode('pure'));
+if (el.tabArena) el.tabArena.addEventListener('click', () => setMode('arena'));
 el.tabTrainer.addEventListener('click', () => setMode('trainer'));
 
 // Reckless Max — Pure Engine-Power Steuerung
@@ -1020,6 +1156,7 @@ function applyPlayStyle(nextStyle, { triggerSearch = true, toast = false } = {})
     showToast(`Modus: ${meta.label} (${meta.limitLabel})`);
   }
   if (triggerSearch && state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
+    fetchBookMoves();
     startAnalysisStream({ force: true });
   }
 }
@@ -1631,45 +1768,61 @@ el.btnPromoCancel.addEventListener('click', () => {
   if (state.pendingPromotion) { state.pendingPromotion(null); state.pendingPromotion = null; }
 });
 
-// Tastenkürzel
-document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-  if (e.key === 'Escape') {
-    if (!el.promoModal.hidden) {
-      el.promoModal.hidden = true;
-      if (state.pendingPromotion) { state.pendingPromotion(null); state.pendingPromotion = null; }
-    } else if (state.retryMode) {
-      exitRetryMistake();
-    } else if (state.showMoves) {
-      exitShowMoves();
-    } else if (state.selectedSquare || state.userArrows.length || state.userHighlights.size) {
-      clearSelection();
-      state.userArrows = [];
-      state.userHighlights.clear();
-      renderBoard();
-    }
-    return;
-  }
-  if (e.key === 'ArrowLeft') { e.preventDefault(); jumpToPly(state.viewPly - 1); }
-  else if (e.key === 'ArrowRight') { e.preventDefault(); jumpToPly(state.viewPly + 1); }
-  else if (e.key === 'Home') { e.preventDefault(); jumpToPly(0); }
-  else if (e.key === 'End') { e.preventDefault(); jumpToPly(state.moves.length); }
-  else if (e.key.toLowerCase() === 'f') el.btnFlip.click();
-  else if (e.key.toLowerCase() === 'a') el.btnToggleArrows.click();
-  else if (e.key.toLowerCase() === 'e') el.btnToggleEnginePlay.click();
-  else if (e.key.toLowerCase() === 'x') el.btnThreat.click();
-  else if (e.key.toLowerCase() === 'l' && state.mode !== 'trainer' && state.mode !== 'pure') el.btnArchitect?.click();
-  else if (e.key.toLowerCase() === 'r') setMode(state.mode === 'pure' ? 'analyze' : 'pure');
-  else if (e.key.toLowerCase() === 'm') el.btnSound.click();
-  else if (e.key.toLowerCase() === 'p' && state.mode !== 'trainer') el.btnPauseAnalysis?.click();
-  else if (e.code === 'Space' && state.mode !== 'trainer') { e.preventDefault(); el.btnEngineMove.click(); }
+const openSettingsModal = () => {
+  if (!el.settingsModal) return;
+  el.settingsModal.hidden = false;
+};
+const closeSettingsModal = () => {
+  if (!el.settingsModal) return;
+  el.settingsModal.hidden = true;
+};
+el.btnOpenSettings?.addEventListener('click', openSettingsModal);
+el.btnSettingsSummaryOpen?.addEventListener('click', openSettingsModal);
+el.btnCloseSettings?.addEventListener('click', closeSettingsModal);
+el.settingsModal?.addEventListener('click', (e) => {
+  if (e.target === el.settingsModal) closeSettingsModal();
+});
+
+el.settingCompactArrows?.addEventListener('change', () => {
+  state.compactArrows = Boolean(el.settingCompactArrows.checked);
+  persistSettings();
+  renderOverlay();
+  renderSettingsSummary();
+});
+el.settingEstWdl?.addEventListener('change', () => {
+  state.estimatedWdl = Boolean(el.settingEstWdl.checked);
+  persistSettings();
+  renderVerdict();
+});
+el.selectReviewSpeed?.addEventListener('change', () => {
+  state.reviewSpeed = el.selectReviewSpeed.value || 'standard';
+  persistSettings();
+});
+
+// Tastenkürzel (ausgelagert in ./js/shortcuts.js)
+initShortcuts({
+  jumpToPly,
+  setMode,
+  exitRetryMistake,
+  exitShowMoves,
+  closeSettingsModal,
+  clearSelection,
+  renderBoard
 });
 
 // Start
 restoreSettings();
 restoreGameState();
 initEditor();
+initArena({
+  executeMoveObject,
+  renderAll,
+  stopStream: stopAnalysisStream,
+  startReview: () => {
+    setMode('analyze');
+    runGameReview();
+  }
+});
 initOnlineImport({
   onCloseEditor: () => {
     state.editorActive = false;
@@ -1693,5 +1846,6 @@ initOnlineImport({
 buildBoardDomOnce();
 renderAll();
 fetchStatus().then(() => {
+  fetchBookMoves();
   if (state.mode === 'play' && state.showHintArrows && isHumanTurn()) startAnalysisStream();
 });

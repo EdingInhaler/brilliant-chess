@@ -6,7 +6,7 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 11;
+export const SETTINGS_REV = 12;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
@@ -168,6 +168,38 @@ export function cpToWhiteWinProb(scoreWhite, mateWhite, wdlWhite = null) {
   }
   const cp = Number.isFinite(scoreWhite) ? scoreWhite : 0;
   return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+
+export function estimateWdlFromCp(scoreWhite, mateWhite = null, fen = null) {
+  if (mateWhite !== null && mateWhite !== undefined) {
+    if (mateWhite > 0) return { win: 1000, draw: 0, loss: 0, estimated: true };
+    if (mateWhite < 0) return { win: 0, draw: 0, loss: 1000, estimated: true };
+  }
+  let nonPawnMat = 40;
+  if (typeof fen === 'string' && fen.trim()) {
+    try {
+      const boardPart = fen.trim().split(/\s+/)[0];
+      let total = 0;
+      for (const ch of boardPart) {
+        const lower = ch.toLowerCase();
+        if (lower === 'q') total += 9;
+        else if (lower === 'r') total += 5;
+        else if (lower === 'b' || lower === 'n') total += 3;
+      }
+      nonPawnMat = Math.max(0, Math.min(62, total));
+    } catch {
+      nonPawnMat = 40;
+    }
+  }
+  const cp = Number.isFinite(scoreWhite) ? scoreWhite : 0;
+  const expW = cpToWhiteWinProb(cp, null) / 100;
+  const phaseFactor = Math.max(0.75, Math.min(1.28, 1.25 - (nonPawnMat / 62) * 0.45));
+  const baseDraw = Math.exp(-Math.pow(cp / 215, 2)) * 0.56 * phaseFactor;
+  const draw = Math.max(0, Math.min(920, Math.round(baseDraw * 1000)));
+  const rem = 1000 - draw;
+  const win = Math.max(0, Math.min(rem, Math.round(expW * 1000 - draw / 2)));
+  const loss = Math.max(0, 1000 - win - draw);
+  return { win, draw, loss, estimated: true };
 }
 
 export function evalToBarState(evObj) {
@@ -335,7 +367,26 @@ export const state = {
   // v3.8 Chess.com-Style Review / Coach
   analyzeSubtab: 'analysis',
   showMoves: null,
-  retryMode: null
+  retryMode: null,
+  // v5.0 UI, Premove, Opening Explorer, Arena & Review Speed
+  compactArrows: true,
+  estimatedWdl: true,
+  premove: null,
+  premoveFrom: null,
+  reviewSpeed: 'standard',
+  bookMoves: [],
+  arena: {
+    running: false,
+    paused: false,
+    whiteModel: 'trickieless',
+    blackModel: 'fortressless',
+    depth: 14,
+    delayMs: 600,
+    useBook: true,
+    abortController: null,
+    timerId: null,
+    runToken: 0
+  }
 };
 
 export const boardCells = [];
@@ -344,7 +395,30 @@ export const el = {
   tabPlay: document.getElementById('tab-play'),
   tabAnalyze: document.getElementById('tab-analyze'),
   tabPure: document.getElementById('tab-pure'),
+  tabArena: document.getElementById('tab-arena'),
   tabTrainer: document.getElementById('tab-trainer'),
+  btnOpenSettings: document.getElementById('btn-open-settings'),
+  btnSettingsSummaryOpen: document.getElementById('btn-settings-summary-open'),
+  btnCloseSettings: document.getElementById('btn-close-settings'),
+  settingsModal: document.getElementById('settings-modal'),
+  settingsSummaryText: document.getElementById('settings-summary-text'),
+  settingCompactArrows: document.getElementById('setting-compact-arrows'),
+  settingEstWdl: document.getElementById('setting-est-wdl'),
+  selectReviewSpeed: document.getElementById('select-review-speed'),
+  bookExplorer: document.getElementById('book-explorer'),
+  bookExplorerMoves: document.getElementById('book-explorer-moves'),
+  arenaControls: document.getElementById('arena-controls'),
+  arenaWhiteModel: document.getElementById('arena-white-model'),
+  arenaBlackModel: document.getElementById('arena-black-model'),
+  btnArenaSwap: document.getElementById('btn-arena-swap'),
+  arenaDepth: document.getElementById('arena-depth'),
+  arenaDelay: document.getElementById('arena-delay'),
+  arenaUseBook: document.getElementById('arena-use-book'),
+  btnArenaStart: document.getElementById('btn-arena-start'),
+  btnArenaPause: document.getElementById('btn-arena-pause'),
+  btnArenaStop: document.getElementById('btn-arena-stop'),
+  btnArenaReview: document.getElementById('btn-arena-review'),
+  arenaStatus: document.getElementById('arena-status'),
   pureControls: document.getElementById('pure-controls'),
   pureEngineBadge: document.getElementById('pure-engine-badge'),
   btnSwitchReckless: document.getElementById('btn-switch-reckless'),
@@ -702,7 +776,7 @@ export function restoreGameState() {
     state.baseFen = g.baseFen;
     state.moves = g.moves;
     state.viewPly = Math.max(0, Math.min(g.moves.length, Number(g.viewPly) || g.moves.length));
-    state.orientation = g.orientation === 'b' ? 'b' : 'w';
+    state.orientation = (g.moves.length === 0 && !state.engineAutoPlay) ? 'w' : (g.orientation === 'b' ? 'b' : 'w');
     state.playerColor = g.playerColor === 'b' ? 'b' : 'w';
     state.variations = Array.isArray(g.variations) ? g.variations : [];
     const viewChess = new Chess(state.baseFen);

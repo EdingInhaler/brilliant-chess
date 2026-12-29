@@ -353,3 +353,39 @@ export function wdlToWhiteWinProb(wdlWhite) {
   const prob = (wdlWhite.win + 0.5 * wdlWhite.draw) / 10;
   return Math.max(0, Math.min(100, prob));
 }
+
+/**
+ * Schätzt eine realistische WDL-Verteilung (Promille-Werte win/draw/loss aus weißer Sicht)
+ * aus Centipawn-Bewertung und verbleibendem Material, falls die Engine kein natives UCI_ShowWDL meldet.
+ */
+export function estimateWdlFromCp(scoreWhite, mateWhite = null, fen = null) {
+  if (mateWhite !== null && mateWhite !== undefined) {
+    if (mateWhite > 0) return { win: 1000, draw: 0, loss: 0, estimated: true };
+    if (mateWhite < 0) return { win: 0, draw: 0, loss: 1000, estimated: true };
+  }
+  let nonPawnMat = 40;
+  if (typeof fen === 'string' && fen.trim()) {
+    try {
+      const boardPart = fen.trim().split(/\s+/)[0];
+      let total = 0;
+      for (const ch of boardPart) {
+        const lower = ch.toLowerCase();
+        if (lower === 'q') total += 9;
+        else if (lower === 'r') total += 5;
+        else if (lower === 'b' || lower === 'n') total += 3;
+      }
+      nonPawnMat = Math.max(0, Math.min(62, total));
+    } catch {
+      nonPawnMat = 40;
+    }
+  }
+  const cp = Number.isFinite(scoreWhite) ? scoreWhite : 0;
+  const expW = cpToWinProb(cp, null) / 100;
+  const phaseFactor = Math.max(0.75, Math.min(1.28, 1.25 - (nonPawnMat / 62) * 0.45));
+  const baseDraw = Math.exp(-Math.pow(cp / 215, 2)) * 0.56 * phaseFactor;
+  const draw = Math.max(0, Math.min(920, Math.round(baseDraw * 1000)));
+  const rem = 1000 - draw;
+  const win = Math.max(0, Math.min(rem, Math.round(expW * 1000 - draw / 2)));
+  const loss = Math.max(0, 1000 - win - draw);
+  return { win, draw, loss, estimated: true };
+}

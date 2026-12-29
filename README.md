@@ -1,6 +1,6 @@
-# Brilliant Chess v4.0
+# Brilliant Chess v5.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), kombiniert mit **ETag/304-Caching, Security-Headern & SSE-Keepalive**, **präziser Royal-Fork- & Sofort-Remis-Erkennung**, **5 spezialisierten Reckless-Modellen (`trickieless`, `drawless`, `endgameless`, `gambitless`, `fortressless`)**, **Chess.com-Style Game Review (10 Zugkategorien, Coach, Rating-Schätzung, Phasen-Bewertung, „Züge zeigen“ & „Erneut versuchen“)**, dem puren Max-Power-Modus **Reckless Max (`pure`)**, insgesamt **13 wählbaren Spiel- & Analyse-Modi**, **Opfer-Radar (`searchmoves`) & 2-Zug-Lookahead**, **10-Zug-Brillant-Planer (Null-Verlust)**, **Chess.com / Lichess 1-Klick-Import**, Echtzeit-SSE-Streaming, WDL-Anzeige, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr und Brillant-Trainer.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **Modell-Arena (Modell vs. Modell)**, **echter Fallen-Dichte für `Trickieless`**, **proaktiver Wiederholungs-/Endspiel-Erkennung für `Drawless`**, **parallelem Multi-Worker Game Review**, **aufgeräumtem 1080p-Layout mit Settings-Modal**, **kompakten Brett-Pfeilen**, **Premove**, **geschätzter WDL-Leiste**, **Eröffnungs-Explorer (`GET /api/book`)**, **Windows 1-Klick-Start (`start.bat` / `update.bat`)** und **Benchmark (`npm run bench`)**.
 
 ## Installation & Updates über GitHub
 
@@ -12,18 +12,21 @@ npm install
 
 Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) direkt in den Projektordner und starte:
 
-```bash
-npm start
-```
-
-Künftige Updates auf deinem PC:
-
-```bash
-git pull
-npm start
-```
+- **Windows:** Doppelklick auf **`start.bat`** *(Updates per **`update.bat`**)*
+- **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v5.0 (Komplett-Upgrade)
+
+- **Modell-Arena (`⚔️ Arena`, [`public/js/arena.js`](public/js/arena.js)):** Lass beliebige der 13 Modelle live gegeneinander antreten (inkl. Farben-Tausch, Tiefe, Zugpause, Buch-Toggle & 1-Klick-`Partie auswerten`).
+- **Echte Fallen-Dichte (`Trickieless`):** Stufe 3b in `engine/uci.js` prüft die besten Kandidaten mit einer kurzen Gegner-Probe auf `Only-Move-Zwang` & `losingReplies` (+ statische Antwort-Druck-Heuristik).
+- **Proaktive Remis-Kontrolle (`Drawless`):** Erkennt 2-fache & 3-fache Zugwiederholungen sowie tote Remis-Endspiele (ungleichfarbige Läufer / wenig Material) in [`engine/recklessModels.js`](engine/recklessModels.js).
+- **Paralleles Game Review (`POST /api/review`):** Tempo-Profile (`Schnell · T12`, `Standard · T16`, `Tief · T20`) und paralleler Multi-Worker-Pool (`workers: 1..4`) mit sequentiellem NDJSON-Streaming.
+- **1080p-Layout & Settings-Modal:** Engine-Parameter in `#settings-modal` ausgelagert (`⚙ Parameter` / `⚙ Anpassen`), sodass die Seitenleiste auf Full-HD komplett ohne Scrollen sichtbar ist.
+- **Kompakte Pfeile, Premove & WDL-Schätzer:** Saubere Pfeile ohne überlagernde Zug-Labels (umschaltbar), Premove per Klick/Drag während der Engine-Bedenkzeit und geschätzte `~W`/`~R`/`~S`-Leiste ohne natives `UCI_ShowWDL`.
+- **Eröffnungs-Explorer (`GET /api/book`):** Zeigt gewichtete Buchzüge mit Prozentanteil & `⚡`-Markierung direkt unter dem Brett.
+- **Modularisierung & Tools:** Neue Module `engine/recklessModels.js`, `public/js/arena.js`, `public/js/shortcuts.js`, Windows-Launcher `start.bat` / `update.bat` und `scripts/benchmark.mjs` (`npm run bench`).
 
 ## Features in v4.0 (Full-Stack Upgrade)
 

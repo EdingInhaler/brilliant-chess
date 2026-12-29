@@ -13,17 +13,19 @@ import {
   createEmptyCounts,
   discoverLocalEngines,
   estimateGameRating,
+  estimateWdlFromCp,
   fetchOnlineGames,
   getMaxHardware,
   getModeConfig,
   getRecommendedHardware,
+  listBookMoves,
   listPlayModes,
   normalizeModeId,
   pickBookMove,
   pickMoveForStyle,
   resolveEnginePath
 } from './brilliantEngine.js';
-import { isBookPosition } from './openings.js';
+import { detectOpening, isBookPosition } from './openings.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -683,8 +685,17 @@ export function createAppServer(options = {}) {
       });
     }
 
-    const reviewDepth = clampInt(body.depth, 4, 24, 16);
+    const speedPreset = String(body.speed || 'standard').toLowerCase();
+    const speedDefaults = speedPreset === 'fast'
+      ? { depth: 12, softTimeMs: 600 }
+      : speedPreset === 'deep'
+        ? { depth: 20, softTimeMs: 2200 }
+        : { depth: 16, softTimeMs: 1200 };
+    const reviewDepth = clampInt(body.depth, 4, 24, speedDefaults.depth);
     const reviewMultiPV = clampInt(body.multiPV, 2, 6, 2);
+    const reviewSoftTimeMs = clampInt(body.softTimeMs, 200, 10000, speedDefaults.softTimeMs);
+    const autoWorkers = moves.length >= 6 ? Math.min(3, Math.max(1, Math.floor(hw.cpuCount / 2))) : 1;
+    const reviewWorkers = clampInt(body.workers, 1, 4, autoWorkers);
     const startsFromStandard = fenCore4(fens[0]) === fenCore4(START_FEN);
 
     res.writeHead(200, {
@@ -703,6 +714,7 @@ export function createAppServer(options = {}) {
       if (!res.writableEnded) res.write(`${JSON.stringify(obj)}\n`);
     };
 
+    const extraWorkers = [];
     try {
       const eng = await ensureEngine();
       const whiteLosses = [];
@@ -715,35 +727,13 @@ export function createAppServer(options = {}) {
       const missedBrilliants = [];
       const plyEntries = [];
 
-      const evalCache = new Map();
-      const evalPos = async (idx) => {
-        if (evalCache.has(idx)) return evalCache.get(idx);
-        const r = await eng.analyze(fens[idx], {
-          depth: reviewDepth,
-          multiPV: reviewMultiPV,
-          baseFen: fens[0],
-          uciMoves: moves.slice(0, idx),
-          deepVerify: reviewDepth >= 10,
-          skipSetup: true,
-          skipSetupVerify: true,
-          softTimeMs: 1200,
-          brilliantHunt: true,
-          preempt: false,
-          signal: ac.signal
-        });
-        evalCache.set(idx, r);
-        return r;
-      };
-
+      // Synchron vorab Buchstatus & SAN ermitteln
       const sanHistory = [];
-      let prevAnalysis = null;
-
+      const plyMeta = [];
+      const neededIdxSet = new Set();
       for (let i = 0; i < moves.length; i++) {
-        if (ac.signal.aborted) break;
         const fenBefore = fens[i];
-        const fenAfter = fens[i + 1];
         const playedUci = String(moves[i] || '').toLowerCase();
-
         let moverColor = 'w';
         let san = playedUci;
         try {
@@ -758,89 +748,166 @@ export function createAppServer(options = {}) {
         } catch {
           // ignore
         }
-
         sanHistory.push(san);
         const isBook = startsFromStandard && isBookPosition(sanHistory);
-
-        let cls = null;
-        let nextAnalysis = null;
-        let analysisForRow = null;
-
-        if (isBook) {
-          cls = classifyMove({ fenBefore, playedUci, analysisBefore: null, analysisAfter: null, isBook: true });
-          counts[moverColor].book += 1;
-          prevAnalysis = null;
-        } else {
-          if (!prevAnalysis) {
-            prevAnalysis = await evalPos(i);
-            if (ac.signal.aborted) break;
-          }
-          nextAnalysis = await evalPos(i + 1);
-          if (ac.signal.aborted) break;
-          analysisForRow = prevAnalysis;
-
-          cls = prevAnalysis
-            ? classifyMove({
-                fenBefore,
-                playedUci,
-                analysisBefore: prevAnalysis,
-                analysisAfter: nextAnalysis
-              })
-            : null;
-
-          if (cls) {
-            if (moverColor === 'w') whiteLosses.push(cls.winLoss);
-            else blackLosses.push(cls.winLoss);
-            if (counts[moverColor][cls.type] !== undefined) {
-              counts[moverColor][cls.type] += 1;
-            }
-            if (cls.type === 'brilliant') {
-              brilliants.push({
-                ply: i + 1,
-                color: moverColor,
-                san,
-                fen: fenBefore,
-                move: playedUci,
-                motif: cls.motif,
-                reason: cls.reason || prevAnalysis?.reason
-              });
-            } else if (cls.missedBrilliant) {
-              missedBrilliants.push({
-                ply: i + 1,
-                color: moverColor,
-                playedSan: san,
-                bestSan: cls.bestSan,
-                bestMove: cls.bestMove,
-                fen: fenBefore
-              });
-            }
-          }
-          prevAnalysis = nextAnalysis;
+        plyMeta.push({ i, fenBefore, fenAfter: fens[i + 1], playedUci, moverColor, san, isBook });
+        if (!isBook) {
+          neededIdxSet.add(i);
+          neededIdxSet.add(i + 1);
         }
-
-        const plyObj = {
-          ply: i + 1,
-          color: moverColor,
-          move: playedUci,
-          san,
-          fenBefore,
-          fenAfter,
-          scoreWhite: isBook
-            ? 0
-            : (nextAnalysis ? nextAnalysis.scoreWhite : (analysisForRow?.scoreWhite ?? 0)),
-          mateWhite: isBook ? null : (nextAnalysis ? nextAnalysis.mateWhite : null),
-          classification: cls,
-          bestAnalysis: analysisForRow
-        };
-        plyEntries.push(plyObj);
-
-        writeLine({
-          type: 'progress',
-          index: i,
-          total: moves.length,
-          ply: plyObj
-        });
       }
+      const neededIdx = [...neededIdxSet].sort((a, b) => a - b);
+      const evalCache = new Map();
+      let nextEmit = 0;
+
+      const flushReadyPlies = () => {
+        while (nextEmit < plyMeta.length && !ac.signal.aborted) {
+          const meta = plyMeta[nextEmit];
+          if (!meta.isBook && (!evalCache.has(meta.i) || !evalCache.has(meta.i + 1))) {
+            break;
+          }
+          const { i, fenBefore, fenAfter, playedUci, moverColor, san, isBook } = meta;
+          let cls = null;
+          let nextAnalysis = null;
+          let analysisForRow = null;
+
+          if (isBook) {
+            cls = classifyMove({ fenBefore, playedUci, analysisBefore: null, analysisAfter: null, isBook: true });
+            counts[moverColor].book += 1;
+          } else {
+            const prevAnalysis = evalCache.get(i);
+            nextAnalysis = evalCache.get(i + 1);
+            analysisForRow = prevAnalysis;
+
+            cls = prevAnalysis
+              ? classifyMove({
+                  fenBefore,
+                  playedUci,
+                  analysisBefore: prevAnalysis,
+                  analysisAfter: nextAnalysis
+                })
+              : null;
+
+            if (cls) {
+              if (moverColor === 'w') whiteLosses.push(cls.winLoss);
+              else blackLosses.push(cls.winLoss);
+              if (counts[moverColor][cls.type] !== undefined) {
+                counts[moverColor][cls.type] += 1;
+              }
+              if (cls.type === 'brilliant') {
+                brilliants.push({
+                  ply: i + 1,
+                  color: moverColor,
+                  san,
+                  fen: fenBefore,
+                  move: playedUci,
+                  motif: cls.motif,
+                  reason: cls.reason || prevAnalysis?.reason
+                });
+              } else if (cls.missedBrilliant) {
+                missedBrilliants.push({
+                  ply: i + 1,
+                  color: moverColor,
+                  playedSan: san,
+                  bestSan: cls.bestSan,
+                  bestMove: cls.bestMove,
+                  fen: fenBefore
+                });
+              }
+            }
+          }
+
+          const scoreWhite = isBook
+            ? 0
+            : (nextAnalysis ? nextAnalysis.scoreWhite : (analysisForRow?.scoreWhite ?? 0));
+          const mateWhite = isBook ? null : (nextAnalysis ? nextAnalysis.mateWhite : null);
+          const plyObj = {
+            ply: i + 1,
+            color: moverColor,
+            move: playedUci,
+            san,
+            fenBefore,
+            fenAfter,
+            scoreWhite,
+            mateWhite,
+            classification: cls,
+            bestAnalysis: analysisForRow
+          };
+          plyEntries.push(plyObj);
+
+          writeLine({
+            type: 'progress',
+            index: i,
+            total: moves.length,
+            ply: plyObj
+          });
+          nextEmit += 1;
+        }
+      };
+
+      const analyzeWith = async (workerEng, idx) => {
+        if (evalCache.has(idx)) return evalCache.get(idx);
+        const r = await workerEng.analyze(fens[idx], {
+          depth: reviewDepth,
+          multiPV: reviewMultiPV,
+          baseFen: fens[0],
+          uciMoves: moves.slice(0, idx),
+          deepVerify: reviewDepth >= 10,
+          skipSetup: true,
+          skipSetupVerify: true,
+          softTimeMs: reviewSoftTimeMs,
+          brilliantHunt: true,
+          preempt: false,
+          signal: ac.signal
+        });
+        evalCache.set(idx, r);
+        flushReadyPlies();
+        return r;
+      };
+
+      let usedWorkers = 1;
+      if (reviewWorkers > 1 && neededIdx.length >= 4 && !ac.signal.aborted) {
+        const wThreads = Math.max(1, Math.floor((eng.threads || 1) / reviewWorkers));
+        const wHash = Math.min(128, Math.max(32, Math.floor((eng.hash || 64) / reviewWorkers)));
+        const pool = [eng];
+        for (let w = 1; w < reviewWorkers; w++) {
+          const worker = new BrilliantEngine({
+            enginePath: eng.enginePath,
+            engineArgs: eng.engineArgs,
+            defaultDepth: reviewDepth,
+            defaultMultiPV: reviewMultiPV,
+            timeoutMs,
+            threads: wThreads,
+            hash: wHash,
+            syzygyPath: eng.syzygyPath
+          });
+          extraWorkers.push(worker);
+          try {
+            await worker.init();
+            pool.push(worker);
+          } catch {
+            // Falls ein Extra-Worker nicht startet, läuft die Review weiter mit den übrigen
+            await worker.close().catch(() => {});
+          }
+        }
+        usedWorkers = pool.length;
+        let cursor = 0;
+        const workerLoop = async (workerEng) => {
+          while (!ac.signal.aborted) {
+            const pos = cursor++;
+            if (pos >= neededIdx.length) break;
+            const idx = neededIdx[pos];
+            await analyzeWith(workerEng, idx);
+          }
+        };
+        await Promise.all(pool.map((w) => workerLoop(w)));
+      } else {
+        for (const idx of neededIdx) {
+          if (ac.signal.aborted) break;
+          await analyzeWith(eng, idx);
+        }
+      }
+      flushReadyPlies();
 
       if (!ac.signal.aborted) {
         const whiteAccuracy = computeAccuracy(whiteLosses);
@@ -856,7 +923,9 @@ export function createAppServer(options = {}) {
             keyMoments: buildKeyMoments(plyEntries),
             counts,
             brilliants,
-            missedBrilliants
+            missedBrilliants,
+            reviewWorkers: usedWorkers,
+            reviewDepth
           }
         });
       }
@@ -866,6 +935,9 @@ export function createAppServer(options = {}) {
         writeLine({ type: 'error', error: lastError });
       }
     } finally {
+      if (extraWorkers.length > 0) {
+        await Promise.allSettled(extraWorkers.map((w) => w.close()));
+      }
       if (!res.writableEnded) res.end();
     }
   }
@@ -921,6 +993,18 @@ export function createAppServer(options = {}) {
 
     if (req.method === 'POST' && pathname === '/api/review') {
       return handleReview(req, res);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/book') {
+      const fenParam = (reqUrl.searchParams.get('fen') || '').trim() || START_FEN;
+      const { fen, error } = validateFenPayload({ fen: fenParam });
+      if (error) return sendJson(res, 400, { error });
+      const style = normalizeModeId(reqUrl.searchParams.get('style')) || 'brilliant';
+      const rawMoves = (reqUrl.searchParams.get('moves') || '').trim();
+      const sanMoves = rawMoves ? rawMoves.split(/[,\s]+/).filter(Boolean) : [];
+      const opening = sanMoves.length > 0 ? detectOpening(sanMoves) : null;
+      const moves = listBookMoves(fen, { style });
+      return sendJson(res, 200, { fen, style, opening, moves });
     }
 
     if (req.method === 'GET' && pathname === '/api/import/games') {
@@ -1065,7 +1149,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v4.0 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v5.0 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

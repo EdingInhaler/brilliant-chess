@@ -8,6 +8,7 @@ import {
   START_FEN,
   cpToWhiteWinProb,
   el,
+  estimateWdlFromCp,
   evalToBarState,
   formatSanDe,
   formatTelemetry,
@@ -324,16 +325,24 @@ export function renderVerdict() {
     el.verdictNps.hidden = true;
   }
 
-  if (el.wdlBarWrap && r.wdlWhite && Number.isFinite(r.wdlWhite.win)) {
-    const wPct = Math.round(r.wdlWhite.win / 10);
-    const dPct = Math.round(r.wdlWhite.draw / 10);
+  const effectiveWdl = (r.wdlWhite && Number.isFinite(r.wdlWhite.win))
+    ? r.wdlWhite
+    : (state.estimatedWdl ? estimateWdlFromCp(r.scoreWhite, r.mateWhite, state.chess.fen()) : null);
+  if (el.wdlBarWrap && effectiveWdl && Number.isFinite(effectiveWdl.win)) {
+    const isEst = Boolean(effectiveWdl.estimated);
+    const prefix = isEst ? '~' : '';
+    const wPct = Math.round(effectiveWdl.win / 10);
+    const dPct = Math.round(effectiveWdl.draw / 10);
     const lPct = Math.max(0, 100 - wPct - dPct);
     el.wdlWin.style.width = `${wPct}%`;
     el.wdlDraw.style.width = `${dPct}%`;
     el.wdlLoss.style.width = `${lPct}%`;
-    el.wdlWinTxt.textContent = `W ${wPct}%`;
-    el.wdlDrawTxt.textContent = `R ${dPct}%`;
-    el.wdlLossTxt.textContent = `S ${lPct}%`;
+    el.wdlWinTxt.textContent = `${prefix}W ${wPct}%`;
+    el.wdlDrawTxt.textContent = `${prefix}R ${dPct}%`;
+    el.wdlLossTxt.textContent = `${prefix}S ${lPct}%`;
+    el.wdlBarWrap.title = isEst
+      ? 'Geschätzte Gewinn-/Remis-/Verlust-Wahrscheinlichkeit (Engine ohne natives UCI_ShowWDL)'
+      : 'Native WDL-Wahrscheinlichkeit der Engine';
     el.wdlBarWrap.hidden = false;
   } else if (el.wdlBarWrap) {
     el.wdlBarWrap.hidden = true;
@@ -1010,4 +1019,56 @@ export function updateStatusPill() {
   el.statusPill.classList.add('status-loading');
   el.statusLabel.textContent = 'Engine lädt…';
   el.engineBanner.hidden = true;
+}
+
+export function renderBookExplorer() {
+  if (!el.bookExplorer || !el.bookExplorerMoves) return;
+  if (
+    state.mode === 'trainer' ||
+    state.editorActive ||
+    !Array.isArray(state.bookMoves) ||
+    state.bookMoves.length === 0
+  ) {
+    el.bookExplorer.hidden = true;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  for (const m of state.bookMoves.slice(0, 8)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'book-pill';
+    btn.title = `${m.eco ? `${m.eco} · ` : ''}${m.openingName || 'Eröffnungsbuch'}`;
+    btn.textContent = `${formatSanDe(m.san)} `;
+    const pct = document.createElement('span');
+    pct.className = 'book-pct';
+    pct.textContent = `${m.pct}%`;
+    btn.appendChild(pct);
+    if (m.sharp) {
+      const sharp = document.createElement('span');
+      sharp.textContent = ' ⚡';
+      btn.appendChild(sharp);
+    }
+    btn.addEventListener('click', () => {
+      cbs.onPlayCandidate({
+        from: m.from,
+        to: m.to,
+        promotion: m.promotion || undefined,
+        isBrilliantCandidate: false
+      });
+    });
+    frag.appendChild(btn);
+  }
+  el.bookExplorerMoves.innerHTML = '';
+  el.bookExplorerMoves.appendChild(frag);
+  el.bookExplorer.hidden = false;
+}
+
+export function renderSettingsSummary() {
+  if (!el.settingsSummaryText) return;
+  const depthText = state.infiniteMode ? '∞' : `T${el.settingDepth?.value || 20}`;
+  const pvText = `${el.settingMultiPV?.value || 6}PV`;
+  const tolText = `${el.settingTolerance?.value || 35}cp`;
+  const bookText = el.settingOpeningBook?.checked ? 'Buch ✓' : 'Buch ✗';
+  const arrowText = state.compactArrows ? 'Kompakt-Pfeile' : 'Text-Pfeile';
+  el.settingsSummaryText.textContent = `${depthText} · ${pvText} · ${tolText} · ${bookText} · ${arrowText}`;
 }

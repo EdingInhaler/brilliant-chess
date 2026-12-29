@@ -105,6 +105,11 @@ export function renderBoard(animateMove = null) {
         if (checkedKing === square) {
           cellEl.classList.add('in-check');
         }
+        if (state.premove && (state.premove.from === square || state.premove.to === square)) {
+          cellEl.classList.add('premove-sq');
+        } else if (state.premoveFrom === square) {
+          cellEl.classList.add('premove-sel');
+        }
         const targetMove = legalMap.get(square);
         if (targetMove) {
           cellEl.classList.add(targetMove.captured ? 'legal-capture' : 'legal-dot');
@@ -352,6 +357,7 @@ function drawTopCandidateArrows(result, placedLabels, badgedSquares) {
   }
 
   const offsets = [0.56, 0.42, 0.68];
+  const compact = Boolean(state.compactArrows);
   for (let i = top.length - 1; i >= 0; i--) {
     const cand = top[i];
     const isPrimary = cand.move === chosenCand?.move;
@@ -362,7 +368,7 @@ function drawTopCandidateArrows(result, placedLabels, badgedSquares) {
       {
         from: cand.from,
         to: cand.to,
-        label: `${formatSanDe(cand.san)}${isBril ? '!!' : isSetup ? ' →!!' : ''}`,
+        label: compact ? (isBril ? '!!' : isSetup ? '→!!' : '') : `${formatSanDe(cand.san)}${isBril ? '!!' : isSetup ? ' →!!' : ''}`,
         variant: isBril ? 'brilliant' : isSetup ? 'setup' : isPrimary ? 'best' : 'alt',
         labelPos: offsets[i] ?? 0.54
       },
@@ -392,6 +398,14 @@ export function renderOverlay() {
   }
   for (const ua of state.userArrows) {
     drawArrowInto(el.overlayUserArrows, { from: ua.from, to: ua.to, variant: ua.variant });
+  }
+  if (state.premove && state.premove.from && state.premove.to) {
+    drawArrowInto(el.overlayUserArrows, {
+      from: state.premove.from,
+      to: state.premove.to,
+      variant: 'threat',
+      dashed: true
+    });
   }
 
   const placedLabels = [];

@@ -54,6 +54,82 @@ function getBuiltBookIndex() {
   return idx;
 }
 
+const DUBIOUS_GAMBIT_ECOS = new Set(['C33', 'C21', 'A52', 'B21']);
+const WILD_ECOS = new Set(['C33', 'C21', 'A52', 'B21', 'C51', 'C57', 'D44']);
+const ATTACK_ECOS = new Set(['B76', 'B89', 'B90', 'B96', 'C51', 'C57', 'C18', 'C13', 'E76', 'E97', 'D44']);
+
+function computeStyleBookWeight(e, style) {
+  let w = e.weight;
+  if (style === 'trickieless') {
+    if (e.sharp) w *= 3.5;
+    if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.4);
+  } else if (style === 'gambitless') {
+    if (DUBIOUS_GAMBIT_ECOS.has(e.eco) || WILD_ECOS.has(e.eco)) w *= 5;
+    else if (e.sharp) w *= 3;
+  } else if (style === 'drawless') {
+    if (DUBIOUS_GAMBIT_ECOS.has(e.eco) || WILD_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+    else if (e.sharp) w = Math.max(1, Math.round(w * 0.5));
+    else w = Math.round(w * 2.0);
+  } else if (style === 'endgameless' || style === 'fortressless') {
+    if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+    else if (e.sharp) w = Math.max(1, Math.round(w * 0.65));
+    else w = Math.round(w * 1.6);
+  } else if (style === 'crazy' || style === 'chaos') {
+    if (e.sharp) w *= 4;
+    if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.6);
+  } else if (style === 'aggressive') {
+    if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.5));
+    else if (ATTACK_ECOS.has(e.eco)) w *= 4;
+    else if (e.sharp) w *= 3;
+  } else if (style === 'architect') {
+    if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.25));
+    else if (e.sharp) w *= 3;
+  } else if (style === 'brilliant' || style === 'tal' || style === 'trap') {
+    if (e.sharp) w *= 3;
+  } else if (style === 'gm' || style === 'precise') {
+    if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+    else if (e.sharp) w = Math.max(1, Math.round(w * 0.6));
+    else w = Math.round(w * 1.4);
+  }
+  return Math.max(1, w);
+}
+
+/**
+ * Listet alle gewichteten Eröffnungsbuch-Züge für die gegebene FEN sortiert nach Gewicht auf.
+ */
+export function listBookMoves(fen, { style = 'brilliant', bookPath = null } = {}) {
+  const map = getBuiltBookIndex().get(fenCorePrefix(fen));
+  const combined = new Map();
+  if (map) {
+    for (const [uci, entry] of map.entries()) {
+      combined.set(uci, { ...entry, effWeight: computeStyleBookWeight(entry, style) });
+    }
+  }
+  const custom = probeCustomBook(fen, { bookPath, rng: () => 0 });
+  if (custom && custom.move && !combined.has(custom.move)) {
+    combined.set(custom.move, {
+      ...custom,
+      weight: 10,
+      effWeight: 10
+    });
+  }
+  if (combined.size === 0) return [];
+  const arr = [...combined.values()].sort((a, b) => b.effWeight - a.effWeight);
+  const total = arr.reduce((sum, e) => sum + e.effWeight, 0) || 1;
+  return arr.map((e) => ({
+    move: e.move,
+    san: e.san,
+    from: e.from,
+    to: e.to,
+    promotion: e.promotion || null,
+    openingName: e.openingName || 'Eröffnungsbuch',
+    eco: e.eco || '',
+    sharp: Boolean(e.sharp),
+    weight: e.effWeight,
+    pct: Math.max(1, Math.round((e.effWeight / total) * 100))
+  }));
+}
+
 /**
  * Wählt einen gewichteten Buchzug für die gegebene FEN (bevorzugt optionales book.json, sonst eingebautes Repertoire).
  */
@@ -64,44 +140,7 @@ export function pickBookMove(fen, { style = 'tal', rng = Math.random, bookPath =
   const map = getBuiltBookIndex().get(fenCorePrefix(fen));
   if (!map || map.size === 0) return null;
 
-  const dubiousGambitEcos = new Set(['C33', 'C21', 'A52', 'B21']);
-  const wildEcos = new Set(['C33', 'C21', 'A52', 'B21', 'C51', 'C57', 'D44']);
-  const attackEcos = new Set(['B76', 'B89', 'B90', 'B96', 'C51', 'C57', 'C18', 'C13', 'E76', 'E97', 'D44']);
-  const entries = [...map.values()].map((e) => {
-    let w = e.weight;
-    if (style === 'trickieless') {
-      if (e.sharp) w *= 3.5;
-      if (wildEcos.has(e.eco)) w = Math.round(w * 1.4);
-    } else if (style === 'gambitless') {
-      if (dubiousGambitEcos.has(e.eco) || wildEcos.has(e.eco)) w *= 5;
-      else if (e.sharp) w *= 3;
-    } else if (style === 'drawless') {
-      if (dubiousGambitEcos.has(e.eco) || wildEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
-      else if (e.sharp) w = Math.max(1, Math.round(w * 0.5));
-      else w = Math.round(w * 2.0);
-    } else if (style === 'endgameless' || style === 'fortressless') {
-      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
-      else if (e.sharp) w = Math.max(1, Math.round(w * 0.65));
-      else w = Math.round(w * 1.6);
-    } else if (style === 'crazy' || style === 'chaos') {
-      if (e.sharp) w *= 4;
-      if (wildEcos.has(e.eco)) w = Math.round(w * 1.6);
-    } else if (style === 'aggressive') {
-      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.5));
-      else if (attackEcos.has(e.eco)) w *= 4;
-      else if (e.sharp) w *= 3;
-    } else if (style === 'architect') {
-      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.25));
-      else if (e.sharp) w *= 3;
-    } else if (style === 'brilliant' || style === 'tal' || style === 'trap') {
-      if (e.sharp) w *= 3;
-    } else if (style === 'gm' || style === 'precise') {
-      if (dubiousGambitEcos.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
-      else if (e.sharp) w = Math.max(1, Math.round(w * 0.6));
-      else w = Math.round(w * 1.4);
-    }
-    return { ...e, effWeight: w };
-  });
+  const entries = [...map.values()].map((e) => ({ ...e, effWeight: computeStyleBookWeight(e, style) }));
 
   const total = entries.reduce((sum, e) => sum + e.effWeight, 0) || 1;
   let r = Math.max(0, Math.min(0.999999, rng())) * total;
