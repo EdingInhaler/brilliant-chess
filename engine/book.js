@@ -74,6 +74,17 @@ function computeStyleBookWeight(e, style) {
     if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
     else if (e.sharp) w = Math.max(1, Math.round(w * 0.65));
     else w = Math.round(w * 1.6);
+  } else if (style === 'checkless') {
+    if (ATTACK_ECOS.has(e.eco)) w *= 3.5;
+    else if (e.sharp) w *= 2.5;
+  } else if (style === 'pawnless') {
+    if (e.sharp) w *= 2.2;
+    else w = Math.round(w * 1.3);
+  } else if (style === 'tradeless') {
+    if (e.sharp) w *= 2.8;
+    if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.3);
+  } else if (style === 'loseless' || style === 'kingless' || style === 'randomless') {
+    w = 1;
   } else if (style === 'crazy' || style === 'chaos') {
     if (e.sharp) w *= 4;
     if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.6);

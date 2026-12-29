@@ -551,6 +551,8 @@ export class BrilliantEngine {
     const rawStyle = normalizeModeId(options.style);
     const engineStyle = rawStyle && rawStyle !== 'human' && rawStyle !== 'tal' ? rawStyle : null;
     const pureMode = Boolean(options.pureMode || engineStyle === 'pure');
+    const isLoseless = engineStyle === 'loseless';
+    const isRandomless = engineStyle === 'randomless';
     const infinite = Boolean(options.infinite);
     const depth = Math.max(1, Number(options.depth) || this.defaultDepth);
     const movetime = options.movetime ? Math.max(50, Number(options.movetime)) : null;
@@ -562,25 +564,31 @@ export class BrilliantEngine {
     const softTimeMs = !infinite && Number(options.softTimeMs) > 0
       ? Math.max(100, Number(options.softTimeMs))
       : null;
-    const deepVerify = !pureMode && !infinite && Boolean(options.deepVerify);
-    const skipSetup = pureMode ? true : Boolean(options.skipSetup);
+    const deepVerify = !pureMode && !isLoseless && !infinite && Boolean(options.deepVerify);
+    const skipSetup = (pureMode || isLoseless) ? true : Boolean(options.skipSetup);
     const skipSetupVerify = Boolean(options.skipSetupVerify);
-    const architectMode = pureMode ? false : Boolean(options.architectMode || engineStyle === 'architect');
+    const architectMode = (pureMode || isLoseless) ? false : Boolean(options.architectMode || engineStyle === 'architect');
     const architectMaxLossCp = Number.isFinite(options.architectMaxLossCp)
       ? Math.max(0, Math.min(30, Number(options.architectMaxLossCp)))
       : 10;
-    const reqSacrificeProbe = pureMode ? false : options.sacrificeProbe !== false;
-    const reqBrilliantLookahead = pureMode ? false : options.brilliantLookahead !== false;
+    const reqSacrificeProbe = (pureMode || isLoseless) ? false : options.sacrificeProbe !== false;
+    const reqBrilliantLookahead = (pureMode || isLoseless) ? false : options.brilliantLookahead !== false;
     const probeMaxMoves = Math.max(2, Math.min(12, Number(options.probeMaxMoves) || (architectMode ? 10 : 8)));
     const lookaheadWidth = Math.max(1, Math.min(5, Number(options.lookaheadWidth) || (architectMode ? 4 : 3)));
     const fastForcedMove = !pureMode && Boolean(options.fastForcedMove) && legalMoves.length === 1;
-    const effDepth = fastForcedMove ? Math.min(depth, 8) : depth;
-    const effMultiPV = fastForcedMove ? 1 : multiPV;
+    const effDepth = fastForcedMove
+      ? Math.min(depth, 8)
+      : (isLoseless && !infinite ? Math.min(depth, 10) : depth);
+    const effMultiPV = fastForcedMove
+      ? 1
+      : (isLoseless ? Math.max(multiPV, Math.min(legalMoves.length, 64)) : multiPV);
     const effDeepVerify = fastForcedMove ? false : deepVerify;
-    const effSoftTimeMs = fastForcedMove ? 250 : softTimeMs;
-    const smartStop = !pureMode && Boolean(options.smartStop) && Boolean(effSoftTimeMs);
+    const effSoftTimeMs = fastForcedMove
+      ? 250
+      : (isLoseless && !infinite && !movetime ? Math.min(softTimeMs || 2000, 2000) : softTimeMs);
+    const smartStop = !pureMode && !isLoseless && Boolean(options.smartStop) && Boolean(effSoftTimeMs);
     const isPrefetch = Boolean(options.isPrefetch);
-    const noCache = Boolean(options.noCache);
+    const noCache = Boolean(options.noCache || isRandomless);
     const baseFen = options.baseFen || null;
     const uciMoves = Array.isArray(options.uciMoves) ? options.uciMoves : null;
     const preempt = Boolean(options.preempt);
@@ -600,7 +608,7 @@ export class BrilliantEngine {
     }
 
     const selectionOptions = {
-      brilliantHunt: pureMode
+      brilliantHunt: (pureMode || isLoseless)
         ? false
         : (typeof options.brilliantHunt === 'boolean' ? options.brilliantHunt : this.brilliantHunt),
       brilliantToleranceCp: pureMode
@@ -799,8 +807,13 @@ export class BrilliantEngine {
       );
 
       const applyEngineMode = (res, isProg = false) => {
-        if (engineStyle && res && !skipSetup && (!isProg || (res.depth || 0) >= 8)) {
-          return selectMoveByMode(fen, res, { style: engineStyle, baseFen, uciMoves });
+        if (engineStyle && res && (isLoseless || !skipSetup) && (!isProg || (res.depth || 0) >= 8)) {
+          return selectMoveByMode(fen, res, {
+            style: engineStyle,
+            baseFen,
+            uciMoves,
+            ...(typeof options.rng === 'function' ? { rng: options.rng } : {})
+          });
         }
         return res;
       };

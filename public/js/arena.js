@@ -103,10 +103,10 @@ async function stepArenaMove(token) {
         baseFen: state.baseFen,
         uciMoves,
         depth: a.depth,
-        multiPV: activeModel === 'pure' ? 1 : 6,
+        multiPV: activeModel === 'pure' ? 1 : (activeModel === 'loseless' ? 20 : 8),
         style: activeModel,
         pureMode: activeModel === 'pure',
-        useOpeningBook: Boolean(a.useBook) && activeModel !== 'pure',
+        useOpeningBook: Boolean(a.useBook) && !['pure', 'loseless', 'kingless', 'randomless'].includes(activeModel),
         elo: state.elo
       }),
       signal: ac.signal

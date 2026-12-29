@@ -479,8 +479,22 @@ export function renderMultiPV() {
     el.multipvList.innerHTML = '<div class="empty-state">Noch keine Berechnung aktiv.</div>';
     return;
   }
+  let entries;
+  if (list.length > 12) {
+    const idxSet = new Set([0, 1, 2, 3]);
+    if (chosenMove) {
+      const chosenIdx = list.findIndex((c) => c.move === chosenMove);
+      if (chosenIdx >= 0) idxSet.add(chosenIdx);
+    }
+    for (let i = Math.max(0, list.length - 4); i < list.length; i++) {
+      idxSet.add(i);
+    }
+    entries = [...idxSet].sort((a, b) => a - b).map((idx) => ({ cand: list[idx], idx }));
+  } else {
+    entries = list.map((cand, idx) => ({ cand, idx }));
+  }
   const frag = document.createDocumentFragment();
-  list.forEach((cand, idx) => {
+  entries.forEach(({ cand, idx }) => {
     const plannedSac = cand.architect?.plannedSacrifice || cand.setup?.plannedSacrifice || null;
     const isRowSetup = !cand.isBrilliantCandidate &&
       (Boolean(plannedSac) || (chosenIsSetup && cand.move === chosenMove));

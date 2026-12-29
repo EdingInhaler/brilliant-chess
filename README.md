@@ -17,9 +17,20 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
 
+## Features in v5.1 (19 Modelle inkl. Anti- & Fun-Modelle)
+
+- **3 neue Reckless-Spezialmodelle:**
+  - **Checkless** (`check`, `checks`, `forcing`, `≤ 60 cp`): maximiert Schachgebote, Doppelschachs, Schach-Serien & forcierende Züge.
+  - **Pawnless** (`pawn`, `storm`, `push`, `≤ 35 cp`): treibt Bauernstürme, Freibauern & Verwandlungen voran.
+  - **Tradeless** (`notrade`, `keep`, `complex`, `≤ 30 cp`): vermeidet Damen-/Figurenabtausch und hält maximale Brettspannung.
+- **3 neue Fun- & Anti-Modelle** (eigene Gruppe *Fun & Anti-Modelle*, ohne Eröffnungsbuch für `loseless`/`kingless`/`randomless`):
+  - **Loseless** (`lose`, `worst`, `worstfish`, `blunder`, `throw`): Anti-Chess / Worstfish — sucht aktiv den objektiv schlechtesten legalen Zug (bevorzugt `-M1` und massive Patzer; kompakte MultiPV-Ansicht zeigt Top 4, gewählten Zug & Flop 4).
+  - **Kingless** (`king`, `bongcloud`, `kingwalk`): schickt den eigenen König mutig vor ins Zentrum.
+  - **Randomless** (`random`, `rng`, `wild`, `dice`): spielt gewichtete Zufallszüge aus soliden Kandidaten (`≤ 120 cp`, nie aus Cache).
+
 ## Features in v5.0 (Komplett-Upgrade)
 
-- **Modell-Arena (`⚔️ Arena`, [`public/js/arena.js`](public/js/arena.js)):** Lass beliebige der 13 Modelle live gegeneinander antreten (inkl. Farben-Tausch, Tiefe, Zugpause, Buch-Toggle & 1-Klick-`Partie auswerten`).
+- **Modell-Arena (`⚔️ Arena`, [`public/js/arena.js`](public/js/arena.js)):** Lass beliebige der 19 Modelle live gegeneinander antreten (inkl. Farben-Tausch, Tiefe, Zugpause, Buch-Toggle & 1-Klick-`Partie auswerten`).
 - **Echte Fallen-Dichte (`Trickieless`):** Stufe 3b in `engine/uci.js` prüft die besten Kandidaten mit einer kurzen Gegner-Probe auf `Only-Move-Zwang` & `losingReplies` (+ statische Antwort-Druck-Heuristik).
 - **Proaktive Remis-Kontrolle (`Drawless`):** Erkennt 2-fache & 3-fache Zugwiederholungen sowie tote Remis-Endspiele (ungleichfarbige Läufer / wenig Material) in [`engine/recklessModels.js`](engine/recklessModels.js).
 - **Paralleles Game Review (`POST /api/review`):** Tempo-Profile (`Schnell · T12`, `Standard · T16`, `Tief · T20`) und paralleler Multi-Worker-Pool (`workers: 1..4`) mit sequentiellem NDJSON-Streaming.

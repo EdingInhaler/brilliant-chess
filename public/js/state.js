@@ -6,7 +6,7 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 12;
+export const SETTINGS_REV = 13;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
@@ -55,6 +55,48 @@ export const PLAY_MODE_META = {
     accent: '#90a4ae',
     limitLabel: '≤ 12 cp',
     description: 'Unbezwingbare Festung & Prophylaxe: maximale Königssicherheit & solide Struktur (≤ 12 cp).'
+  },
+  checkless: {
+    id: 'checkless',
+    label: 'Checkless',
+    accent: '#ff6e40',
+    limitLabel: '≤ 60 cp',
+    description: 'Schach-Jäger: sucht Schachgebote, Doppelschachs & forcierende Züge (≤ 60 cp).'
+  },
+  pawnless: {
+    id: 'pawnless',
+    label: 'Pawnless',
+    accent: '#66bb6a',
+    limitLabel: '≤ 35 cp',
+    description: 'Bauernsturm-Spezialist: treibt Freibauern, Vorstöße & Verwandlungen voran (≤ 35 cp).'
+  },
+  tradeless: {
+    id: 'tradeless',
+    label: 'Tradeless',
+    accent: '#ab47bc',
+    limitLabel: '≤ 30 cp',
+    description: 'Abtausch-Hasser: hält Damen & Figuren auf dem Brett und maximiert Spannung (≤ 30 cp).'
+  },
+  loseless: {
+    id: 'loseless',
+    label: 'Loseless',
+    accent: '#e53935',
+    limitLabel: 'Schlechtester Zug',
+    description: 'Anti-Chess / Worstfish: sucht aktiv den objektiv schlechtesten legalen Zug.'
+  },
+  kingless: {
+    id: 'kingless',
+    label: 'Kingless',
+    accent: '#ffd54f',
+    limitLabel: 'Königsmarsch',
+    description: 'Bongcloud-Königsmarsch: schickt den eigenen König mutig vor ins Zentrum.'
+  },
+  randomless: {
+    id: 'randomless',
+    label: 'Randomless',
+    accent: '#29b6f6',
+    limitLabel: 'Zufall ≤ 120 cp',
+    description: 'Unberechenbar: spielt einen gewichteten Zufallszug aus den soliden Kandidaten (≤ 120 cp).'
   },
   brilliant: {
     id: 'brilliant',

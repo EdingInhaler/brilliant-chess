@@ -15,19 +15,29 @@ import {
 } from './setup.js';
 import {
   buildRecentFenCounts,
+  evaluateChecklessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
+  evaluateKinglessCandidate,
+  evaluateLoselessCandidate,
+  evaluatePawnlessCandidate,
+  evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 } from './recklessModels.js';
 
 export {
   buildRecentFenCounts,
+  evaluateChecklessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
+  evaluateKinglessCandidate,
+  evaluateLoselessCandidate,
+  evaluatePawnlessCandidate,
+  evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 };
 
@@ -140,6 +150,114 @@ export const PLAY_MODES = {
     brilliantHunt: false,
     architectMode: false,
     description: 'Unbezwingbare Festung & Prophylaxe: maximale Königssicherheit & solide Struktur (≤ 12 cp).'
+  },
+  checkless: {
+    id: 'checkless',
+    group: 'reckless',
+    label: 'Checkless',
+    shortLabel: 'Checkless',
+    badge: '⚡ Checkless',
+    accent: '#ff6e40',
+    limitLabel: '≤ 60 cp',
+    maxLossCp: 60,
+    maxWinDropPct: 6.0,
+    minEvalCp: -100,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Schach-Jäger: sucht Schachgebote, Doppelschachs & forcierende Züge (≤ 60 cp).'
+  },
+  pawnless: {
+    id: 'pawnless',
+    group: 'reckless',
+    label: 'Pawnless',
+    shortLabel: 'Pawnless',
+    badge: '🏃 Pawnless',
+    accent: '#66bb6a',
+    limitLabel: '≤ 35 cp',
+    maxLossCp: 35,
+    maxWinDropPct: 3.5,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Bauernsturm-Spezialist: treibt Freibauern, Vorstöße & Verwandlungen voran (≤ 35 cp).'
+  },
+  tradeless: {
+    id: 'tradeless',
+    group: 'reckless',
+    label: 'Tradeless',
+    shortLabel: 'Tradeless',
+    badge: '⚔️ Tradeless',
+    accent: '#ab47bc',
+    limitLabel: '≤ 30 cp',
+    maxLossCp: 30,
+    maxWinDropPct: 3.0,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Abtausch-Hasser: hält Damen & Figuren auf dem Brett und maximiert Spannung (≤ 30 cp).'
+  },
+  loseless: {
+    id: 'loseless',
+    group: 'fun',
+    label: 'Loseless',
+    shortLabel: 'Loseless',
+    badge: '💀 Loseless',
+    accent: '#e53935',
+    limitLabel: 'Schlechtester Zug',
+    maxLossCp: null,
+    maxWinDropPct: null,
+    minEvalCp: null,
+    minMultiPV: 20,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Anti-Chess / Worstfish: sucht aktiv den objektiv schlechtesten legalen Zug.'
+  },
+  kingless: {
+    id: 'kingless',
+    group: 'fun',
+    label: 'Kingless',
+    shortLabel: 'Kingless',
+    badge: '👑 Kingless',
+    accent: '#ffd54f',
+    limitLabel: 'Königsmarsch',
+    maxLossCp: 220,
+    maxWinDropPct: 20,
+    minEvalCp: -250,
+    minMultiPV: 10,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Bongcloud-Königsmarsch: schickt den eigenen König mutig vor ins Zentrum.'
+  },
+  randomless: {
+    id: 'randomless',
+    group: 'fun',
+    label: 'Randomless',
+    shortLabel: 'Randomless',
+    badge: '🎲 Randomless',
+    accent: '#29b6f6',
+    limitLabel: 'Zufall ≤ 120 cp',
+    maxLossCp: 120,
+    maxWinDropPct: 12,
+    minEvalCp: -150,
+    minMultiPV: 10,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Unberechenbar: spielt einen gewichteten Zufallszug aus den soliden Kandidaten (≤ 120 cp).'
   },
   brilliant: {
     id: 'brilliant',
@@ -281,6 +399,12 @@ export function normalizeModeId(raw) {
   if (lower === 'grind' || lower === 'endgame' || lower === 'karpov') return 'endgameless';
   if (lower === 'gambit' || lower === 'sacless' || lower === 'romantic') return 'gambitless';
   if (lower === 'fortress' || lower === 'solid' || lower === 'petrosian' || lower === 'iron') return 'fortressless';
+  if (lower === 'lose' || lower === 'worst' || lower === 'worstfish' || lower === 'blunder' || lower === 'blunderless' || lower === 'throw') return 'loseless';
+  if (lower === 'king' || lower === 'bongcloud' || lower === 'kingwalk') return 'kingless';
+  if (lower === 'check' || lower === 'checks' || lower === 'checking' || lower === 'forcing') return 'checkless';
+  if (lower === 'pawn' || lower === 'pawns' || lower === 'storm' || lower === 'push' || lower === 'pushless') return 'pawnless';
+  if (lower === 'notrade' || lower === 'keep' || lower === 'complex' || lower === 'tension') return 'tradeless';
+  if (lower === 'random' || lower === 'rng' || lower === 'wild' || lower === 'dice' || lower === 'chaosless') return 'randomless';
   if (lower === 'tal' || lower === 'precise' || Object.prototype.hasOwnProperty.call(PLAY_MODES, lower)) {
     return lower;
   }
@@ -1034,6 +1158,215 @@ export function selectMoveByMode(fen, result, { style = 'tal', elo = 1600, rng =
       {
         isBrilliantSetup: false,
         modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'loseless') {
+    const scored = candidates.map((c) => ({ cand: c, eval: evaluateLoselessCandidate(fen, c, best) }));
+    scored.sort((a, b) => b.eval.badness - a.eval.badness);
+    const picked = scored[0];
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Loseless (${lossTag}): ${topReasons || 'Schlechtester legaler Zug'}`,
+      {
+        isBrilliant: false,
+        isBrilliantSetup: false,
+        plannedSacrifice: null,
+        modeReasons: picked.eval.reasons.length ? picked.eval.reasons : ['Schlechtester Zug']
+      }
+    );
+  }
+
+  if (normStyle === 'kingless') {
+    const notMateInOne = candidates.filter((c) => !(c.scoreType === 'mate' && c.mateIn === -1));
+    const base = notMateInOne.length > 0 ? notMateInOne : candidates;
+    const pool = base.filter((c) => {
+      if (c === best) return true;
+      const loss = getEvalLossCp(best, c);
+      if (best.scoreType === 'cp' && c.scoreType === 'cp') {
+        if (loss <= 220) return true;
+        if (loss <= 280) {
+          const ev = evaluateKinglessCandidate(fen, c, best);
+          return ev.isKingWalk;
+        }
+        return false;
+      }
+      return false;
+    });
+    const effPool = pool.length > 0 ? pool : [best];
+    const scored = effPool.map((c) => ({ cand: c, eval: evaluateKinglessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.isKingWalk || (top.eval.netScore - bestEntry.eval.netScore) >= 8)
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Kingless (${lossTag}): ${topReasons || 'Königsmarsch'}`,
+      {
+        isBrilliant: false,
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'checkless') {
+    const basePool = filterNearPerfectPool(candidates, {
+      maxLossCp: 60,
+      maxWinDropPct: 6.0,
+      minEvalCp: -100,
+      onlyMoveGapCp: 70
+    });
+    const poolSet = new Set(basePool);
+    if (best.scoreType !== 'mate') {
+      for (const c of candidates) {
+        if (poolSet.has(c)) continue;
+        const san = c.san || '';
+        const isCheckSan = san.includes('+') || san.includes('#');
+        const loss = getEvalLossCp(best, c);
+        if (isCheckSan && c.scoreType === 'cp' && loss <= 80 && (c.cp ?? c.score ?? 0) >= -120) {
+          poolSet.add(c);
+        }
+      }
+    }
+    const pool = [...poolSet];
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateChecklessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.isCheck || (top.eval.netScore - bestEntry.eval.netScore) >= 10)
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Checkless (${lossTag}): ${topReasons || 'Schach-Druck'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'pawnless') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: 35,
+      maxWinDropPct: 3.5,
+      minEvalCp: -60,
+      onlyMoveGapCp: 50
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluatePawnlessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 10
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Pawnless (${lossTag}): ${topReasons || 'Bauern-Vormarsch'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'tradeless') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: 30,
+      maxWinDropPct: 3.0,
+      minEvalCp: -60,
+      onlyMoveGapCp: 45
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateTradelessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 10
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Tradeless (${lossTag}): ${topReasons || 'Vermeidet Abtausch'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  if (normStyle === 'randomless') {
+    if (best.scoreType === 'mate' && best.mateIn === 1) {
+      return buildModeResult(
+        result,
+        best,
+        cfg,
+        'Randomless: Matt in 1 mitgenommen!',
+        { isBrilliantSetup: false, modeReasons: ['Matt in 1'] }
+      );
+    }
+    const safePool = candidates.filter((c) => !(c.scoreType === 'mate' && c.mateIn === -1));
+    const safe = safePool.length > 0 ? safePool : candidates;
+    let pool = safe.filter((c) => c === best || getEvalLossCp(best, c) <= 120);
+    if (pool.length < 5) {
+      pool = safe.slice(0, Math.min(5, safe.length));
+    }
+    const weights = pool.map((c) => Math.exp(-Math.min(250, getEvalLossCp(best, c)) / 140));
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let r = Math.max(0, Math.min(0.999999, rng())) * total;
+    let picked = pool[0];
+    for (let i = 0; i < pool.length; i++) {
+      r -= weights[i];
+      if (r <= 0) {
+        picked = pool[i];
+        break;
+      }
+    }
+    const pickedRank = candidates.indexOf(picked) + 1;
+    const lossTag = formatLossTag(getEvalLossCp(best, picked));
+    return buildModeResult(
+      result,
+      picked,
+      cfg,
+      `Randomless (${lossTag}): Zufallszug #${pickedRank} aus ${pool.length} Kandidaten`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: [`Zufall #${pickedRank}/${pool.length}`, 'Unberechenbar']
       }
     );
   }

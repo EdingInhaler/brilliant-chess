@@ -303,6 +303,25 @@ export function createAppServer(options = {}) {
         searchOpts.brilliantLookahead = false;
         searchOpts.architectMode = false;
         searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'loseless') {
+        searchOpts.brilliantHunt = false;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.deepVerify = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, 20);
+      } else if (normStyle === 'checkless') {
+        searchOpts.brilliantHunt = true;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'pawnless' || normStyle === 'tradeless' || normStyle === 'kingless' || normStyle === 'randomless') {
+        searchOpts.brilliantHunt = false;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
       } else if (normStyle === 'gm' || normStyle === 'precise') {
         if (src.architectMode !== true && src.architectMode !== 'true') {
           searchOpts.architectMode = false;
@@ -346,7 +365,8 @@ export function createAppServer(options = {}) {
     const reqArchitect = !isPureMove && (body.architectMode === true || body.architectMode === 'true' || style === 'architect');
 
     // Optionales eingebautes / lokales Eröffnungsbuch für sofortige, abwechslungsreiche Partien
-    if (isMove && body.useOpeningBook === true && !isPureMove) {
+    const skipBookForStyle = isPureMove || style === 'loseless' || style === 'kingless' || style === 'randomless';
+    if (isMove && body.useOpeningBook === true && !skipBookForStyle) {
       const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style });
       if (book) {
         const modeCfg = getModeConfig(reqArchitect ? 'architect' : style);
@@ -436,6 +456,20 @@ export function createAppServer(options = {}) {
           searchOpts.sacrificeProbe = false;
           searchOpts.brilliantLookahead = false;
           searchOpts.multiPV = Math.max(searchOpts.multiPV, 6);
+        } else if (style === 'loseless') {
+          searchOpts.deepVerify = false;
+          searchOpts.brilliantHunt = false;
+          searchOpts.sacrificeProbe = false;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 20);
+        } else if (style === 'kingless' || style === 'randomless' || style === 'pawnless' || style === 'tradeless') {
+          const mcfgMove = getModeConfig(style);
+          searchOpts.brilliantHunt = false;
+          searchOpts.sacrificeProbe = false;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfgMove.minMultiPV);
+        } else if (style === 'checkless') {
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
         } else if ((style === 'brilliant' || style === 'aggressive' || style === 'tal' || style === 'trap') && searchOpts.brilliantHunt) {
           searchOpts.multiPV = Math.max(searchOpts.multiPV, 6);
           if (style === 'trap') {
@@ -475,7 +509,7 @@ export function createAppServer(options = {}) {
           nativeEloActive: Boolean(result.nativeEloActive)
         });
       }
-      if (isMove && !options.enginePath && options.enablePrefetch !== false && result && !result.isBook && result.pv?.length >= 2) {
+      if (isMove && !options.enginePath && options.enablePrefetch !== false && style !== 'loseless' && style !== 'randomless' && result && !result.isBook && result.pv?.length >= 2) {
         try {
           const pChess = new Chess(fen);
           const m1 = pChess.move({ from: result.pv[0].slice(0, 2), to: result.pv[0].slice(2, 4), ...(result.pv[0][4] ? { promotion: result.pv[0][4] } : {}) });

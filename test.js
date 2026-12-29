@@ -46,11 +46,16 @@ import {
 } from './brilliantEngine.js';
 import {
   evaluateAggressiveCandidate,
+  evaluateChecklessCandidate,
   evaluateCrazyCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
+  evaluateKinglessCandidate,
+  evaluateLoselessCandidate,
+  evaluatePawnlessCandidate,
+  evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 } from './engine/modes.js';
 import { OPENING_BOOK, SHARP_BOOK_LINES, detectOpening, isBookPosition } from './openings.js';
@@ -2002,7 +2007,7 @@ test('HTTP-Server v3.5: sacrificeProbe, brilliantLookahead, multiPV bis 20, sear
 });
 
 test('v3.6: Modus-Metadaten, Aliase und Stil-Differenzierung (crazy, aggressive, brilliant, gm, precise)', () => {
-  assert.equal(listPlayModes().length, 13);
+  assert.equal(listPlayModes().length, 19);
   assert.ok(PLAY_MODES.pure && PLAY_MODES.brilliant && PLAY_MODES.crazy && PLAY_MODES.aggressive);
   assert.equal(normalizeModeId('chaos'), 'crazy');
   assert.equal(normalizeModeId('tal'), 'tal');
@@ -2177,7 +2182,7 @@ test('HTTP-Server v3.6: playModes in /api/status, Modus-Felder, Cache-Trennung &
     // 1. /api/status liefert playModes (8 Einträge inkl. pure)
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(Array.isArray(status.playModes));
-    assert.equal(status.playModes.length, 13);
+    assert.equal(status.playModes.length, 19);
 
     // 2. SSE-Analyse liefert Modus-Metadaten & trennt Cache pro Modus
     const seenModes = new Set();
@@ -2331,7 +2336,7 @@ test('HTTP-Server v3.7: /api/status (maxHardware, supportsClearHash), /api/clear
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(status.maxHardware?.threads >= 1);
     assert.ok(status.maxHardware?.hash >= 256);
-    assert.equal(status.playModes.length, 13);
+    assert.equal(status.playModes.length, 19);
 
     // 2. SSE mit pureMode=true liefert 100% Raw-Ergebnis + MultiPV 1 + Telemetrie
     const sseText = await (await fetch(
@@ -2642,7 +2647,7 @@ test('HTTP-Server v3.9: /api/status (13 playModes), /api/analyze-stream & /api/m
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 13);
+    assert.equal(status.playModes.length, 19);
     for (const id of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
       assert.ok(status.playModes.some((m) => m.id === id), `playModes fehlt ${id}`);
     }
@@ -2900,6 +2905,132 @@ test('HTTP-Server v5.0: GET /api/book & paralleles POST /api/review (workers=2, 
     assert.ok(done?.summary, 'Review done.summary fehlt');
     assert.equal(done.summary.reviewDepth, 12);
     assert.ok(done.summary.reviewWorkers >= 1);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v5.1: Neue Modelle (loseless, kingless, checkless, pawnless, tradeless, randomless)', () => {
+  const newIds = ['loseless', 'kingless', 'checkless', 'pawnless', 'tradeless', 'randomless'];
+  const modes = listPlayModes();
+  assert.equal(modes.length, 19);
+  for (const id of newIds) {
+    assert.ok(modes.some((m) => m.id === id), `Modus ${id} fehlt in listPlayModes()`);
+  }
+
+  // Aliase prüfen
+  assert.equal(normalizeModeId('worst'), 'loseless');
+  assert.equal(normalizeModeId('worstfish'), 'loseless');
+  assert.equal(normalizeModeId('bongcloud'), 'kingless');
+  assert.equal(normalizeModeId('checks'), 'checkless');
+  assert.equal(normalizeModeId('pawns'), 'pawnless');
+  assert.equal(normalizeModeId('notrade'), 'tradeless');
+  assert.equal(normalizeModeId('random'), 'randomless');
+
+  // 1. Loseless: wählt -M1 vor -400 cp und -500 cp vor +200 cp
+  const loseMateCands = [
+    makeCand('e2e4', ['e2e4'], { cp: 200, pvIdx: 1, san: 'e4' }),
+    makeCand('f2f3', ['f2f3'], { cp: -400, pvIdx: 2, san: 'f3' }),
+    makeCand('g2g4', ['g2g4'], { mateIn: -1, pvIdx: 3, san: 'g4' })
+  ];
+  const loseMateRes = selectMoveByMode(FENS.startpos, { move: 'e2e4', candidates: loseMateCands }, { style: 'loseless' });
+  assert.equal(loseMateRes.move, 'g2g4');
+  assert.equal(loseMateRes.mode, 'loseless');
+  assert.match(loseMateRes.reason, /Loseless/);
+  assert.ok(evaluateLoselessCandidate(FENS.startpos, loseMateCands[2], loseMateCands[0]).badness > 190000);
+
+  const loseCpCands = [
+    makeCand('e2e4', ['e2e4'], { cp: 200, pvIdx: 1, san: 'e4' }),
+    makeCand('d2d4', ['d2d4'], { cp: -120, pvIdx: 2, san: 'd4' }),
+    makeCand('h2h3', ['h2h3'], { cp: -500, pvIdx: 3, san: 'h3' })
+  ];
+  const loseCpRes = selectMoveByMode(FENS.startpos, { move: 'e2e4', candidates: loseCpCands }, { style: 'loseless' });
+  assert.equal(loseCpRes.move, 'h2h3');
+
+  // 2. Kingless: Bongcloud Ke2 nach 1. e4 e5 selbst bei ~180 cp Verlust
+  const bongFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+  const bongNormal = makeCand('g1f3', ['g1f3'], { cp: 30, pvIdx: 1, san: 'Nf3' });
+  const bongKing = makeCand('e1e2', ['e1e2'], { cp: -150, pvIdx: 2, san: 'Ke2' });
+  const bongRes = selectMoveByMode(bongFen, { move: 'g1f3', candidates: [bongNormal, bongKing] }, { style: 'kingless' });
+  assert.equal(bongRes.move, 'e1e2');
+  assert.equal(bongRes.mode, 'kingless');
+  assert.equal(evaluateKinglessCandidate(bongFen, bongKing, bongNormal).isKingWalk, true);
+
+  // 3. Checkless: bevorzugt Schachgebot innerhalb Toleranz
+  const checkFen = 'r3k2r/pp3ppp/4q3/1N6/8/8/PPP1PPPP/R2QK2R w KQkq - 0 1';
+  const checkQuiet = makeCand('a2a3', ['a2a3'], { cp: 40, pvIdx: 1, san: 'a3' });
+  const checkMove = makeCand('b5c7', ['b5c7'], { cp: 10, pvIdx: 2, san: 'Nc7+' });
+  const checkRes = selectMoveByMode(checkFen, { move: 'a2a3', candidates: [checkQuiet, checkMove] }, { style: 'checkless' });
+  assert.equal(checkRes.move, 'b5c7');
+  assert.equal(evaluateChecklessCandidate(checkFen, checkMove, checkQuiet).isCheck, true);
+
+  // 4. Pawnless: bevorzugt Bauernvorstoß / Umwandlung innerhalb Toleranz
+  const pawnFen = '7k/4P3/8/8/8/8/8/R3K3 w - - 0 1';
+  const pawnQuiet = makeCand('a1a2', ['a1a2'], { cp: 500, pvIdx: 1, san: 'Ra2' });
+  const pawnPromo = makeCand('e7e8q', ['e7e8q'], { cp: 490, pvIdx: 2, san: 'e8=Q+' });
+  const pawnRes = selectMoveByMode(pawnFen, { move: 'a1a2', candidates: [pawnQuiet, pawnPromo] }, { style: 'pawnless' });
+  assert.equal(pawnRes.move, 'e7e8q');
+  assert.ok(evaluatePawnlessCandidate(pawnFen, pawnPromo, pawnQuiet).reasons.includes('Bauernumwandlung!'));
+
+  // 5. Tradeless: vermeidet Damentausch und hält Figuren auf dem Brett
+  const tradeFen = '3qk3/8/8/8/8/8/8/3QK3 w - - 0 1';
+  const tradeQueen = makeCand('d1d8', ['d1d8', 'e8d8'], { cp: 10, pvIdx: 1, san: 'Qxd8+' });
+  const keepQueen = makeCand('d1a4', ['d1a4'], { cp: 0, pvIdx: 2, san: 'Qa4+' });
+  const tradeRes = selectMoveByMode(tradeFen, { move: 'd1d8', candidates: [tradeQueen, keepQueen] }, { style: 'tradeless' });
+  assert.equal(tradeRes.move, 'd1a4');
+  assert.ok(evaluateTradelessCandidate(tradeFen, keepQueen, tradeQueen).netScore > evaluateTradelessCandidate(tradeFen, tradeQueen, tradeQueen).netScore);
+
+  // 6. Randomless: deterministisches rng wählt verschiedene Züge aus <= 120 cp Pool und meidet -M1
+  const randCands = [
+    makeCand('e2e4', ['e2e4'], { cp: 30, pvIdx: 1, san: 'e4' }),
+    makeCand('d2d4', ['d2d4'], { cp: 25, pvIdx: 2, san: 'd4' }),
+    makeCand('c2c4', ['c2c4'], { cp: 15, pvIdx: 3, san: 'c4' }),
+    makeCand('g1f3', ['g1f3'], { cp: 10, pvIdx: 4, san: 'Nf3' }),
+    makeCand('b1c3', ['b1c3'], { cp: 0, pvIdx: 5, san: 'Nc3' }),
+    makeCand('g2g4', ['g2g4'], { mateIn: -1, pvIdx: 6, san: 'g4' })
+  ];
+  const rLow = selectMoveByMode(FENS.startpos, { move: 'e2e4', candidates: randCands }, { style: 'randomless', rng: () => 0.01 });
+  const rHigh = selectMoveByMode(FENS.startpos, { move: 'e2e4', candidates: randCands }, { style: 'randomless', rng: () => 0.99 });
+  assert.notEqual(rLow.move, rHigh.move);
+  assert.notEqual(rLow.move, 'g2g4');
+  assert.notEqual(rHigh.move, 'g2g4');
+});
+
+test('HTTP-Server v5.1: POST /api/move & SSE mit Loseless (ohne Buch, schlechtester Zug) & neuen Modellen', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(status.playModes.length, 19);
+
+    // Loseless überspringt Eröffnungsbuch und wählt schlechteren Zug als #1
+    const loseRes = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.startpos, depth: 8, multiPV: 4, style: 'loseless', useOpeningBook: true })
+    })).json();
+    assert.equal(loseRes.result?.mode, 'loseless');
+    assert.ok(!loseRes.result?.isBook, 'Loseless darf kein Eröffnungsbuch verwenden');
+    assert.notEqual(loseRes.result?.move, loseRes.result?.bestMove, 'Loseless sollte schlechteren Zug als #1 wählen');
+
+    for (const style of ['kingless', 'checkless', 'pawnless', 'tradeless', 'randomless']) {
+      const mRes = await (await fetch(`${baseUrl}/api/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style, useOpeningBook: false })
+      })).json();
+      assert.equal(mRes.result?.mode, style);
+      assert.ok(mRes.result?.move);
+      assert.ok(mRes.result?.reason);
+    }
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));
