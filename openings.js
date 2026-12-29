@@ -142,7 +142,11 @@ export const SHARP_BOOK_LINES = [
   { eco: 'B12', name: 'Caro-Kann Tal-Variante', moves: 'e4 c6 d4 d5 e5 Bf5 h4 h5 Bd3 Bxd3 Qxd3', sharp: true, weight: 11 },
   { eco: 'C58', name: 'Italienisch Polerio-Verteidigung', moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6 Be2', sharp: true, weight: 11 },
   { eco: 'C80', name: 'Spanisch Offene Verteidigung', moves: 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6', sharp: true, weight: 11 },
-  { eco: 'A26', name: 'Englisch Botwinnik-Angriff', moves: 'c4 e5 Nc3 Nc6 g3 g6 Bg2 Bg7 e4 d6 Nge2 f5 d3 Nf6', sharp: true, weight: 10 }
+  { eco: 'A26', name: 'Englisch Botwinnik-Angriff', moves: 'c4 e5 Nc3 Nc6 g3 g6 Bg2 Bg7 e4 d6 Nge2 f5 d3 Nf6', sharp: true, weight: 10 },
+  { eco: 'C42', name: 'Stafford-Gambit (Giftfalle)', moves: 'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6', sharp: true, dirty: true, weight: 13 },
+  { eco: 'C57', name: 'Traxler-Gegenangriff (Giftfalle)', moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 Bc5 Nxf7 Bxf2+', sharp: true, dirty: true, weight: 13 },
+  { eco: 'D08', name: 'Albin-Gegengambit (Lasker-Falle)', moves: 'd4 d5 c4 e5 dxe5 d4 Nf3 Nc6', sharp: true, dirty: true, weight: 12 },
+  { eco: 'C40', name: 'Elefanten-Gambit (Dreckig)', moves: 'e4 e5 Nf3 d5 exd5 Bd6', sharp: true, dirty: true, weight: 10 }
 ];
 
 const PARSED_BOOK = OPENING_BOOK.map((entry) => ({

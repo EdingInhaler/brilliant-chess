@@ -1134,4 +1134,248 @@ export function evaluateCustomCandidate(fen, cand, best, profile = {}) {
   return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons: reasons.slice(0, 3) };
 }
 
+function findPieceSquares(chess, color, type) {
+  const squares = [];
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.color === color && sq.type === type) {
+        squares.push(sq.square);
+      }
+    }
+  }
+  return squares;
+}
+
+function detectPinOrXrayOnKingOrQueen(chess, fromSq, moverColor) {
+  const piece = chess.get(fromSq);
+  if (!piece || piece.color !== moverColor || !['b', 'r', 'q'].includes(piece.type)) {
+    return { pinned: false, target: null };
+  }
+  const oppColor = moverColor === 'w' ? 'b' : 'w';
+  const dirs = [];
+  if (piece.type === 'b' || piece.type === 'q') {
+    dirs.push([1, 1], [1, -1], [-1, 1], [-1, -1]);
+  }
+  if (piece.type === 'r' || piece.type === 'q') {
+    dirs.push([1, 0], [-1, 0], [0, 1], [0, -1]);
+  }
+  const startFile = fromSq.charCodeAt(0) - 97;
+  const startRank = parseInt(fromSq[1], 10) - 1;
+  for (const [df, dr] of dirs) {
+    let f = startFile + df;
+    let r = startRank + dr;
+    let firstEnemy = null;
+    while (f >= 0 && f < 8 && r >= 0 && r < 8) {
+      const sqName = `${String.fromCharCode(97 + f)}${r + 1}`;
+      const occ = chess.get(sqName);
+      if (occ) {
+        if (!firstEnemy) {
+          if (occ.color === oppColor && ['n', 'b', 'r', 'q'].includes(occ.type)) {
+            firstEnemy = occ;
+          } else {
+            break;
+          }
+        } else {
+          if (occ.color === oppColor && (occ.type === 'k' || occ.type === 'q')) {
+            return { pinned: true, target: occ.type };
+          }
+          break;
+        }
+      }
+      f += df;
+      r += dr;
+    }
+  }
+  return { pinned: false, target: null };
+}
+
+/**
+ * Dirtyless-Evaluator: dreckiges Straßen-Schach (Giftköder, Scheinopfer, Fesselungen, Abzugs-/Doppelschach, Damen-Belästigung & Chaos).
+ */
+export function evaluateDirtylessCandidate(fen, cand, best) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const evalLossCp = getEvalLossCp(best, cand);
+  const startTargets = countAttackedEnemyPieces(chessStart, myColor);
+  const afterTargets = countAttackedEnemyPieces(chessAfter, myColor);
+  const startQueens = countQueensOnBoard(chessStart);
+  const tensionStart = countMutualTension(chessStart);
+  const tensionAfter = countMutualTension(chessAfter);
+  const startOppKingDanger = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, oppColor), myColor);
+  const afterOppKingDanger = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, oppColor), myColor);
+
+  const immediateSac = Boolean(
+    cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter)
+  );
+  const plannedSac = getPlannedSac(cand);
+  const reasons = [];
+  let rawScore = 0;
+
+  // 1. Live trapProbe oder statischer Antwortdruck
+  if (cand.trapProbe && typeof cand.trapProbe === 'object') {
+    const gap = Number(cand.trapProbe.onlyMoveGapCp) || 0;
+    const losing = Number(cand.trapProbe.losingReplies) || 0;
+    if (gap >= 120) {
+      rawScore += 34;
+      reasons.push('Ekliger Only-Move-Zwang!');
+    }
+    if (losing >= 2) {
+      rawScore += 26;
+      reasons.push('Minenfeld / Giftfalle');
+    } else if (losing === 1) {
+      rawScore += 14;
+      reasons.push('Giftköder');
+    }
+  } else {
+    try {
+      const oppLegalCount = chessAfter.moves().length;
+      if (oppLegalCount > 0 && oppLegalCount <= 4) {
+        rawScore += 14;
+        reasons.push('Enge Gegner-Auswahl');
+      }
+    } catch { /* ignore */ }
+    if (afterTargets.undefended > startTargets.undefended) {
+      rawScore += 12;
+      reasons.push('Ungedeckte Zielfigur');
+    }
+  }
+
+  // 2. Vergifteter Köder (Poisoned Bait)
+  if (evalLossCp <= 55 && (cand.scoreType !== 'cp' || (cand.cp ?? cand.score ?? 0) >= -90) && typeof chessAfter.attackers === 'function') {
+    const movedAttacked = chessAfter.attackers(moveObj.to, oppColor).length > 0;
+    const isTrivialPawnSwap = moveObj.piece === 'p' && moveObj.captured === 'p';
+    let ownBait = false;
+    for (const row of chessAfter.board()) {
+      for (const sq of row) {
+        if (!sq || sq.color !== myColor || !['n', 'b', 'r', 'q'].includes(sq.type)) continue;
+        if (chessAfter.attackers(sq.square, oppColor).length > 0 && chessAfter.attackers(sq.square, myColor).length === 0) {
+          ownBait = true;
+          break;
+        }
+      }
+      if (ownBait) break;
+    }
+    if ((movedAttacked && !isTrivialPawnSwap) || ownBait) {
+      rawScore += 24;
+      reasons.push('Vergifteter Köder!');
+    }
+  }
+
+  // 3. Scheinopfer & Fallen-Opfer
+  if (cand.isBrilliantCandidate) {
+    rawScore += 32;
+    reasons.push('Dreckiges !!-Scheinopfer');
+  } else if (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter) {
+    rawScore += 26;
+    reasons.push('Giftiges Scheinopfer');
+  } else if (plannedSac) {
+    rawScore += 22;
+    reasons.push('Hinterhältige Falle');
+  }
+
+  // 4. Brutale Schachs (Doppelschach / Abzugsschach / Gift-Schach)
+  if (chessAfter.isCheck()) {
+    const oppKingSq = findKingSquareOnBoard(chessAfter, oppColor);
+    const kingAttackers = (oppKingSq && typeof chessAfter.attackers === 'function')
+      ? chessAfter.attackers(oppKingSq, myColor)
+      : [];
+    if (kingAttackers.length >= 2) {
+      rawScore += 32;
+      reasons.push('Brutales Doppelschach!');
+    } else if (kingAttackers.length === 1 && !kingAttackers.includes(moveObj.to)) {
+      rawScore += 28;
+      reasons.push('Gemeines Abzugsschach!');
+    } else {
+      rawScore += 10;
+      reasons.push('Giftiges Schach');
+    }
+  }
+
+  // 5. Gabeln & Fesselung/Spieß
+  const fork = countForkTargetsFromSquare(chessAfter, moveObj.to, myColor);
+  const newHeavyTargets = afterTargets.heavy - startTargets.heavy;
+  if (fork.attacksKing && fork.valuable >= 2) {
+    rawScore += 30;
+    reasons.push('Gemeine Königsgabel!');
+  } else if ((fork.total >= 2 && fork.valuable >= 1) || newHeavyTargets >= 2) {
+    rawScore += 22;
+    reasons.push('Doppelangriff / Gabel');
+  }
+  if (detectPinOrXrayOnKingOrQueen(chessAfter, moveObj.to, myColor).pinned) {
+    rawScore += 22;
+    reasons.push('Fiese Fesselung / Spieß');
+  }
+
+  // 6. Damen-Belästigung
+  if (moveObj.piece !== 'q' && moveObj.piece !== 'k' && typeof chessAfter.attackers === 'function') {
+    const oppQueens = findPieceSquares(chessAfter, oppColor, 'q');
+    if (oppQueens.some((qSq) => chessAfter.attackers(qSq, myColor).includes(moveObj.to))) {
+      rawScore += 18;
+      reasons.push('Damen-Belästigung');
+    }
+  }
+
+  // 7. Unorthodoxe Giftzüge
+  const toFile = moveObj.to[0];
+  const toRank = parseInt(moveObj.to[1], 10);
+  if (moveObj.promotion === 'n') {
+    rawScore += 28;
+    reasons.push('Freche Springer-Unterverwandlung!');
+  }
+  if (moveObj.piece === 'n' && (myColor === 'w' ? toRank >= 6 : toRank <= 3)) {
+    rawScore += 16;
+    reasons.push('Ekliger Springer-Stachel');
+  }
+  if (moveObj.piece === 'p' && ['a', 'b', 'g', 'h'].includes(toFile) && (myColor === 'w' ? toRank >= 4 : toRank <= 5)) {
+    rawScore += 14;
+    reasons.push('Dreckiger Flanken-Vorstoß');
+  }
+
+  // 8. Chaos, Königs-Druck & Abtausch-Hass (Swindle-Instinkt)
+  const tensionGain = tensionAfter - tensionStart;
+  if (tensionGain >= 2) {
+    rawScore += 16;
+    reasons.push('Maximales Chaos');
+  } else if (tensionGain >= 1) {
+    rawScore += 10;
+    reasons.push('Spannung verschärft');
+  }
+  if (afterOppKingDanger > startOppKingDanger) {
+    rawScore += 12;
+    reasons.push('Dreckiger Königs-Druck');
+  }
+  const queenTrade = isQueenTradeMove(fen, pv);
+  if (startQueens.both && queenTrade && !immediateSac && !plannedSac) {
+    rawScore -= 28;
+  } else if (
+    moveObj.captured &&
+    moveObj.captured !== 'p' &&
+    !chessAfter.isCheck() &&
+    rawScore < 18
+  ) {
+    rawScore -= 10;
+  }
+
+  const netScore = Math.round((rawScore - evalLossCp * 0.65) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
+}
+
 

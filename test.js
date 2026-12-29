@@ -49,6 +49,7 @@ import {
   evaluateChecklessCandidate,
   evaluateCrazyCandidate,
   evaluateCustomCandidate,
+  evaluateDirtylessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -60,6 +61,15 @@ import {
   evaluateTrickielessCandidate
 } from './engine/modes.js';
 import { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
+import {
+  TOURNAMENT_FORMATS,
+  createTournament,
+  getNextPendingMatch,
+  getTournamentProgress,
+  getTournamentStandings,
+  markMatchRunning,
+  recordTournamentMatchResult
+} from './engine/tournament.js';
 import { OPENING_BOOK, SHARP_BOOK_LINES, detectOpening, isBookPosition } from './openings.js';
 import { BRILLIANT_PUZZLES, ENDGAME_DRILLS, OPENING_DRILLS } from './puzzles.js';
 import { createAppServer } from './server.js';
@@ -2009,7 +2019,7 @@ test('HTTP-Server v3.5: sacrificeProbe, brilliantLookahead, multiPV bis 20, sear
 });
 
 test('v3.6: Modus-Metadaten, Aliase und Stil-Differenzierung (crazy, aggressive, brilliant, gm, precise)', () => {
-  assert.equal(listPlayModes().length, 19);
+  assert.equal(listPlayModes().length, 20);
   assert.ok(PLAY_MODES.pure && PLAY_MODES.brilliant && PLAY_MODES.crazy && PLAY_MODES.aggressive);
   assert.equal(normalizeModeId('chaos'), 'crazy');
   assert.equal(normalizeModeId('tal'), 'tal');
@@ -2184,7 +2194,7 @@ test('HTTP-Server v3.6: playModes in /api/status, Modus-Felder, Cache-Trennung &
     // 1. /api/status liefert playModes (8 Einträge inkl. pure)
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(Array.isArray(status.playModes));
-    assert.equal(status.playModes.length, 19);
+    assert.equal(status.playModes.length, 20);
 
     // 2. SSE-Analyse liefert Modus-Metadaten & trennt Cache pro Modus
     const seenModes = new Set();
@@ -2338,7 +2348,7 @@ test('HTTP-Server v3.7: /api/status (maxHardware, supportsClearHash), /api/clear
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(status.maxHardware?.threads >= 1);
     assert.ok(status.maxHardware?.hash >= 256);
-    assert.equal(status.playModes.length, 19);
+    assert.equal(status.playModes.length, 20);
 
     // 2. SSE mit pureMode=true liefert 100% Raw-Ergebnis + MultiPV 1 + Telemetrie
     const sseText = await (await fetch(
@@ -2649,7 +2659,7 @@ test('HTTP-Server v3.9: /api/status (13 playModes), /api/analyze-stream & /api/m
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 19);
+    assert.equal(status.playModes.length, 20);
     for (const id of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
       assert.ok(status.playModes.some((m) => m.id === id), `playModes fehlt ${id}`);
     }
@@ -2916,7 +2926,7 @@ test('HTTP-Server v5.0: GET /api/book & paralleles POST /api/review (workers=2, 
 test('v5.1: Neue Modelle (loseless, kingless, checkless, pawnless, tradeless, randomless)', () => {
   const newIds = ['loseless', 'kingless', 'checkless', 'pawnless', 'tradeless', 'randomless'];
   const modes = listPlayModes();
-  assert.equal(modes.length, 19);
+  assert.equal(modes.length, 20);
   for (const id of newIds) {
     assert.ok(modes.some((m) => m.id === id), `Modus ${id} fehlt in listPlayModes()`);
   }
@@ -3011,7 +3021,7 @@ test('HTTP-Server v5.1: POST /api/move & SSE mit Loseless (ohne Buch, schlechtes
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 19);
+    assert.equal(status.playModes.length, 20);
 
     // Loseless überspringt Eröffnungsbuch und wählt schlechteren Zug als #1
     const loseRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3158,6 +3168,228 @@ test('HTTP-Server v6.0: GET /chess960.js, POST /api/move mit style=custom & avoi
     assert.equal(customRes.result?.mode, 'custom');
     assert.equal(customRes.result?.modeLabel, 'Mein Test-Bot');
     assert.ok(customRes.result?.move);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v6.1: Dirtyless-Modell (Metadaten, Aliase, Buch, Fesselung, Damen-Belästigung, Abzugsschach & Swindle)', () => {
+  assert.ok(PLAY_MODES.dirtyless);
+  assert.equal(PLAY_MODES.dirtyless.group, 'reckless');
+  assert.equal(PLAY_MODES.dirtyless.maxLossCp, 55);
+  for (const alias of ['dirty', 'dirtyless', 'dreckig', 'fies', 'toxic', 'nasty', 'swindle', 'filthy', 'rat', 'rattig']) {
+    assert.equal(normalizeModeId(alias), 'dirtyless', `Alias ${alias} sollte dirtyless ergeben`);
+  }
+
+  // Giftige Eröffnung (Stafford-Vorstufe: nach 1.e4 e5 2.Nf3 Nf6) hat für Dirtyless höheres Buchgewicht als für GM
+  const staffordFen = 'rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+  const dirtyBook = listBookMoves(staffordFen, { style: 'dirtyless' });
+  const gmBook = listBookMoves(staffordFen, { style: 'gm' });
+  assert.ok(dirtyBook.length > 0 && gmBook.length > 0);
+  assert.ok(pickBookMove(staffordFen, { style: 'dirtyless', rng: () => 0.1 }));
+
+  // Fesselung auf den König (Ra1-e1 fesselt Ne7 gegen Ke8)
+  const pinFen = '4k3/4n3/8/8/8/8/8/R5K1 w - - 0 1';
+  const pinQuiet = makeCand('a1a2', ['a1a2'], { cp: 40, pvIdx: 1, san: 'Ra2' });
+  const pinMove = makeCand('a1e1', ['a1e1'], { cp: 20, pvIdx: 2, san: 'Re1' });
+  const evPin = evaluateDirtylessCandidate(pinFen, pinMove, pinQuiet);
+  assert.ok(evPin.reasons.some((r) => /Fesselung/i.test(r)), `Erwartet Fesselung, bekam: ${evPin.reasons}`);
+  assert.ok(evPin.netScore > evaluateDirtylessCandidate(pinFen, pinQuiet, pinQuiet).netScore);
+
+  // Damen-Belästigung (Nb1-c3 greift Qd5 an)
+  const queenHarassFen = '4k3/8/8/3q4/8/8/8/1N2K3 w - - 0 1';
+  const harassMove = makeCand('b1c3', ['b1c3'], { cp: 0, pvIdx: 1, san: 'Nc3' });
+  const evHarass = evaluateDirtylessCandidate(queenHarassFen, harassMove, harassMove);
+  assert.ok(evHarass.reasons.some((r) => /Damen-Belästigung/i.test(r)), `Erwartet Damen-Belästigung, bekam: ${evHarass.reasons}`);
+
+  // Abzugsschach (Be5-b8 gibt Abzugsschach von Re1 gegen Ke8)
+  const discFen = '4k3/8/8/4B3/8/8/8/4R1K1 w - - 0 1';
+  const quietDisc = makeCand('g1f2', ['g1f2'], { cp: -180, pvIdx: 1, san: 'Kf2' });
+  const discCheck = makeCand('e5b8', ['e5b8'], { cp: -200, pvIdx: 2, san: 'Bb8+' });
+  const evDisc = evaluateDirtylessCandidate(discFen, discCheck, quietDisc);
+  assert.ok(evDisc.reasons.some((r) => /Abzugsschach/i.test(r)), `Erwartet Abzugsschach, bekam: ${evDisc.reasons}`);
+
+  // Swindle-Pool bei Nachteil (-180 cp): Dirtyless wählt trotzdem das eklige Abzugsschach
+  const swindleRes = selectMoveByMode(
+    discFen,
+    { move: 'g1f2', candidates: [quietDisc, discCheck] },
+    { style: 'dirtyless' }
+  );
+  assert.equal(swindleRes.mode, 'dirtyless');
+  assert.equal(swindleRes.move, 'e5b8');
+
+  // Gewinn-Matt wird niemals weggeworfen
+  const mateCand = makeCand('e5b8', ['e5b8'], { scoreType: 'mate', mateIn: 1, pvIdx: 1, san: 'Bb8+' });
+  const mateRes = selectMoveByMode(discFen, { move: 'e5b8', candidates: [mateCand, quietDisc] }, { style: 'dirtyless' });
+  assert.equal(mateRes.move, 'e5b8');
+});
+
+test('v6.1: Turnier-Engine Schweizer System (keine Doppelpaarungen, Freilos, Farbausgleich & Buchholz/SB)', () => {
+  assert.equal(Object.keys(TOURNAMENT_FORMATS).length, 5);
+  assert.throws(() => createTournament({ format: 'swiss', participants: ['pure', 'dirtyless'] }));
+
+  // 5 Teilnehmer (ungerade -> Freilos in jeder Runde), 3 Runden
+  const tOdd = createTournament({
+    format: 'swiss',
+    participants: ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless'],
+    rounds: 3
+  });
+  const seenPairsOdd = new Set();
+  while (true) {
+    const next = getNextPendingMatch(tOdd);
+    if (!next) break;
+    const key = [next.whiteId, next.blackId].sort().join('|');
+    assert.ok(!seenPairsOdd.has(key), `Doppelte Paarung in Swiss (5): ${key}`);
+    seenPairsOdd.add(key);
+    markMatchRunning(tOdd, next.id);
+    recordTournamentMatchResult(tOdd, next.id, next.slotIndex % 2 === 0 ? '1-0' : '1/2-1/2');
+  }
+  const progOdd = getTournamentProgress(tOdd);
+  assert.equal(progOdd.finished, true);
+  assert.ok(progOdd.champion);
+  for (const id of tOdd.order) {
+    const p = tOdd.players[id];
+    const byeCount = p.results.filter((r) => r.result === 'BYE').length;
+    assert.ok(byeCount <= 1, `${id} bekam mehr als 1 Freilos`);
+    assert.ok(Math.abs(p.whites - p.blacks) <= 2, `Farbunbalance für ${id}: ${p.whites}W/${p.blacks}S`);
+  }
+  const standingsOdd = getTournamentStandings(tOdd);
+  assert.equal(standingsOdd.length, 5);
+  assert.ok(standingsOdd[0].buchholz > 0);
+  assert.ok(standingsOdd[0].sonnebornBerger >= 0);
+
+  // 6 Teilnehmer, 4 Runden -> garantiert keine Rückmatches
+  const tEven = createTournament({
+    format: 'swiss',
+    participants: ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive'],
+    rounds: 4
+  });
+  const seenPairsEven = new Set();
+  while (true) {
+    const next = getNextPendingMatch(tEven);
+    if (!next) break;
+    const key = [next.whiteId, next.blackId].sort().join('|');
+    assert.ok(!seenPairsEven.has(key), `Doppelte Paarung in Swiss (6): ${key}`);
+    seenPairsEven.add(key);
+    recordTournamentMatchResult(tEven, next.id, next.round % 2 === 0 ? '0-1' : '1-0');
+  }
+  assert.equal(getTournamentProgress(tEven).finished, true);
+  assert.equal(seenPairsEven.size, 12);
+});
+
+test('v6.1: Turnier-Engine Round-Robin (Hin/Rück), K.O.-System (Tiebreak & Armageddon), King of the Hill & Gauntlet', () => {
+  // 1. Round-Robin Hin- & Rückrunde (4 Spieler -> 12 Matches)
+  const rr = createTournament({
+    format: 'round_robin',
+    participants: ['pure', 'dirtyless', 'trickieless', 'gambitless'],
+    doubleRound: true
+  });
+  assert.equal(rr.matches.length, 12);
+  let rrCount = 0;
+  while (true) {
+    const m = getNextPendingMatch(rr);
+    if (!m) break;
+    rrCount += 1;
+    recordTournamentMatchResult(rr, m.id, '1-0');
+  }
+  assert.equal(rrCount, 12);
+  assert.equal(getTournamentProgress(rr).finished, true);
+
+  // 2. K.O.-System mit 3 Spielern (Freilos + 2x Remis Tiebreak + Armageddon für Schwarz im Finale)
+  const ko = createTournament({
+    format: 'knockout',
+    participants: ['pure', 'dirtyless', 'trickieless'],
+    maxTiebreaks: 2
+  });
+  const semi = getNextPendingMatch(ko);
+  assert.ok(semi);
+  recordTournamentMatchResult(ko, semi.id, '1-0'); // Halbfinale entschieden
+  const f1 = getNextPendingMatch(ko);
+  assert.equal(f1.roundLabel, 'Finale');
+  recordTournamentMatchResult(ko, f1.id, '1/2-1/2');
+  const tb1 = getNextPendingMatch(ko);
+  assert.equal(tb1.tiebreakAttempt, 1);
+  assert.equal(tb1.whiteId, f1.blackId); // Farbtausch im Tiebreak
+  recordTournamentMatchResult(ko, tb1.id, '1/2-1/2');
+  const tb2 = getNextPendingMatch(ko);
+  assert.equal(tb2.tiebreakAttempt, 2);
+  recordTournamentMatchResult(ko, tb2.id, '1/2-1/2'); // 3. Remis -> Armageddon Schwarz gewinnt
+  assert.equal(getTournamentProgress(ko).finished, true);
+  assert.equal(ko.championId, tb2.blackId);
+  assert.match(tb2.reason, /Armageddon/);
+
+  // 3. King of the Hill (4 Spieler, 6 Duelle)
+  const koth = createTournament({
+    format: 'king_of_the_hill',
+    participants: ['pure', 'dirtyless', 'trickieless', 'gambitless'],
+    rounds: 6
+  });
+  const d1 = getNextPendingMatch(koth);
+  assert.equal(d1.whiteId, 'pure'); // Start-König
+  recordTournamentMatchResult(koth, d1.id, '0-1'); // dirtyless übernimmt Thron!
+  assert.equal(koth.koth.kingId, 'dirtyless');
+  assert.equal(koth.players.dirtyless.reigns, 1);
+  const d2 = getNextPendingMatch(koth);
+  assert.equal(d2.blackId, 'dirtyless'); // König wechselt Farbe
+  recordTournamentMatchResult(koth, d2.id, '1/2-1/2'); // Remis -> König bleibt auf dem Thron!
+  assert.equal(koth.koth.kingId, 'dirtyless');
+  assert.equal(koth.players.dirtyless.streak, 2);
+  while (true) {
+    const m = getNextPendingMatch(koth);
+    if (!m) break;
+    recordTournamentMatchResult(koth, m.id, '1-0');
+  }
+  assert.equal(getTournamentProgress(koth).finished, true);
+  assert.equal(getTournamentProgress(koth).played, 6);
+
+  // 4. Gauntlet (1 vs. Alle, Hin/Rück -> 6 Matches, alle mit dirtyless)
+  const g = createTournament({
+    format: 'gauntlet',
+    participants: ['pure', 'dirtyless', 'trickieless', 'gambitless'],
+    focusId: 'dirtyless',
+    doubleRound: true
+  });
+  assert.equal(g.matches.length, 6);
+  for (const m of g.matches) {
+    assert.ok(m.whiteId === 'dirtyless' || m.blackId === 'dirtyless');
+  }
+  const whitesFocus = g.matches.filter((m) => m.whiteId === 'dirtyless').length;
+  assert.equal(whitesFocus, 3);
+});
+
+test('HTTP-Server v6.1: GET /tournament.js, /api/status (20 playModes), POST /api/move & SSE mit style=dirtyless', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const tRes = await fetch(`${baseUrl}/tournament.js`);
+    assert.equal(tRes.status, 200);
+    assert.match(await tRes.text(), /export function createTournament/);
+
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(status.playModes.length, 20);
+    assert.ok(status.playModes.some((m) => m.id === 'dirtyless'));
+
+    const moveRes = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style: 'dirtyless' })
+    })).json();
+    assert.equal(moveRes.result?.mode, 'dirtyless');
+    assert.ok(moveRes.result?.move);
+
+    const sseText = await (await fetch(
+      `${baseUrl}/api/analyze-stream?fen=${encodeURIComponent(FENS.greekGiftDeclined)}&depth=8&multiPV=4&style=dirtyless`
+    )).text();
+    const done = JSON.parse(sseText.split('event: done\ndata: ')[1].split('\n')[0]);
+    assert.equal(done.result?.mode, 'dirtyless');
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

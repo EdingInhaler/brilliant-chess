@@ -6,7 +6,7 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 14;
+export const SETTINGS_REV = 15;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
@@ -30,6 +30,14 @@ export const PLAY_MODE_META = {
     accent: '#ff4d94',
     limitLabel: '≤ 28 cp',
     description: 'Giftige, hinterhältige Taktik: Königsgabeln, Doppelangriffe, stille Fallen & Only-Move-Druck (Live-Fallen-Probe, ≤ 28 cp).'
+  },
+  dirtyless: {
+    id: 'dirtyless',
+    group: 'reckless',
+    label: 'Dirtyless',
+    accent: '#cddc39',
+    limitLabel: '≤ 55 cp',
+    description: 'Richtig dreckiges Straßen-Schach: Giftköder, Scheinopfer, Fesselungen, Abzugs-/Doppelschachs, Damen-Belästigung & Swindle-Chaos (Stafford, Traxler, Albin, ≤ 55 cp).'
   },
   drawless: {
     id: 'drawless',
@@ -468,6 +476,18 @@ export const state = {
     whiteEngine: '',
     blackEngine: '',
     tournamentQueue: null,
+    inTournament: false,
+    tournament: null,
+    activeMatchId: null,
+    tournamentTab: 'setup',
+    tournamentConfig: {
+      format: 'swiss',
+      rounds: 4,
+      doubleRound: false,
+      focusId: 'dirtyless',
+      kothGames: 8,
+      participants: ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive']
+    },
     abortController: null,
     timerId: null,
     runToken: 0
@@ -516,8 +536,10 @@ export const el = {
   arenaWhiteEngine: document.getElementById('arena-white-engine'),
   arenaBlackEngine: document.getElementById('arena-black-engine'),
   arenaScoreboard: document.getElementById('arena-scoreboard'),
+  arenaTournamentMini: document.getElementById('arena-tournament-mini'),
   btnArenaStart: document.getElementById('btn-arena-start'),
   btnArenaTournament: document.getElementById('btn-arena-tournament'),
+  btnArenaTournamentStandings: document.getElementById('btn-arena-tournament-standings'),
   btnArenaPause: document.getElementById('btn-arena-pause'),
   btnArenaStop: document.getElementById('btn-arena-stop'),
   btnArenaReview: document.getElementById('btn-arena-review'),
@@ -742,6 +764,26 @@ export const el = {
   btnCloseCustomModel: document.getElementById('btn-close-custom-model'),
   customModelForm: document.getElementById('custom-model-form'),
   customModelList: document.getElementById('custom-model-list'),
+  tournamentModal: document.getElementById('tournament-modal'),
+  btnCloseTournament: document.getElementById('btn-close-tournament'),
+  tournamentTabSetup: document.getElementById('tournament-tab-setup'),
+  tournamentTabStandings: document.getElementById('tournament-tab-standings'),
+  tournamentSetupPane: document.getElementById('tournament-setup-pane'),
+  tournamentStandingsPane: document.getElementById('tournament-standings-pane'),
+  tournFormat: document.getElementById('tourn-format'),
+  tournFormatDesc: document.getElementById('tourn-format-desc'),
+  tournOptRoundsWrap: document.getElementById('tourn-opt-rounds-wrap'),
+  tournRounds: document.getElementById('tourn-rounds'),
+  tournOptDoubleWrap: document.getElementById('tourn-opt-double-wrap'),
+  tournDouble: document.getElementById('tourn-double'),
+  tournOptFocusWrap: document.getElementById('tourn-opt-focus-wrap'),
+  tournFocus: document.getElementById('tourn-focus'),
+  tournOptKothWrap: document.getElementById('tourn-opt-koth-wrap'),
+  tournKothGames: document.getElementById('tourn-koth-games'),
+  tournRosterGrid: document.getElementById('tourn-roster-grid'),
+  tournRosterCount: document.getElementById('tourn-roster-count'),
+  btnTournLaunch: document.getElementById('btn-tourn-launch'),
+  tournamentStandingsBody: document.getElementById('tournament-standings-body'),
   btnCoachToPuzzle: document.getElementById('btn-coach-to-puzzle'),
   btnDownloadPgn: document.getElementById('btn-download-pgn'),
   trainerCatBtns: [...document.querySelectorAll('.trainer-cat-btn')],

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v6.0 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v6.1 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -208,7 +208,7 @@
             <span class="section-label">Spiel- &amp; Analyse-Modus</span>
             <div class="inline-actions">
               <button id="btn-open-custom-model" class="btn btn-secondary btn-xs" type="button" title="Eigenes Modell bauen &amp; speichern">🛠 Neu</button>
-              <button id="btn-open-models" class="btn btn-secondary btn-xs" type="button" title="Alle 19 Modelle &amp; Erklärungen anzeigen">ℹ Alle Modelle</button>
+              <button id="btn-open-models" class="btn btn-secondary btn-xs" type="button" title="Alle 20 Modelle &amp; Erklärungen anzeigen">ℹ Alle Modelle</button>
               <span id="mode-limit-chip" class="chip chip-mode-limit">≤ 25 cp</span>
             </div>
           </div>
@@ -220,6 +220,7 @@
           <div id="mode-pills-reckless" class="mode-pills" role="group" aria-label="Reckless-Modelle">
             <button type="button" class="mode-pill" data-style="pure" aria-pressed="false" style="--mode-accent: #ff7a18">Reckless Max</button>
             <button type="button" class="mode-pill" data-style="trickieless" aria-pressed="false" style="--mode-accent: #ff4d94">Trickieless</button>
+            <button type="button" class="mode-pill" data-style="dirtyless" aria-pressed="false" style="--mode-accent: #cddc39">Dirtyless</button>
             <button type="button" class="mode-pill" data-style="drawless" aria-pressed="false" style="--mode-accent: #7c9cb0">Drawless</button>
             <button type="button" class="mode-pill" data-style="endgameless" aria-pressed="false" style="--mode-accent: #4db6ac">Endgameless</button>
             <button type="button" class="mode-pill" data-style="gambitless" aria-pressed="false" style="--mode-accent: #ff9800">Gambitless</button>
@@ -529,7 +530,7 @@
           <div class="panel-head">
             <span class="section-label">⚔️ Modell-Arena</span>
             <div class="inline-actions">
-              <button id="btn-arena-models" class="btn btn-secondary btn-xs" type="button" title="Alle 19 Modelle &amp; Erklärungen anzeigen">ℹ Modelle</button>
+              <button id="btn-arena-models" class="btn btn-secondary btn-xs" type="button" title="Alle 20 Modelle &amp; Erklärungen anzeigen">ℹ Modelle</button>
               <span class="chip">Live Match</span>
             </div>
           </div>
@@ -611,9 +612,11 @@
             </div>
           </div>
           <div id="arena-scoreboard" class="arena-scoreboard mono"></div>
+          <div id="arena-tournament-mini" class="arena-tournament-mini mono" hidden></div>
           <div class="arena-actions-row">
             <button id="btn-arena-start" class="btn btn-accent btn-xs" type="button">▶ Match starten</button>
-            <button id="btn-arena-tournament" class="btn btn-secondary btn-xs" type="button" title="6-Partien Jeder-gegen-Jeden Mini-Turnier">🏆 Mini-Turnier</button>
+            <button id="btn-arena-tournament" class="btn btn-secondary btn-xs" type="button" title="Turnier einrichten: Schweizer System, Jeder gegen Jeden, K.O., King of the Hill &amp; Gauntlet">🏆 Turnier…</button>
+            <button id="btn-arena-tournament-standings" class="btn btn-secondary btn-xs" type="button" hidden title="Live-Tabelle &amp; Paarungen des aktuellen Turniers öffnen">📊 Turnier-Stand</button>
             <button id="btn-arena-pause" class="btn btn-secondary btn-xs" type="button" disabled>⏸ Pause</button>
             <button id="btn-arena-stop" class="btn btn-secondary btn-xs" type="button" disabled>⏹ Stop</button>
             <button id="btn-arena-leaderboard" class="btn btn-secondary btn-xs" type="button">🏆 Tabelle</button>
@@ -859,11 +862,74 @@
     </div>
   </div>
 
-  <!-- Modell-Übersicht Modal (alle 19 Modelle) -->
+  <!-- Turnier-Manager Modal (Schweizer System, Liga, K.O., King of the Hill, Gauntlet) -->
+  <div id="tournament-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="tournament-modal-title">
+    <div class="modal-card modal-card-models">
+      <div class="modal-head">
+        <h2 id="tournament-modal-title">🏆 Turnier-Manager</h2>
+        <button id="btn-close-tournament" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <div class="analyze-subtabs" role="tablist">
+        <button id="tournament-tab-setup" type="button" class="subtab-btn active">Turnier einrichten</button>
+        <button id="tournament-tab-standings" type="button" class="subtab-btn">Live-Tabelle &amp; Paarungen</button>
+      </div>
+      <div id="tournament-setup-pane" class="tourn-pane">
+        <div class="tourn-setup-grid">
+          <div class="tourn-field">
+            <label for="tourn-format" class="muted-meta">Turnier-Modus</label>
+            <select id="tourn-format" class="select-compact">
+              <option value="swiss" selected>🇨🇭 Schweizer System</option>
+              <option value="round_robin">🔄 Jeder gegen Jeden (Liga)</option>
+              <option value="knockout">🥊 K.O.-System (Tiebreaks)</option>
+              <option value="king_of_the_hill">👑 King of the Hill</option>
+              <option value="gauntlet">🎯 Gauntlet (1 vs. Alle)</option>
+            </select>
+          </div>
+          <div id="tourn-opt-rounds-wrap" class="tourn-field">
+            <label for="tourn-rounds" class="muted-meta">Runden (Schweizer)</label>
+            <input id="tourn-rounds" class="text-input mono num-input" type="number" min="1" max="12" value="4" />
+          </div>
+          <div id="tourn-opt-double-wrap" class="tourn-field tourn-field-check" hidden>
+            <label class="hunt-toggle" for="tourn-double">
+              <input id="tourn-double" type="checkbox" />
+              <span>Hin- &amp; Rückrunde (Farbtausch)</span>
+            </label>
+          </div>
+          <div id="tourn-opt-focus-wrap" class="tourn-field" hidden>
+            <label for="tourn-focus" class="muted-meta">Fokus-Modell (1 vs. Alle)</label>
+            <select id="tourn-focus" class="select-compact"></select>
+          </div>
+          <div id="tourn-opt-koth-wrap" class="tourn-field" hidden>
+            <label for="tourn-koth-games" class="muted-meta">Anzahl Duelle</label>
+            <input id="tourn-koth-games" class="text-input mono num-input" type="number" min="3" max="30" value="8" />
+          </div>
+        </div>
+        <p id="tourn-format-desc" class="tourn-format-desc muted-meta">Gleiche Punktzahl trifft aufeinander — keine Rückmatches, fairer Farbausgleich &amp; Buchholz-/Sonneborn-Berger-Feinwertung.</p>
+        <div class="tourn-presets" role="group" aria-label="Schnellauswahl Teilnehmer">
+          <span class="muted-meta">Auswahl:</span>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top6">Top 6 Reckless</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="reckless">Alle Reckless</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="fun">Chaos &amp; Fun</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="all">Alle 20</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="clear">Leeren</button>
+        </div>
+        <div id="tourn-roster-grid" class="tourn-roster-grid"></div>
+        <div class="tourn-footer-row">
+          <span id="tourn-roster-count" class="muted-meta mono">6 ausgewählt · min. 4</span>
+          <button id="btn-tourn-launch" class="btn btn-accent btn-xs" type="button">🏆 Turnier starten</button>
+        </div>
+      </div>
+      <div id="tournament-standings-pane" class="tourn-pane" hidden>
+        <div id="tournament-standings-body" class="tourn-pane"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modell-Übersicht Modal (alle 20 Modelle) -->
   <div id="models-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="models-modal-title">
     <div class="modal-card modal-card-models">
       <div class="modal-head">
-        <h2 id="models-modal-title">Alle 19 Modelle im Überblick</h2>
+        <h2 id="models-modal-title">Alle 20 Modelle im Überblick</h2>
         <button id="btn-close-models" class="btn btn-secondary btn-xs" type="button">Schließen</button>
       </div>
       <div id="models-modal-body" class="models-modal-body"></div>

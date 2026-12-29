@@ -1603,9 +1603,9 @@ export class BrilliantEngine {
           }
         }
 
-        // Stufe 3b: Kurze Fallen-Dichte-Probe für Trickieless (Only-Move-Druck & verlierende Antworten)
+        // Stufe 3b: Kurze Fallen-Dichte-Probe für Trickieless & Dirtyless (Only-Move-Druck & verlierende Antworten)
         if (
-          engineStyle === 'trickieless' &&
+          (engineStyle === 'trickieless' || engineStyle === 'dirtyless') &&
           !pureMode &&
           !skipSetup &&
           !infinite &&
@@ -1619,9 +1619,10 @@ export class BrilliantEngine {
           sorted[0].scoreType === 'cp'
         ) {
           const topCpTrap = sorted[0].cp ?? sorted[0].score ?? 0;
+          const maxTrapLoss = engineStyle === 'dirtyless' ? 55 : 28;
           const trapCandidates = sorted
-            .filter((c) => c.scoreType === 'cp' && (topCpTrap - (c.cp ?? c.score ?? 0)) <= 28)
-            .slice(0, 3);
+            .filter((c) => c.scoreType === 'cp' && (topCpTrap - (c.cp ?? c.score ?? 0)) <= maxTrapLoss)
+            .slice(0, engineStyle === 'dirtyless' ? 4 : 3);
           if (trapCandidates.length >= 2) {
             let trapUpdated = false;
             const trapDepth = Math.min(10, Math.max(6, Math.floor(effDepth * 0.55)));

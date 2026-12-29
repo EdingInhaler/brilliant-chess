@@ -9,8 +9,8 @@ function getBuiltBookIndex() {
   if (builtIndex) return builtIndex;
   const idx = new Map();
   const allLines = [
-    ...OPENING_BOOK.map((e) => ({ ...e, sharp: Boolean(e.sharp), weight: e.weight || 4 })),
-    ...SHARP_BOOK_LINES.map((e) => ({ ...e, sharp: true, weight: e.weight || 10 }))
+    ...OPENING_BOOK.map((e) => ({ ...e, sharp: Boolean(e.sharp), dirty: Boolean(e.dirty), weight: e.weight || 4 })),
+    ...SHARP_BOOK_LINES.map((e) => ({ ...e, sharp: true, dirty: Boolean(e.dirty), weight: e.weight || 10 }))
   ];
 
   for (const entry of allLines) {
@@ -35,6 +35,7 @@ function getBuiltBookIndex() {
       if (prev) {
         prev.weight = Math.max(prev.weight, entry.weight);
         prev.sharp = prev.sharp || entry.sharp;
+        prev.dirty = prev.dirty || entry.dirty;
       } else {
         list.set(uci, {
           move: uci,
@@ -44,6 +45,7 @@ function getBuiltBookIndex() {
           promotion: moved.promotion || null,
           weight: entry.weight,
           sharp: entry.sharp,
+          dirty: entry.dirty,
           openingName: entry.name,
           eco: entry.eco
         });
@@ -54,8 +56,8 @@ function getBuiltBookIndex() {
   return idx;
 }
 
-const DUBIOUS_GAMBIT_ECOS = new Set(['C33', 'C21', 'A52', 'B21']);
-const WILD_ECOS = new Set(['C33', 'C21', 'A52', 'B21', 'C51', 'C57', 'D44']);
+const DUBIOUS_GAMBIT_ECOS = new Set(['C33', 'C21', 'A52', 'B21', 'D08', 'C40']);
+const WILD_ECOS = new Set(['C33', 'C21', 'A52', 'B21', 'C51', 'C57', 'D44', 'D08', 'C40']);
 const ATTACK_ECOS = new Set(['B76', 'B89', 'B90', 'B96', 'C51', 'C57', 'C18', 'C13', 'E76', 'E97', 'D44']);
 
 function computeStyleBookWeight(e, style) {
@@ -63,15 +65,19 @@ function computeStyleBookWeight(e, style) {
   if (style === 'trickieless') {
     if (e.sharp) w *= 3.5;
     if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.4);
+  } else if (style === 'dirtyless') {
+    if (e.dirty) w *= 6;
+    else if (DUBIOUS_GAMBIT_ECOS.has(e.eco) || WILD_ECOS.has(e.eco)) w *= 4.5;
+    else if (e.sharp) w *= 2.8;
   } else if (style === 'gambitless') {
     if (DUBIOUS_GAMBIT_ECOS.has(e.eco) || WILD_ECOS.has(e.eco)) w *= 5;
     else if (e.sharp) w *= 3;
   } else if (style === 'drawless') {
-    if (DUBIOUS_GAMBIT_ECOS.has(e.eco) || WILD_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+    if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco) || WILD_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
     else if (e.sharp) w = Math.max(1, Math.round(w * 0.5));
     else w = Math.round(w * 2.0);
   } else if (style === 'endgameless' || style === 'fortressless') {
-    if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+    if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
     else if (e.sharp) w = Math.max(1, Math.round(w * 0.65));
     else w = Math.round(w * 1.6);
   } else if (style === 'checkless') {
@@ -98,7 +104,7 @@ function computeStyleBookWeight(e, style) {
   } else if (style === 'brilliant' || style === 'tal' || style === 'trap') {
     if (e.sharp) w *= 3;
   } else if (style === 'gm' || style === 'precise') {
-    if (DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
+    if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.15));
     else if (e.sharp) w = Math.max(1, Math.round(w * 0.6));
     else w = Math.round(w * 1.4);
   }

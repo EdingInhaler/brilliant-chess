@@ -65,9 +65,11 @@ import {
   updateStatusPill
 } from './js/panels.js';
 import {
+  closeTournamentModal,
   initArena,
   populateArenaEngineSelects,
   populateArenaModelSelects,
+  refreshTournamentRoster,
   renderArenaPanel,
   stopArena
 } from './js/arena.js';
@@ -2136,6 +2138,7 @@ function renderCustomModelPillsAndList() {
         }
         renderCustomModelPillsAndList();
         populateArenaModelSelects();
+        refreshTournamentRoster();
         renderModePicker();
       });
       row.append(meta, bDel);
@@ -2190,6 +2193,7 @@ if (el.customModelForm) {
     if (nameEl) nameEl.value = '';
     renderCustomModelPillsAndList();
     populateArenaModelSelects();
+    refreshTournamentRoster();
     renderModePicker();
     closeCustomModelModal();
     showToast(`Eigenes Modell „${prof.name}“ gespeichert!`);
@@ -2206,6 +2210,7 @@ initShortcuts({
   closeModelsModal,
   closeArchiveModal,
   closeCustomModelModal,
+  closeTournamentModal,
   clearSelection,
   renderBoard
 });

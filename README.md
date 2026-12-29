@@ -1,6 +1,6 @@
-# Brilliant Chess v6.0
+# Brilliant Chess v6.1
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **Arena 2.0 (Serien, Mini-Turnier, Startpakete, Anti-Remis & Engine-vs-Engine)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Endspiel-/Eröffnungs-Drills**, **Review → Puzzle**, **kommentiertem PGN-Export**, **Spielende-Overlay**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **20 eingebauten Modellen inkl. `Dirtyless` (dreckiges Straßen-Schach)**, **Turnier-Manager (Schweizer System, Jeder gegen Jeden, K.O., King of the Hill & Gauntlet)**, **Arena 2.0**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,16 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v6.1 (Dirtyless & Turnier-Manager)
+
+- **Neues Modell `Dirtyless` (`dirty`, `dreckig`, `fies`, `toxic`, `swindle`, `rat`, `≤ 55 cp`):** Richtig dreckiges Straßen-Schach mit Giftködern, Scheinopfern, Fesselungen/Spießen, Abzugs- & Doppelschachs, Damen-Belästigung, Unterverwandlung, Flanken-Vorstößen, Live-Fallen-Probe (`trapProbe`) und **Swindle-Pool** bei Nachteil (`-90` bis `-400 cp`). Inkl. 4 Gift-Eröffnungen im Buch (*Stafford-Gambit*, *Traxler-Gegenangriff*, *Albin-Gegengambit*, *Elefanten-Gambit*).
+- **Turnier-Engine & Manager (`engine/tournament.js`, `#tournament-modal`):** 5 vollwertige Turnier-Modi direkt in der Arena mit freier Teilnehmer-Auswahl (alle 20 eingebauten + eigene Custom-Modelle), Live-Tabelle und Paarungsübersicht:
+  1. **🇨🇭 Schweizer System:** Gleiche Punktzahl gegeneinander, keine Rückmatches (Backtracking-Paarung), Farbausgleich, Freilos bei ungerader Anzahl sowie **Buchholz**- & **Sonneborn-Berger**-Feinwertung.
+  2. **🔄 Jeder gegen Jeden (Liga):** Berger-Kreisverfahren, optional mit Hin- und Rückrunde.
+  3. **🥊 K.O.-System:** Ausscheidungsbaum mit Freilosen, Tiebreak-Rematches bei Remis (Farbtausch) und Armageddon-Entscheidung für Schwarz.
+  4. **👑 King of the Hill:** Der König bleibt bei Sieg oder Remis auf dem Thron — mit Live-Thronserie & Rekordserie.
+  5. **🎯 Gauntlet (1 vs. Alle):** Ein gewähltes Fokus-Modell tritt gegen alle anderen Teilnehmer an.
 
 ## Features in v6.0 (Komplett-Ausbau)
 

@@ -114,21 +114,21 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="brand"><span class="badge">!!</span> Brilliant Chess v6.0</div>
+      <div class="brand"><span class="badge">!!</span> Brilliant Chess v6.1</div>
       <a class="btn" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">GitHub Repo →</a>
     </header>
 
     <section class="hero">
-      <h1>Das lokale Schachstudio mit <span>19+ Reckless-Modellen</span></h1>
-      <p>Spiele, analysiere und lasse KI-Persönlichkeiten von <strong>Reckless Max (0 cp)</strong> bis <strong>Loseless (Worstfish)</strong> in der Arena 2.0 gegeneinander antreten — lokal auf deinem PC mit voller Hardware-Power.</p>
+      <h1>Das lokale Schachstudio mit <span>20+ Reckless-Modellen</span></h1>
+      <p>Spiele, analysiere und lasse KI-Persönlichkeiten von <strong>Reckless Max (0 cp)</strong> über <strong>Dirtyless (Gift &amp; Chaos)</strong> bis <strong>Loseless (Worstfish)</strong> in der Arena 2.0 &amp; 5 Turnier-Modi gegeneinander antreten — lokal auf deinem PC mit voller Hardware-Power.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">Kostenlos auf GitHub holen</a>
-        <a class="btn" href="#modelle">Alle 19 Modelle ansehen</a>
+        <a class="btn" href="#modelle">Alle 20 Modelle ansehen</a>
       </div>
     </section>
 
     <section class="features">
-      <div class="card"><h3>⚔️ Arena 2.0 &amp; Mini-Turniere</h3><p>Mehrpartien-Serien mit Farbtausch, 6-Partien Round-Robin-Turnier, scharfe Gambit-Startpakete, Anti-Remis, Elo-Leaderboard &amp; Engine-vs-Engine (z. B. Reckless vs. Stockfish).</p></div>
+      <div class="card"><h3>⚔️ Arena 2.0 &amp; 5 Turnier-Modi</h3><p>Schweizer System (Buchholz &amp; SB), Jeder gegen Jeden, K.O. mit Tiebreaks &amp; Armageddon, King of the Hill, Gauntlet, Anti-Remis, Elo-Leaderboard &amp; Engine-vs-Engine.</p></div>
       <div class="card"><h3>🛠 Custom-Modell-Builder</h3><p>Erstelle eigene Modelle mit Reglern für Opfer-Lust, Schach-Jagd, Königsmarsch, Bauernsturm, Abtausch-Vermeidung &amp; Königssicherheit.</p></div>
       <div class="card"><h3>📊 Game Review (Chess.com-Style)</h3><p>10 Zugkategorien, Genauigkeit, Rating-Schätzung, parallele Multi-Worker-Auswertung, interaktiver Coach &amp; 1-Klick-Export als Puzzle.</p></div>
       <div class="card"><h3>🎲 Chess960 &amp; Drills</h3><p>Vollständiger Scharnagl-Chess960-Generator (0–959), 16 Brillant-Puzzles, 6 Endspiel-Drills gegen Reckless Max &amp; 6 Eröffnungs-Drills.</p></div>
@@ -137,10 +137,10 @@
     </section>
 
     <section id="modelle">
-      <h2 class="section-title">Alle 19 eingebauten Modelle</h2>
+      <h2 class="section-title">Alle 20 eingebauten Modelle</h2>
       <div class="filters" role="group" aria-label="Modelle filtern">
-        <button class="filter-btn active" data-filter="all">Alle (19)</button>
-        <button class="filter-btn" data-filter="reckless">Reckless-Modelle (9)</button>
+        <button class="filter-btn active" data-filter="all">Alle (20)</button>
+        <button class="filter-btn" data-filter="reckless">Reckless-Modelle (10)</button>
         <button class="filter-btn" data-filter="fun">Fun &amp; Anti (3)</button>
         <button class="filter-btn" data-filter="classic">Klassisch (7)</button>
       </div>
@@ -159,7 +159,7 @@
     </section>
 
     <footer>
-      Brilliant Chess v6.0 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
+      Brilliant Chess v6.1 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
     </footer>
   </div>
 
@@ -167,6 +167,7 @@
     const MODELS = [
       ['reckless', 'Reckless Max', '0 cp · Raw', '#ff7a18', '100% der objektiv stärkste Zug (MultiPV 1, volle Hardware).'],
       ['reckless', 'Trickieless', '≤ 28 cp', '#ff4d94', 'Königsgabeln, Doppelangriffe, Fallen & Only-Move-Druck.'],
+      ['reckless', 'Dirtyless', '≤ 55 cp', '#cddc39', 'Dreckiges Straßen-Schach: Giftköder, Scheinopfer, Fesselungen, Abzugsschachs & Swindle-Chaos.'],
       ['reckless', 'Drawless', 'Ziel 0.00', '#7c9cb0', 'Hält aktiv 0.00, Zugwiederholungen & tote Endspiele.'],
       ['reckless', 'Endgameless', '≤ 15 cp', '#4db6ac', 'Damentausch, Freibauern & Königszentralisierung.'],
       ['reckless', 'Gambitless', '≤ 35 cp', '#ff9800', 'Aktive Bauern- & Figurenopfer, Tempo-Druck & Initiative.'],

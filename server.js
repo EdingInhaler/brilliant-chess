@@ -33,6 +33,7 @@ const CHESS_JS_ESM = path.join(__dirname, 'node_modules', 'chess.js', 'dist', 'e
 const OPENINGS_JS = path.join(__dirname, 'openings.js');
 const PUZZLES_JS = path.join(__dirname, 'puzzles.js');
 const CHESS960_JS = path.join(__dirname, 'engine', 'chess960.js');
+const TOURNAMENT_JS = path.join(__dirname, 'engine', 'tournament.js');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -322,7 +323,7 @@ export function createAppServer(options = {}) {
         searchOpts.architectMode = true;
         searchOpts.brilliantHunt = true;
         searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
-      } else if (normStyle === 'crazy' || normStyle === 'trickieless' || normStyle === 'gambitless') {
+      } else if (normStyle === 'crazy' || normStyle === 'trickieless' || normStyle === 'dirtyless' || normStyle === 'gambitless') {
         searchOpts.brilliantHunt = true;
         searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
       } else if (normStyle === 'aggressive' || normStyle === 'brilliant' || normStyle === 'trap') {
@@ -490,9 +491,9 @@ export function createAppServer(options = {}) {
         searchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 8000);
         searchOpts.fastForcedMove = true;
         searchOpts.smartStop = !searchOpts.movetime;
-        if (searchOpts.architectMode || style === 'crazy' || style === 'trickieless' || style === 'gambitless') {
+        if (searchOpts.architectMode || style === 'crazy' || style === 'trickieless' || style === 'dirtyless' || style === 'gambitless') {
           searchOpts.brilliantHunt = true;
-          searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, style === 'dirtyless' ? 10 : 8);
         } else if (style === 'drawless') {
           searchOpts.brilliantHunt = false;
           searchOpts.sacrificeProbe = false;
@@ -585,7 +586,7 @@ export function createAppServer(options = {}) {
               : null;
             eng.prefetchPosition(pChess.fen(), {
               depth: Math.min(searchOpts.depth, isPureMove ? 22 : 18),
-              multiPV: isPureMove ? 1 : ((searchOpts.architectMode || ['crazy', 'trickieless', 'drawless', 'gambitless'].includes(style)) ? Math.max(searchOpts.multiPV, 8) : Math.min(searchOpts.multiPV, 6)),
+              multiPV: isPureMove ? 1 : ((searchOpts.architectMode || ['crazy', 'trickieless', 'dirtyless', 'drawless', 'gambitless'].includes(style)) ? Math.max(searchOpts.multiPV, style === 'dirtyless' ? 10 : 8) : Math.min(searchOpts.multiPV, 6)),
               brilliantHunt: searchOpts.brilliantHunt,
               brilliantToleranceCp: searchOpts.brilliantToleranceCp,
               architectMode: searchOpts.architectMode,
@@ -708,7 +709,7 @@ export function createAppServer(options = {}) {
               const nextMoves = Array.isArray(searchOpts.uciMoves) ? [...searchOpts.uciMoves, mv] : null;
               eng.prefetchPosition(pChess.fen(), {
                 depth: Math.min(searchOpts.depth, searchOpts.pureMode ? 22 : 18),
-                multiPV: searchOpts.pureMode ? 1 : ((searchOpts.architectMode || ['crazy', 'trickieless', 'drawless', 'gambitless'].includes(searchOpts.style)) ? Math.max(searchOpts.multiPV, 8) : Math.min(searchOpts.multiPV, 6)),
+                multiPV: searchOpts.pureMode ? 1 : ((searchOpts.architectMode || ['crazy', 'trickieless', 'dirtyless', 'drawless', 'gambitless'].includes(searchOpts.style)) ? Math.max(searchOpts.multiPV, searchOpts.style === 'dirtyless' ? 10 : 8) : Math.min(searchOpts.multiPV, 6)),
                 brilliantHunt: searchOpts.brilliantHunt,
                 brilliantToleranceCp: searchOpts.brilliantToleranceCp,
                 architectMode: searchOpts.architectMode,
@@ -1221,6 +1222,9 @@ export function createAppServer(options = {}) {
     if (pathname === '/chess960.js') {
       return serveFile(req, res, CHESS960_JS);
     }
+    if (pathname === '/tournament.js') {
+      return serveFile(req, res, TOURNAMENT_JS);
+    }
 
     const safePath = pathname === '/' ? '/index.html' : pathname;
     const resolved = path.normalize(path.join(PUBLIC_DIR, safePath));
@@ -1258,7 +1262,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v6.0 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v6.1 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

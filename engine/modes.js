@@ -17,6 +17,7 @@ import {
   buildRecentFenCounts,
   evaluateChecklessCandidate,
   evaluateCustomCandidate,
+  evaluateDirtylessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -32,6 +33,7 @@ export {
   buildRecentFenCounts,
   evaluateChecklessCandidate,
   evaluateCustomCandidate,
+  evaluateDirtylessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -80,6 +82,24 @@ export const PLAY_MODES = {
     brilliantHunt: true,
     architectMode: false,
     description: 'Giftige, hinterhältige Taktik-Züge, Doppelangriffe & versteckte Fallen (≤ 28 cp).'
+  },
+  dirtyless: {
+    id: 'dirtyless',
+    group: 'reckless',
+    label: 'Dirtyless',
+    shortLabel: 'Dirtyless',
+    badge: '☠️ Dirtyless',
+    accent: '#cddc39',
+    limitLabel: '≤ 55 cp',
+    maxLossCp: 55,
+    maxWinDropPct: 5.5,
+    minEvalCp: -90,
+    minMultiPV: 10,
+    sacrificeProbe: true,
+    brilliantLookahead: true,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Richtig dreckiges Straßen-Schach: Giftköder, Scheinopfer, Fesselungen, Abzugsschachs, Damen-Belästigung & Swindle-Chaos (≤ 55 cp).'
   },
   drawless: {
     id: 'drawless',
@@ -397,6 +417,7 @@ export function normalizeModeId(raw) {
   if (lower === 'chaos') return 'crazy';
   if (lower === 'reckless' || lower === 'max' || lower === 'raw') return 'pure';
   if (lower === 'tricky' || lower === 'trickyless') return 'trickieless';
+  if (['dirty', 'dirtyless', 'dreckig', 'fies', 'toxic', 'nasty', 'swindle', 'filthy', 'rat', 'rattig'].includes(lower)) return 'dirtyless';
   if (lower === 'equal' || lower === 'equalless' || lower === 'balance') return 'drawless';
   if (lower === 'grind' || lower === 'endgame' || lower === 'karpov') return 'endgameless';
   if (lower === 'gambit' || lower === 'sacless' || lower === 'romantic') return 'gambitless';
@@ -1142,6 +1163,62 @@ export function selectMoveByMode(
         modeReasons: picked.eval.reasons
       }
     );
+  }
+
+  if (normStyle === 'dirtyless') {
+    // Kein Gewinn-Matt wegwerfen
+    if (best.scoreType === 'mate' && best.mateIn > 0) {
+      return withAntiDrawTag(buildModeResult(
+        result,
+        best,
+        cfg,
+        'Dirtyless (0 cp): Setzt gnadenlos Matt!',
+        { isBrilliantSetup: false, modeReasons: ['Matt-Vollstreckung'] }
+      ));
+    }
+    let pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 75
+    });
+    // Swindle-Pool bei Nachteil (-90 bis -400 cp): trotzdem eklige Fallen & Chaos suchen
+    if (best.scoreType === 'cp') {
+      const bestCp = best.cp ?? best.score ?? 0;
+      if (bestCp < -90 && bestCp > -400 && pool.length <= 1) {
+        const swindlePool = candidates.filter((c) => {
+          if (c.scoreType === 'mate' && c.mateIn < 0) return false;
+          if (c.scoreType !== 'cp') return false;
+          const cCp = c.cp ?? c.score ?? 0;
+          return (bestCp - cCp) <= 55;
+        });
+        if (swindlePool.length > 1) pool = swindlePool;
+      }
+    }
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateDirtylessCandidate(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 8
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
+    return withAntiDrawTag(buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Dirtyless (${lossTag}): ${topReasons || 'Dreckiges Chaos'}`,
+      {
+        isBrilliantSetup: isSetup,
+        setupReasons: isSetup ? picked.eval.reasons : [],
+        modeReasons: picked.eval.reasons
+      }
+    ));
   }
 
   if (normStyle === 'drawless') {
