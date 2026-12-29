@@ -648,7 +648,7 @@ async function startTournamentMatch(match, token, { isTiebreak = false } = {}) {
   a.baseBlackModel = match.blackId;
   a.adjudicationStreak = { side: null, plies: 0 };
   const pack = isTiebreak
-    ? 'extreme_chaos'
+    ? 'tcec_battle'
     : (a.startPack === 'current' ? 'tcec_battle' : a.startPack);
   const start = pickArenaStartPosition(pack, a.seriesPlayed);
   a.currentStartName = start.name;
@@ -793,7 +793,7 @@ async function stepArenaMove(token) {
         baseFen: state.baseFen,
         uciMoves,
         depth: a.depth,
-        multiPV: apiStyle === 'pure' ? ((effContempt > 0 || a.antiDraw) ? 6 : 1) : (apiStyle === 'loseless' ? 20 : (apiStyle === 'dirtyless' ? 10 : 8)),
+        multiPV: apiStyle === 'pure' ? ((a.antiDraw || effContempt >= 2) ? 2 : 1) : (apiStyle === 'loseless' ? 20 : (apiStyle === 'dirtyless' ? 10 : 8)),
         style: apiStyle,
         pureMode: apiStyle === 'pure',
         ...(activeMeta.isCustom ? { customProfile: activeMeta.profile } : {}),
@@ -1233,7 +1233,7 @@ function assignMatchToSlot(slot, match, { isTiebreak = false } = {}) {
   const a = state.arena;
   markMatchRunning(a.tournament, match.id);
   const pack = isTiebreak
-    ? 'extreme_chaos'
+    ? 'tcec_battle'
     : (a.startPack === 'current' ? 'tcec_battle' : a.startPack);
   const start = pickArenaStartPosition(pack, (a.seriesPlayed || 0) + slot.slotIndex);
   slot.matchId = match.id;
@@ -1410,7 +1410,7 @@ async function stepSlotMove(slot, token) {
         baseFen: slot.baseFen,
         uciMoves,
         depth: a.depth,
-        multiPV: apiStyle === 'pure' ? ((effContempt > 0 || a.antiDraw) ? 6 : 1) : (apiStyle === 'loseless' ? 20 : (apiStyle === 'dirtyless' ? 10 : 8)),
+        multiPV: apiStyle === 'pure' ? ((a.antiDraw || effContempt >= 2) ? 2 : 1) : (apiStyle === 'loseless' ? 20 : (apiStyle === 'dirtyless' ? 10 : 8)),
         style: apiStyle,
         pureMode: apiStyle === 'pure',
         ...(activeMeta.isCustom ? { customProfile: activeMeta.profile } : {}),

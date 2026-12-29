@@ -3471,8 +3471,8 @@ test('HTTP-Server v6.2: POST /api/classify-move (Buchzug, Brillant-Opfer, Cache,
   }
 });
 
-test('v6.3: Kampf-Contempt (contemptLevel=1/2) & PV-Anti-Remis meiden Damentausch, tote Endspiele & PV-Wiederholungen', () => {
-  // 1. PV-Wiederholungs-Erkennung: erster Zug (d2d4) ist neu, aber PV führt zurück in Startstellung
+test('v6.3: Kampf-Contempt (contemptLevel=1/2) & PV-Anti-Remis schützen Reckless Max und kämpfen in Remis-Zonen', () => {
+  // 1. PV-Wiederholungs-Erkennung für pure innerhalb <= 15 cp funktioniert weiter
   const pvRepeatHist = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
   const candsPv = [
     makeCand('g1f3', ['g1f3', 'g8f6', 'f3g1', 'f6g8'], { cp: 15, pvIdx: 1, san: 'Nf3' }),
@@ -3486,28 +3486,54 @@ test('v6.3: Kampf-Contempt (contemptLevel=1/2) & PV-Anti-Remis meiden Damentausc
   assert.equal(pvAvoided.move, 'e2e4');
   assert.ok(pvAvoided.modeReasons.includes('Anti-Remis'));
 
-  // 2. Damentausch-Vermeidung in der Remis-Zone (auch für pure innerhalb 28 cp!)
+  // 2. pure verweigert KEIN Dauerschach/Remis in schlechterer Stellung (-80 cp vs -180 cp)
+  const losingPv = [
+    makeCand('g1f3', ['g1f3', 'g8f6', 'f3g1', 'f6g8'], { cp: -80, pvIdx: 1, san: 'Nf3' }),
+    makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3', 'b8c6'], { cp: -180, pvIdx: 2, san: 'e4' })
+  ];
+  const keepDraw = selectMoveByMode(
+    FENS.startpos,
+    { move: 'g1f3', candidates: losingPv },
+    { style: 'pure', baseFen: FENS.startpos, uciMoves: pvRepeatHist, avoidRepetition: true, contemptLevel: 2 }
+  );
+  assert.equal(keepDraw.move, 'g1f3');
+
+  // 3. Bei contemptLevel=1 (Kampf) bleibt pure objektiv auf #1 (0 cp Verlust), aggressive kämpft
   const qtFen = '4k3/8/4p3/3q4/3Q4/8/4P3/4K3 w - - 0 1';
   const qtTrade = makeCand('d4d5', ['d4d5', 'e6d5'], { cp: 10, pvIdx: 1, san: 'Qxd5' });
   const qtKeep = makeCand('d4a4', ['d4a4'], { cp: -5, pvIdx: 2, san: 'Qa4+' });
-  const fought = selectMoveByMode(
+  const pureLevel1 = selectMoveByMode(
     qtFen,
     { move: 'd4d5', candidates: [qtTrade, qtKeep] },
     { style: 'pure', contemptLevel: 1, rng: () => 0.5 }
   );
-  assert.equal(fought.move, 'd4a4');
-  assert.ok(fought.modeReasons.includes('Kampf-Contempt'));
+  assert.equal(pureLevel1.move, 'd4d5');
 
-  // 3. Blutbad-Modus (contemptLevel=2) taggt entsprechend
-  const blood = selectMoveByMode(
+  const aggLevel1 = selectMoveByMode(
+    qtFen,
+    { move: 'd4d5', candidates: [qtTrade, qtKeep] },
+    { style: 'aggressive', contemptLevel: 1, rng: () => 0.5 }
+  );
+  assert.equal(aggLevel1.move, 'd4a4');
+  assert.ok(aggLevel1.modeReasons.includes('Kampf-Contempt'));
+
+  // 4. Blutbad-Modus (contemptLevel=2): pure weicht NUR innerhalb <= 12 cp ohne Zufall ab
+  const pureBloodTight = selectMoveByMode(
+    qtFen,
+    { move: 'd4d5', candidates: [makeCand('d4d5', ['d4d5', 'e6d5'], { cp: 5, pvIdx: 1, san: 'Qxd5' }), qtKeep] },
+    { style: 'pure', contemptLevel: 2, rng: () => 0.99 }
+  );
+  assert.equal(pureBloodTight.move, 'd4a4');
+  assert.ok(pureBloodTight.modeReasons.includes('Blutbad-Modus'));
+
+  const pureBloodReject = selectMoveByMode(
     qtFen,
     { move: 'd4d5', candidates: [qtTrade, qtKeep] },
     { style: 'pure', contemptLevel: 2, rng: () => 0.5 }
   );
-  assert.equal(blood.move, 'd4a4');
-  assert.ok(blood.modeReasons.includes('Blutbad-Modus'));
+  assert.equal(pureBloodReject.move, 'd4d5');
 
-  // 4. Drawless ignoriert Kampf-Contempt weiterhin (bevorzugt 0.00 Damentausch gegenüber -15 cp Schach)
+  // 5. Drawless ignoriert Kampf-Contempt weiterhin (bevorzugt 0.00 Damentausch gegenüber -15 cp Schach)
   const qtDrawTrade = makeCand('d4d5', ['d4d5', 'e6d5'], { cp: 0, pvIdx: 1, san: 'Qxd5' });
   const qtDrawKeep = makeCand('d4a4', ['d4a4'], { cp: -15, pvIdx: 2, san: 'Qa4+' });
   const drawRes = selectMoveByMode(
@@ -3518,7 +3544,7 @@ test('v6.3: Kampf-Contempt (contemptLevel=1/2) & PV-Anti-Remis meiden Damentausc
   assert.equal(drawRes.move, 'd4d5');
 });
 
-test('HTTP-Server v6.3: POST /api/move mit contemptLevel=2 & pureMode MultiPV-Ausweichen', async () => {
+test('HTTP-Server v6.3: POST /api/move mit Reckless Max MultiPV 1/2 & +2 Tiefen-Bonus', async () => {
   const app = createAppServer({
     enginePath: process.execPath,
     engineArgs: [MOCK_UCI],
@@ -3529,13 +3555,13 @@ test('HTTP-Server v6.3: POST /api/move mit contemptLevel=2 & pureMode MultiPV-Au
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
-    const res = await (await fetch(`${baseUrl}/api/move`, {
+    const res2 = await (await fetch(`${baseUrl}/api/move`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         fen: FENS.startpos,
         depth: 8,
-        multiPV: 1,
+        multiPV: 6,
         style: 'pure',
         pureMode: true,
         avoidRepetition: true,
@@ -3543,9 +3569,29 @@ test('HTTP-Server v6.3: POST /api/move mit contemptLevel=2 & pureMode MultiPV-Au
         useOpeningBook: false
       })
     })).json();
-    assert.ok(res.result?.move);
-    assert.equal(res.result?.mode, 'pure');
-    assert.ok(res.result?.candidates?.length >= 2);
+    assert.ok(res2.result?.move);
+    assert.equal(res2.result?.mode, 'pure');
+    assert.equal(res2.result?.candidates?.length, 2);
+    assert.ok(res2.result?.depth >= 10, `Erwartet depth >= 10, erhalten ${res2.result?.depth}`);
+
+    const res1 = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen: FENS.startpos,
+        depth: 8,
+        multiPV: 6,
+        style: 'pure',
+        pureMode: true,
+        avoidRepetition: false,
+        contemptLevel: 1,
+        useOpeningBook: false
+      })
+    })).json();
+    assert.ok(res1.result?.move);
+    assert.equal(res1.result?.mode, 'pure');
+    assert.equal(res1.result?.candidates?.length, 1);
+    assert.ok(res1.result?.depth >= 10, `Erwartet depth >= 10, erhalten ${res1.result?.depth}`);
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

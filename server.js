@@ -695,7 +695,10 @@ export function createAppServer(options = {}) {
       if (isPureMove) {
         searchOpts.pureMode = true;
         searchOpts.style = 'pure';
-        searchOpts.multiPV = (searchOpts.avoidRepetition || (searchOpts.contemptLevel || 0) > 0) ? 6 : 1;
+        searchOpts.multiPV = (searchOpts.avoidRepetition || (searchOpts.contemptLevel || 0) >= 2) ? 2 : 1;
+        if (!searchOpts.movetime) {
+          searchOpts.depth = Math.min(40, searchOpts.depth + 2);
+        }
         searchOpts.deepVerify = false;
         searchOpts.smartStop = false;
         searchOpts.fastForcedMove = false;

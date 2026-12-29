@@ -1018,21 +1018,28 @@ function isOppositeBishopsLocal(chess) {
   return other === 0 && bishops.w.length === 1 && bishops.b.length === 1 && bishops.w[0] !== bishops.b[0];
 }
 
-function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, maxLossCp = 45, contemptLevel = 0 } = {}) {
+function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, maxLossCp = 45, contemptLevel = 0, isPure = false } = {}) {
   if (!Array.isArray(candidates) || candidates.length < 2) return { candidates, avoided: false };
   const recentFens = buildRecentFenCounts(baseFen, uciMoves);
   if (recentFens.size === 0) return { candidates, avoided: false };
   const best = candidates[0];
-  if (!best || best.scoreType === 'mate' || (best.cp ?? best.score ?? 0) < (contemptLevel >= 2 ? -200 : contemptLevel >= 1 ? -120 : -60)) {
+  const minBestCp = isPure
+    ? -15
+    : (contemptLevel >= 2 ? -150 : contemptLevel >= 1 ? -75 : -60);
+  if (!best || best.scoreType === 'mate' || (best.cp ?? best.score ?? 0) < minBestCp) {
     return { candidates, avoided: false };
   }
   const bestCp = best.cp ?? best.score ?? 0;
-  const escapeLoss = contemptLevel >= 2
-    ? Math.max(200, maxLossCp + 120)
-    : contemptLevel >= 1
-      ? Math.max(110, maxLossCp + 50)
-      : Math.max(45, maxLossCp);
-  const minFloor = contemptLevel >= 2 ? -240 : contemptLevel >= 1 ? -130 : -45;
+  const escapeLoss = isPure
+    ? (contemptLevel >= 2 ? 25 : 15)
+    : (contemptLevel >= 2
+        ? Math.max(150, maxLossCp + 80)
+        : contemptLevel >= 1
+          ? Math.max(70, maxLossCp + 25)
+          : Math.max(45, maxLossCp));
+  const minFloor = isPure
+    ? (contemptLevel >= 2 ? -35 : -20)
+    : (contemptLevel >= 2 ? -160 : contemptLevel >= 1 ? -80 : -45);
   const pvDepth = contemptLevel >= 1 ? 4 : 1;
 
   const repeats = new Set();
@@ -1095,18 +1102,21 @@ function applyContemptFightingOrder(fen, candidates, { contemptLevel = 0, normSt
   if (normStyle === 'drawless' || normStyle === 'loseless') {
     return { candidates, contemptPicked: false, reasonTag: null };
   }
+  if (normStyle === 'pure' && contemptLevel < 2) {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
   const best = candidates[0];
   if (!best || best.scoreType !== 'cp') {
     return { candidates, contemptPicked: false, reasonTag: null };
   }
   const bestCp = best.cp ?? best.score ?? 0;
-  const drawZone = contemptLevel >= 2 ? 120 : 65;
+  const drawZone = normStyle === 'pure' ? 35 : (contemptLevel >= 2 ? 120 : 65);
   if (Math.abs(bestCp) > drawZone) {
     return { candidates, contemptPicked: false, reasonTag: null };
   }
 
   const windowCp = normStyle === 'pure'
-    ? (contemptLevel >= 2 ? 65 : 28)
+    ? 12
     : (contemptLevel >= 2 ? Math.max(115, (cfg.maxLossCp ?? 45) + 65) : Math.max(55, (cfg.maxLossCp ?? 35) + 25));
   const pool = candidates.filter((c) => {
     if (c.scoreType === 'mate' && c.mateIn < 0) return false;
@@ -1164,7 +1174,7 @@ function applyContemptFightingOrder(fen, candidates, { contemptLevel = 0, normSt
         }
       }
     } catch { /* ignore */ }
-    score += (rng() - 0.5) * (contemptLevel * 8);
+    score += normStyle === 'pure' ? 0 : (rng() - 0.5) * (contemptLevel * 8);
     score -= evalLossCp * lossWeight;
     return { cand, score };
   });
@@ -1220,7 +1230,8 @@ export function selectMoveByMode(
       baseFen,
       uciMoves,
       maxLossCp: Math.max(45, cfg.maxLossCp ?? 45),
-      contemptLevel: effContempt
+      contemptLevel: effContempt,
+      isPure: normStyle === 'pure'
     });
     candidates = filtered.candidates;
     avoidedRepetition = filtered.avoided;
@@ -1907,7 +1918,7 @@ export function selectMoveByMode(
     const lossTag = formatLossTag(picked.eval.evalLossCp);
     const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
     const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
-    return buildModeResult(
+    return withAntiDrawTag(buildModeResult(
       result,
       picked.cand,
       cfg,
@@ -1917,7 +1928,7 @@ export function selectMoveByMode(
         setupReasons: isSetup ? picked.eval.reasons : [],
         modeReasons: picked.eval.reasons
       }
-    );
+    ));
   }
 
   if (normStyle === 'gm' || normStyle === 'precise') {

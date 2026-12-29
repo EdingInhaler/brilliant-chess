@@ -16,19 +16,21 @@ export const ARENA_START_PACKS = [
     id: 'tcec_battle',
     label: '⚔️ TCEC Kampf (Empfohlen)',
     positions: [
-      { name: 'Muzio-Gambit (Opfer-Sturm)', fen: fenFromMoves(['e4', 'e5', 'f4', 'exf4', 'Nf3', 'g5', 'Bc4', 'g4', 'O-O', 'gxf3', 'Qxf3']) },
-      { name: 'Fried Liver (König auf f7)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7', 'Qf3+']) },
-      { name: 'Traxler-Gegenangriff (Doppel-Opfer)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'Bc5', 'Nxf7', 'Bxf2+', 'Kxf2', 'Nxe4+']) },
-      { name: 'Halbslawisch Botwinnik (Chaos)', fen: fenFromMoves(['d4', 'd5', 'c4', 'c6', 'Nf3', 'Nf6', 'Nc3', 'e6', 'Bg5', 'dxc4', 'e4', 'b5', 'e5', 'h6', 'Bh4', 'g5', 'Nxg5']) },
-      { name: 'Sizilianisch Drachen (Gegen-Rochaden)', fen: fenFromMoves(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'g6', 'Be3', 'Bg7', 'f3', 'O-O', 'Qd2', 'Nc6', 'O-O-O', 'Bd7', 'h4']) },
+      { name: 'Sizilianisch Drachen (Gegen-Rochaden)', fen: fenFromMoves(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'g6', 'Be3', 'Bg7', 'f3', 'O-O', 'Qd2', 'Nc6', 'Bc4', 'Bd7', 'O-O-O']) },
+      { name: 'Sizilianisch Najdorf (Englischer Angriff)', fen: fenFromMoves(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'Be3', 'e5', 'Nb3', 'Be6', 'f3', 'Be7', 'Qd2', 'O-O', 'O-O-O']) },
+      { name: 'Königsindisch Mar del Plata (Flügelsturm)', fen: fenFromMoves(['d4', 'Nf6', 'c4', 'g6', 'Nc3', 'Bg7', 'e4', 'd6', 'Nf3', 'O-O', 'Be2', 'e5', 'O-O', 'Nc6', 'd5', 'Ne7', 'Ne1', 'Nd7', 'Be3', 'f5']) },
+      { name: 'Halbslawisch Botwinnik (Taktik-Chaos)', fen: fenFromMoves(['d4', 'd5', 'c4', 'c6', 'Nf3', 'Nf6', 'Nc3', 'e6', 'Bg5', 'dxc4', 'e4', 'b5', 'e5', 'h6', 'Bh4', 'g5', 'Nxg5', 'hxg5', 'Bxg5', 'Nbd7']) },
+      { name: 'Französisch Winawer (Giftbauern-Schlacht)', fen: fenFromMoves(['e4', 'e6', 'd4', 'd5', 'Nc3', 'Bb4', 'e5', 'c5', 'a3', 'Bxc3+', 'bxc3', 'Ne7', 'Qg4', 'Qc7', 'Qxg7', 'Rg8', 'Qxh7', 'cxd4']) },
+      { name: 'Spanisch Marshall-Angriff (Opfer-Initiative)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bb5', 'a6', 'Ba4', 'Nf6', 'O-O', 'Be7', 'Re1', 'b5', 'Bb3', 'O-O', 'c3', 'd5', 'exd5', 'Nxd5', 'Nxe5', 'Nxe5', 'Rxe5', 'c6']) },
+      { name: 'Sizilianisch Sweschnikow (Dynamik)', fen: fenFromMoves(['e4', 'c5', 'Nf3', 'Nc6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'e5', 'Ndb5', 'd6', 'Bg5', 'a6', 'Na3', 'b5', 'Nd5', 'Be7', 'Bxf6', 'Bxf6']) },
+      { name: 'Grünfeld-Indisch Abtausch (Zentrumskampf)', fen: fenFromMoves(['d4', 'Nf6', 'c4', 'g6', 'Nc3', 'd5', 'cxd5', 'Nxd5', 'e4', 'Nxc3', 'bxc3', 'Bg7', 'Bc4', 'c5', 'Ne2', 'Nc6', 'Be3', 'O-O', 'O-O']) },
       { name: 'Dame vs. 2 Türme (Asymmetrie)', fen: 'r3r1k1/pp2bppp/5n2/3p4/3P4/2PBPN2/PP3PPP/3Q2K1 w - - 0 1' },
-      { name: '3 Leichtfiguren vs. Dame (Schlacht)', fen: '4r1k1/pp3ppp/2p2q2/3p4/3P4/2PBBN2/PP3PPP/4R1K1 w - - 0 1' },
-      { name: 'Qualitätsopfer + Angriff', fen: '4rrk1/pp2qppp/2n1p3/3pP3/3PP3/2PBBN2/PP2QPPP/5RK1 w - - 0 1' }
+      { name: '3 Leichtfiguren vs. Dame (Schlacht)', fen: '4r1k1/pp3ppp/2p2q2/3p4/3P4/2PBBN2/PP3PPP/4R1K1 w - - 0 1' }
     ]
   },
   {
     id: 'extreme_chaos',
-    label: '🔥 Extrem-Opfer & Blutbad',
+    label: '🔥 Extrem-Opfer (Chaos-Gambits)',
     positions: [
       { name: 'Halloween-Gambit (Springer-Opfer!)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Nc3', 'Nf6', 'Nxe5', 'Nxe5', 'd4']) },
       { name: 'Cochrane-Gambit (f7-Opfer!)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'd6', 'Nxf7', 'Kxf7', 'd4']) },
