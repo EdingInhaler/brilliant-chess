@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v5.0 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v6.0 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -45,6 +45,10 @@
           <option value="walnut">Braun (Klassik)</option>
           <option value="slate">Dunkel-Schiefer</option>
         </select>
+
+        <button id="btn-open-archive" class="btn btn-secondary btn-xs btn-icon" type="button" title="Partien-Archiv &amp; Arena-Tabelle">
+          📚 Archiv
+        </button>
 
         <button id="btn-sound" class="btn btn-secondary btn-xs btn-icon" type="button" aria-pressed="true" title="Sound umschalten (M)">
           Ton: An
@@ -98,6 +102,17 @@
               <g id="overlay-labels"></g>
               <g id="overlay-badges"></g>
             </svg>
+            <div id="gameover-overlay" class="gameover-overlay" hidden role="dialog" aria-label="Partie beendet">
+              <div class="gameover-card">
+                <button id="btn-gameover-close" class="gameover-close" type="button" title="Schließen">✕</button>
+                <div id="gameover-title" class="gameover-title">Partie beendet</div>
+                <div id="gameover-sub" class="gameover-sub muted-meta"></div>
+                <div class="gameover-actions">
+                  <button id="btn-gameover-rematch" class="btn btn-accent btn-xs" type="button">🔄 Neues Spiel / Revanche</button>
+                  <button id="btn-gameover-review" class="btn btn-secondary btn-xs" type="button">📊 Partie auswerten</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -116,6 +131,7 @@
             <button id="btn-toggle-hints" class="btn btn-secondary btn-xs btn-toggle active" type="button" aria-pressed="true" title="Live-Vorschläge im Spielmodus">Vorschläge</button>
             <button id="btn-threat" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="Gegnerische Drohung anzeigen (X)">Drohung</button>
             <button id="btn-architect" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="10-Zug-Brillant-Planer ohne Positionsverlust (L)">10-Zug-Plan</button>
+            <button id="btn-chess960" class="btn btn-secondary btn-xs" type="button" title="Zufällige Chess960-Startstellung (Fischer Random)">🎲 960</button>
             <button id="btn-new-game" class="btn btn-secondary btn-xs" type="button">Neues Spiel</button>
             <button id="btn-undo" class="btn btn-secondary btn-xs" type="button">Zurück</button>
             <button id="btn-flip" class="btn btn-secondary btn-xs" type="button" title="Brett drehen (F)">Drehen</button>
@@ -191,9 +207,14 @@
           <div class="panel-head">
             <span class="section-label">Spiel- &amp; Analyse-Modus</span>
             <div class="inline-actions">
+              <button id="btn-open-custom-model" class="btn btn-secondary btn-xs" type="button" title="Eigenes Modell bauen &amp; speichern">🛠 Neu</button>
               <button id="btn-open-models" class="btn btn-secondary btn-xs" type="button" title="Alle 19 Modelle &amp; Erklärungen anzeigen">ℹ Alle Modelle</button>
               <span id="mode-limit-chip" class="chip chip-mode-limit">≤ 25 cp</span>
             </div>
+          </div>
+          <div id="mode-pills-custom-wrap" hidden>
+            <div class="mode-group-label">Eigene Modelle</div>
+            <div id="mode-pills-custom" class="mode-pills" role="group" aria-label="Eigene Modelle"></div>
           </div>
           <div class="mode-group-label">Reckless-Modelle</div>
           <div id="mode-pills-reckless" class="mode-pills" role="group" aria-label="Reckless-Modelle">
@@ -290,6 +311,7 @@
             <div class="coach-actions" id="coach-actions">
               <button id="btn-coach-show" class="btn btn-secondary btn-xs" type="button" hidden>Züge zeigen</button>
               <button id="btn-coach-retry" class="btn btn-secondary btn-xs" type="button" hidden>Erneut versuchen</button>
+              <button id="btn-coach-to-puzzle" class="btn btn-secondary btn-xs" type="button" hidden title="Stellung als Puzzle im Brillant-Trainer speichern">+ Als Puzzle</button>
               <button id="btn-coach-next" class="btn btn-accent btn-xs" type="button">Weiter &rarr;</button>
             </div>
             <div id="show-moves-bar" class="coach-inline-bar show-moves-bar" hidden>
@@ -528,30 +550,73 @@
           </div>
           <div class="arena-opts-row">
             <div class="field-inline">
+              <label for="arena-start-pack" class="muted-meta">Start</label>
+              <select id="arena-start-pack" class="select-compact" title="Startstellungen für die Arena">
+                <option value="gambits" selected>Scharfe Gambits</option>
+                <option value="unbalanced">Unbalanciert</option>
+                <option value="endgames">Endspiele</option>
+                <option value="chess960">Chess960 (Zufall)</option>
+                <option value="standard">Grundstellung</option>
+                <option value="current">Aktuelle Stellung</option>
+              </select>
+            </div>
+            <div class="field-inline">
+              <label for="arena-series-total" class="muted-meta">Serie</label>
+              <select id="arena-series-total" class="select-compact" title="Anzahl Partien mit Farbtausch">
+                <option value="1">1 Partie</option>
+                <option value="2">2 Partien</option>
+                <option value="4" selected>4 Partien</option>
+                <option value="6">6 Partien</option>
+                <option value="10">10 Partien</option>
+              </select>
+            </div>
+          </div>
+          <div class="arena-opts-row">
+            <div class="field-inline">
               <label for="arena-depth" class="muted-meta">Tiefe</label>
               <select id="arena-depth" class="select-compact">
+                <option value="8">Schnell T8</option>
                 <option value="10">Blitz T10</option>
-                <option value="14" selected>Schnell T14</option>
+                <option value="12" selected>Match T12</option>
+                <option value="14">Schnell T14</option>
                 <option value="18">Stark T18</option>
               </select>
             </div>
             <div class="field-inline">
               <label for="arena-delay" class="muted-meta">Tempo</label>
               <select id="arena-delay" class="select-compact">
-                <option value="300">300 ms</option>
-                <option value="600" selected>600 ms</option>
-                <option value="1200">1200 ms</option>
+                <option value="250">250 ms</option>
+                <option value="500" selected>500 ms</option>
+                <option value="1000">1000 ms</option>
               </select>
             </div>
             <label class="hunt-toggle" for="arena-use-book">
               <input id="arena-use-book" type="checkbox" checked />
               <span>Buch</span>
             </label>
+            <label class="hunt-toggle" for="arena-anti-draw" title="Vermeidet Zugwiederholungen bei ausgeglichener Stellung (außer Drawless)">
+              <input id="arena-anti-draw" type="checkbox" checked />
+              <span>Anti-Remis</span>
+            </label>
           </div>
+          <div id="arena-engines-row" class="arena-match-row" hidden>
+            <div class="arena-side">
+              <label for="arena-white-engine" class="muted-meta">Engine W</label>
+              <select id="arena-white-engine" class="select-compact"></select>
+            </div>
+            <span class="muted-meta">vs</span>
+            <div class="arena-side">
+              <label for="arena-black-engine" class="muted-meta">Engine S</label>
+              <select id="arena-black-engine" class="select-compact"></select>
+            </div>
+          </div>
+          <div id="arena-scoreboard" class="arena-scoreboard mono"></div>
           <div class="arena-actions-row">
             <button id="btn-arena-start" class="btn btn-accent btn-xs" type="button">▶ Match starten</button>
+            <button id="btn-arena-tournament" class="btn btn-secondary btn-xs" type="button" title="6-Partien Jeder-gegen-Jeden Mini-Turnier">🏆 Mini-Turnier</button>
             <button id="btn-arena-pause" class="btn btn-secondary btn-xs" type="button" disabled>⏸ Pause</button>
             <button id="btn-arena-stop" class="btn btn-secondary btn-xs" type="button" disabled>⏹ Stop</button>
+            <button id="btn-arena-leaderboard" class="btn btn-secondary btn-xs" type="button">🏆 Tabelle</button>
             <button id="btn-arena-review" class="btn btn-secondary btn-xs" type="button" hidden>Partie auswerten</button>
           </div>
           <div id="arena-status" class="muted-meta arena-status">Bereit für Modell vs. Modell.</div>
@@ -561,10 +626,15 @@
         <section class="panel" id="trainer-controls" hidden>
           <div class="panel-head">
             <div>
-              <span class="section-label">Brillant-Trainer</span>
+              <span class="section-label">Trainer &amp; Drills</span>
               <span id="trainer-progress" class="muted-meta mono">1 / 16</span>
             </div>
             <span id="trainer-streak" class="chip chip-streak">Streak: 0</span>
+          </div>
+          <div class="analyze-subtabs" role="tablist" aria-label="Trainingskategorie">
+            <button type="button" class="subtab-btn trainer-cat-btn active" data-cat="brilliant" aria-pressed="true">!! Brillant</button>
+            <button type="button" class="subtab-btn trainer-cat-btn" data-cat="endgame" aria-pressed="false">♟ Endspiele</button>
+            <button type="button" class="subtab-btn trainer-cat-btn" data-cat="opening" aria-pressed="false">📖 Eröffnungen</button>
           </div>
           <div class="trainer-meta">
             <strong id="trainer-title" class="trainer-title">Ersticktes Matt</strong>
@@ -572,6 +642,7 @@
           </div>
           <p id="trainer-feedback" class="trainer-feedback">Finde das brillante Opfer für die Seite am Zug!</p>
           <div class="trainer-actions">
+            <button id="btn-trainer-play-endgame" class="btn btn-accent btn-xs" type="button" hidden>▶ Gegen Reckless Max ausspielen</button>
             <button id="btn-trainer-hint1" class="btn btn-secondary btn-xs" type="button">Tipp 1: Figur</button>
             <button id="btn-trainer-hint2" class="btn btn-secondary btn-xs" type="button">Tipp 2: Pfeil</button>
             <button id="btn-trainer-solution" class="btn btn-secondary btn-xs" type="button">Lösung</button>
@@ -601,6 +672,7 @@
             <div class="inline-actions">
               <button id="btn-copy-fen" class="btn-link" type="button">FEN</button>
               <button id="btn-copy-pgn" class="btn-link" type="button">PGN</button>
+              <button id="btn-download-pgn" class="btn-link" type="button" title="Kommentierte PGN-Datei herunterladen">⬇ .pgn</button>
               <button id="btn-toggle-io" class="btn-link" type="button" aria-expanded="false">Import</button>
             </div>
           </div>
@@ -677,6 +749,20 @@
             <input id="setting-est-wdl" type="checkbox" checked />
             <span>Geschätzte WDL</span>
           </label>
+          <label class="hunt-toggle" for="setting-auto-queen" title="Verwandelt Bauern automatisch zur Dame (ohne Popup)">
+            <input id="setting-auto-queen" type="checkbox" />
+            <span>Auto-Dame</span>
+          </label>
+        </div>
+        <div class="hw-row">
+          <div class="field-inline">
+            <label for="select-piece-set" class="muted-meta">Figuren-Stil</label>
+            <select id="select-piece-set" class="select-compact">
+              <option value="neo" selected>Neo (Standard)</option>
+              <option value="classic">Klassik (Elfenbein/Ebenholz)</option>
+              <option value="minimal">Minimal (Flat)</option>
+            </select>
+          </div>
         </div>
         <div class="preset-strength-row" role="group" aria-label="Rechenstärke-Profil">
           <button type="button" class="strength-btn" data-preset="fast" data-depth="16" data-multipv="6" data-tolerance="35">Schnell <span class="mono muted-meta">T16·6PV</span></button>
@@ -725,6 +811,51 @@
         </div>
         <span id="hw-hint" class="muted-meta hw-hint"></span>
       </div>
+    </div>
+  </div>
+
+  <!-- Partien-Archiv & Arena-Leaderboard Modal -->
+  <div id="archive-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="archive-modal-title">
+    <div class="modal-card modal-card-models">
+      <div class="modal-head">
+        <h2 id="archive-modal-title">📚 Partien-Archiv &amp; Statistiken</h2>
+        <button id="btn-close-archive" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <div class="analyze-subtabs" role="tablist">
+        <button id="archive-tab-games" type="button" class="subtab-btn active">Partien-Archiv</button>
+        <button id="archive-tab-stats" type="button" class="subtab-btn">Statistiken &amp; Arena-Tabelle</button>
+      </div>
+      <div id="archive-modal-body" class="archive-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Custom-Modell-Builder Modal -->
+  <div id="custom-model-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="custom-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <h2 id="custom-modal-title">🛠 Eigenes Modell bauen</h2>
+        <button id="btn-close-custom-model" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <form id="custom-model-form" class="custom-model-form">
+        <div class="custom-row-top">
+          <input id="cm-name" class="text-input" type="text" maxlength="28" placeholder="Modellname, z. B. Berserker" required />
+          <input id="cm-accent" type="color" value="#ec407a" title="Akzentfarbe" class="color-picker" />
+          <label class="field-inline"><span class="muted-meta">Limit cp</span><input id="cm-maxloss" class="text-input mono num-input" type="number" min="0" max="250" value="40" /></label>
+        </div>
+        <div class="slider-group">
+          <label class="slider-item"><span class="slider-label-row"><span>Opfer-Lust</span><span class="mono slider-val" data-cm-val="sacrifice">40</span></span><input name="sacrifice" type="range" min="-50" max="100" value="40" /></label>
+          <label class="slider-item"><span class="slider-label-row"><span>Schach-Jagd</span><span class="mono slider-val" data-cm-val="check">30</span></span><input name="check" type="range" min="-50" max="100" value="30" /></label>
+          <label class="slider-item"><span class="slider-label-row"><span>Königsmarsch</span><span class="mono slider-val" data-cm-val="kingWalk">0</span></span><input name="kingWalk" type="range" min="-50" max="100" value="0" /></label>
+          <label class="slider-item"><span class="slider-label-row"><span>Bauernsturm</span><span class="mono slider-val" data-cm-val="pawnStorm">20</span></span><input name="pawnStorm" type="range" min="-50" max="100" value="20" /></label>
+          <label class="slider-item"><span class="slider-label-row"><span>Abtausch-Vermeidung</span><span class="mono slider-val" data-cm-val="avoidTrade">25</span></span><input name="avoidTrade" type="range" min="-50" max="100" value="25" /></label>
+          <label class="slider-item"><span class="slider-label-row"><span>Königssicherheit</span><span class="mono slider-val" data-cm-val="kingSafety">10</span></span><input name="kingSafety" type="range" min="-50" max="100" value="10" /></label>
+          <label class="slider-item"><span class="slider-label-row"><span>Remis-Drang (0.00)</span><span class="mono slider-val" data-cm-val="equalBias">0</span></span><input name="equalBias" type="range" min="0" max="100" value="0" /></label>
+        </div>
+        <div class="inline-actions">
+          <button type="submit" class="btn btn-accent btn-xs">Speichern &amp; Aktivieren</button>
+        </div>
+      </form>
+      <div id="custom-model-list" class="custom-model-list"></div>
     </div>
   </div>
 

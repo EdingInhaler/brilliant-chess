@@ -1,5 +1,5 @@
 import { Chess } from '/vendor/chess.js';
-import { pieceDataUri, pieceNameDe } from '/pieces.js';
+import { getPieceSet, pieceDataUri, pieceNameDe } from '/pieces.js';
 import {
   CLS_COLORS,
   FILES,
@@ -105,7 +105,10 @@ export function renderBoard(animateMove = null) {
         if (checkedKing === square) {
           cellEl.classList.add('in-check');
         }
-        if (state.premove && (state.premove.from === square || state.premove.to === square)) {
+        const pmList = Array.isArray(state.premoveQueue) && state.premoveQueue.length > 0
+          ? state.premoveQueue
+          : (state.premove ? [state.premove] : []);
+        if (pmList.some((pm) => pm.from === square || pm.to === square)) {
           cellEl.classList.add('premove-sq');
         } else if (state.premoveFrom === square) {
           cellEl.classList.add('premove-sel');
@@ -137,8 +140,9 @@ export function renderBoard(animateMove = null) {
         }
       }
 
-      if (cellObj.currentCode !== code) {
-        cellObj.currentCode = code;
+      const cachedKey = code ? `${getPieceSet()}:${code}` : '';
+      if (cellObj.currentCode !== cachedKey) {
+        cellObj.currentCode = cachedKey;
         if (code) {
           cellObj.img.src = pieceDataUri(code);
           cellObj.img.alt = `${pieceColor === 'w' ? 'Weißer' : 'Schwarzer'} ${pieceNameDe(pieceType)}`;
@@ -399,13 +403,18 @@ export function renderOverlay() {
   for (const ua of state.userArrows) {
     drawArrowInto(el.overlayUserArrows, { from: ua.from, to: ua.to, variant: ua.variant });
   }
-  if (state.premove && state.premove.from && state.premove.to) {
-    drawArrowInto(el.overlayUserArrows, {
-      from: state.premove.from,
-      to: state.premove.to,
-      variant: 'threat',
-      dashed: true
-    });
+  const pmArrows = Array.isArray(state.premoveQueue) && state.premoveQueue.length > 0
+    ? state.premoveQueue
+    : (state.premove ? [state.premove] : []);
+  for (const pm of pmArrows) {
+    if (pm.from && pm.to) {
+      drawArrowInto(el.overlayUserArrows, {
+        from: pm.from,
+        to: pm.to,
+        variant: 'threat',
+        dashed: true
+      });
+    }
   }
 
   const placedLabels = [];

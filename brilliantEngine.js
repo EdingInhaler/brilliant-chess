@@ -1,4 +1,4 @@
-// Fassade für Brilliant Chess v5.0 (re-exportiert alle modularen Engine-Komponenten)
+// Fassade für Brilliant Chess v6.0 (re-exportiert alle modularen Engine-Komponenten)
 export {
   ATTACKER_ORDER,
   ENGINE_NAME_RE,
@@ -44,6 +44,7 @@ export {
 export {
   PLAY_MODES,
   buildPureEngineResult,
+  evaluateCustomCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -70,6 +71,7 @@ export { BrilliantEngine } from './engine/uci.js';
 export { listBookMoves, pickBookMove } from './engine/book.js';
 export { decodePolyglotMove, probeCustomBook } from './engine/polyglot.js';
 export { fetchOnlineGames } from './engine/gameImport.js';
+export { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
 
 import { getRecommendedHardware } from './engine/utils.js';
 import { BrilliantEngine } from './engine/uci.js';

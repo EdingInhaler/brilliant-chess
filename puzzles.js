@@ -178,3 +178,126 @@ export const BRILLIANT_PUZZLES = [
     hintText: 'Schaffe Luft auf der Grundreihe und lasse den Springer stehen.'
   }
 ];
+
+// 6 kuratierte Endspiel-Drills (zum direkten Ausspielen gegen Reckless Max)
+export const ENDGAME_DRILLS = [
+  {
+    id: 'end-qvsk',
+    title: 'Dame & König Matt',
+    sub: 'Grundlagen-Endspiel',
+    goal: 'Dränge den schwarzen König an den Rand und setze Matt.',
+    fen: '6k1/8/5K2/8/8/8/8/3Q4 w - - 0 1',
+    side: 'w'
+  },
+  {
+    id: 'end-lucena',
+    title: 'Lucena-Brücke (Turmendspiel)',
+    sub: 'Klassisches Gewinnbild',
+    goal: 'Führe den b-Bauern sicher zur Umwandlung trotz Schachs.',
+    fen: '1K1k4/1P6/8/8/8/8/r7/4R3 w - - 0 1',
+    side: 'w'
+  },
+  {
+    id: 'end-opposition',
+    title: 'König + Bauer Opposition',
+    sub: 'Bauernendspiel',
+    goal: 'Behalte die Opposition und verwandle den e-Bauern.',
+    fen: '4k3/8/8/4P3/4K3/8/8/8 w - - 0 1',
+    side: 'w'
+  },
+  {
+    id: 'end-outside-passer',
+    title: 'Entfernter Freibauer',
+    sub: 'Bauernendspiel',
+    goal: 'Nutze den a-Bauern als Ablenkung für den Königsflügel.',
+    fen: '8/5pk1/6p1/8/P7/6P1/5PK1/8 w - - 0 1',
+    side: 'w'
+  },
+  {
+    id: 'end-rook-2pawns',
+    title: 'Turm + 2 Bauern vs. Turm',
+    sub: 'Praxis-Technik',
+    goal: 'Verwerte die verbundenen Freibauern sauber gegen Reckless Max.',
+    fen: '6k1/8/5KP1/5P2/8/8/r7/4R3 w - - 0 1',
+    side: 'w'
+  },
+  {
+    id: 'end-bishop-break',
+    title: 'Läufer-Endspiel Vorteil',
+    sub: 'Technik-Übung',
+    goal: 'Aktiviere König und Läufer gegen den schwarzen König.',
+    fen: '8/5k2/4p3/3pP3/3P4/4B3/5K2/8 w - - 0 1',
+    side: 'w'
+  }
+];
+
+// 6 interaktive Eröffnungs-Drills (kompatibel mit trainer.js)
+export const OPENING_DRILLS = [
+  {
+    id: 'open-fried-liver',
+    title: 'Italienisch — Fried Liver Angriff',
+    player: 'Eröffnungs-Drill',
+    motif: 'Eröffnung',
+    fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
+    pvUci: ['f3g5', 'd7d5', 'e4d5', 'f6d5', 'g5f7'],
+    solutionUci: 'f3g5',
+    hintPieceSquare: 'f3',
+    hintText: 'Greife sofort den schwachen Punkt f7 zusammen mit dem Läufer an!'
+  },
+  {
+    id: 'open-evans',
+    title: 'Evans-Gambit',
+    player: 'Eröffnungs-Drill',
+    motif: 'Gambit',
+    fen: 'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4',
+    pvUci: ['b2b4', 'c5b4', 'c2c3'],
+    solutionUci: 'b2b4',
+    hintPieceSquare: 'b2',
+    hintText: 'Opfere den b-Bauern, um den Läufer abzulenken und Tempo im Zentrum zu gewinnen.'
+  },
+  {
+    id: 'open-kings-gambit',
+    title: 'Königsgambit',
+    player: 'Eröffnungs-Drill',
+    motif: 'Gambit',
+    fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+    pvUci: ['f2f4', 'e5f4', 'g1f3'],
+    solutionUci: 'f2f4',
+    hintPieceSquare: 'f2',
+    hintText: 'Fordere das Zentrum sofort mit dem scharfen f-Bauernopfer heraus.'
+  },
+  {
+    id: 'open-sicilian-dragon',
+    title: 'Sizilianisch — Drachen-Aufbau',
+    player: 'Eröffnungs-Drill',
+    motif: 'Eröffnung',
+    fen: 'rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 0 5',
+    pvUci: ['g7g6', 'c1e3', 'f8g7'],
+    solutionUci: 'g7g6',
+    hintPieceSquare: 'g7',
+    hintText: 'Bereite das Fianchetto des schwarzen Königsläufers auf der langen Diagonale vor.'
+  },
+  {
+    id: 'open-qgd',
+    title: 'Damengambit-Zentrum',
+    player: 'Eröffnungs-Drill',
+    motif: 'Eröffnung',
+    fen: 'rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b KQkq - 0 2',
+    pvUci: ['e7e6', 'b1c3', 'g8f6'],
+    solutionUci: 'e7e6',
+    hintPieceSquare: 'e7',
+    hintText: 'Stütze das Zentrum d5 solide mit dem e-Bauern (abgelehntes Damengambit).'
+  },
+  {
+    id: 'open-scotch',
+    title: 'Schottische Partie',
+    player: 'Eröffnungs-Drill',
+    motif: 'Eröffnung',
+    fen: 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+    pvUci: ['d2d4', 'e5d4', 'f3d4'],
+    solutionUci: 'd2d4',
+    hintPieceSquare: 'd2',
+    hintText: 'Öffne das Zentrum sofort mit einem kräftigen Vorstoß des d-Bauern.'
+  }
+];
+

@@ -1001,3 +1001,137 @@ export function evaluateTradelessCandidate(fen, cand, best) {
   return { rawScore, netScore, evalLossCp, reasons };
 }
 
+/**
+ * Custom-Modell-Evaluator: bewertet Kandidaten anhand benutzerdefinierter Gewichtungs-Slider (-50..100).
+ */
+export function evaluateCustomCandidate(fen, cand, best, profile = {}) {
+  const empty = { rawScore: 0, netScore: 0, evalLossCp: 0, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const clampW = (val, min = -50, max = 100) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : 0;
+  };
+  const w = profile?.weights && typeof profile.weights === 'object' ? profile.weights : {};
+  const wSac = clampW(w.sacrifice) / 50;
+  const wCheck = clampW(w.check) / 50;
+  const wKingWalk = clampW(w.kingWalk) / 50;
+  const wPawn = clampW(w.pawnStorm) / 50;
+  const wNoTrade = clampW(w.avoidTrade) / 50;
+  const wSafety = clampW(w.kingSafety) / 50;
+  const wEqual = clampW(w.equalBias, 0, 100);
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const isCastling = moveObj.san === 'O-O' || moveObj.san === 'O-O-O';
+  const fromRank = parseInt(moveObj.from[1], 10);
+  const toRank = parseInt(moveObj.to[1], 10);
+  const plannedSac = getPlannedSac(cand);
+  const reasons = [];
+  let rawScore = 0;
+
+  if (wSac !== 0) {
+    let s = 0;
+    if (cand.isBrilliantCandidate) s += 40;
+    else if (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter) s += 28;
+    else if (plannedSac) s += 20;
+    if (s !== 0) {
+      rawScore += s * wSac;
+      if (wSac > 0) reasons.push(cand.isBrilliantCandidate ? 'Opfer !!' : 'Opfer-Idee');
+    }
+  }
+
+  if (wCheck !== 0) {
+    let s = 0;
+    if (chessAfter.isCheckmate()) s += 100;
+    else if (chessAfter.isCheck()) s += 35;
+    if (moveObj.captured) s += 12;
+    if (s !== 0) {
+      rawScore += s * wCheck;
+      if (wCheck > 0 && chessAfter.isCheck()) reasons.push('Schach-Druck');
+    }
+  }
+
+  if (wKingWalk !== 0) {
+    let s = 0;
+    if (moveObj.piece === 'k' && !isCastling) {
+      s += 45;
+      if (myColor === 'w' ? toRank > fromRank : toRank < fromRank) s += 20;
+    } else if (isCastling) {
+      s -= 15;
+    }
+    if (s !== 0) {
+      rawScore += s * wKingWalk;
+      if (wKingWalk > 0 && moveObj.piece === 'k' && !isCastling) reasons.push('Königsmarsch');
+    }
+  }
+
+  if (wPawn !== 0) {
+    let s = 0;
+    if (moveObj.promotion) s += 40;
+    if (moveObj.piece === 'p') {
+      s += 20;
+      if (myColor === 'w' ? toRank >= 5 : toRank <= 4) s += 18;
+    }
+    const startPassed = countPassedPawns(chessStart, myColor);
+    const afterPassed = countPassedPawns(chessAfter, myColor);
+    if (afterPassed.total > startPassed.total || afterPassed.advanced > startPassed.advanced) s += 24;
+    if (s !== 0) {
+      rawScore += s * wPawn;
+      if (wPawn > 0 && (moveObj.piece === 'p' || moveObj.promotion)) reasons.push('Bauernsturm');
+    }
+  }
+
+  if (wNoTrade !== 0) {
+    let s = 0;
+    const startQueens = countQueensOnBoard(chessStart);
+    const queenTrade = isQueenTradeMove(fen, pv);
+    if (startQueens.both && queenTrade) s -= 35;
+    else if (moveObj.captured && moveObj.captured !== 'p') s -= 15;
+    if (countNonPawnPieces(chessAfter) === countNonPawnPieces(chessStart)) s += 18;
+    if (countMutualTension(chessAfter) > countMutualTension(chessStart)) s += 14;
+    if (s !== 0) {
+      rawScore += s * wNoTrade;
+      if (wNoTrade > 0 && s > 0) reasons.push('Spannung erhalten');
+    }
+  }
+
+  if (wSafety !== 0) {
+    const startOwnDanger = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, myColor), oppColor);
+    const afterOwnDanger = kingZonePressure(chessAfter, findKingSquareOnBoard(chessAfter, myColor), oppColor);
+    const ownDangerIncrease = Math.max(0, afterOwnDanger - startOwnDanger);
+    let s = 0;
+    if (isCastling) s += 24;
+    if (ownDangerIncrease <= 0) s += 18;
+    else s -= 20;
+    rawScore += s * wSafety;
+    if (wSafety > 0 && s > 0) reasons.push('Königssicherheit');
+  }
+
+  if (wEqual > 0 && cand.scoreType === 'cp') {
+    const cp = cand.cp ?? cand.score ?? 0;
+    rawScore -= Math.abs(cp) * (wEqual / 100) * 0.4;
+    if (Math.abs(cp) <= 25) reasons.push('Balance nahe 0.00');
+  }
+
+  const evalLossCp = getEvalLossCp(best, cand);
+  const netScore = Math.round((rawScore - evalLossCp * 0.6) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons: reasons.slice(0, 3) };
+}
+
+

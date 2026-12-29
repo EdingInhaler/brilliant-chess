@@ -123,6 +123,7 @@ export function startAnalysisStream({ force = false, skipThreatPreFetch = false 
   });
   if (s.style && s.style !== 'human') qs.set('style', s.style);
   if (s.pureMode) qs.set('pureMode', 'true');
+  if (s.customProfile) qs.set('customProfile', JSON.stringify(s.customProfile));
   if (uciMoves.length > 0) qs.set('moves', uciMoves.join(','));
 
   state.streaming = true;
@@ -378,6 +379,10 @@ export async function fetchStatus() {
         ? ` · Max: ${data.maxHardware.threads}T / ${data.maxHardware.hash} MB`
         : '';
       el.hwHint.textContent = `Auto-Hardware: ${data.hardware.cpuCount} CPU-Kerne · ${data.hardware.totalMemMb} MB RAM → Empfohlen ${data.hardware.threads} Threads, ${data.hardware.hash} MB Hash${maxPart}${capStr}`;
+    }
+    if (Array.isArray(data.availableEngines)) {
+      state.availableEngines = data.availableEngines;
+      cbs.onEnginesLoaded?.();
     }
     if (Array.isArray(data.availableEngines) && el.selectEngine) {
       if (data.availableEngines.length > 1) {

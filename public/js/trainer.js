@@ -45,13 +45,26 @@ export function loadTrainerPuzzle(idx) {
   state.displayedEval = null;
 
   el.trainerFeedback.className = 'trainer-feedback';
-  el.trainerFeedback.textContent = 'Finde das brillante Opfer für die Seite am Zug!';
+  if (state.trainerCategory === 'endgame') {
+    el.trainerFeedback.textContent = p.goal || 'Spiele dieses Endspiel sauber gegen Reckless Max zu Ende!';
+    if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = false;
+  } else if (state.trainerCategory === 'opening') {
+    el.trainerFeedback.textContent = 'Spiele den stärksten Theorie-Zug dieser Eröffnung!';
+    if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = true;
+  } else {
+    el.trainerFeedback.textContent = 'Finde das brillante Opfer für die Seite am Zug!';
+    if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = true;
+  }
   cbs.renderAll();
 }
 
 export function handleTrainerMove(moved) {
+  if (state.trainerCategory === 'endgame') {
+    cbs.renderAll({ from: moved.from, to: moved.to });
+    return;
+  }
   const puzzle = getCurrentPuzzle();
-  if (!puzzle) return;
+  if (!puzzle || !Array.isArray(puzzle.pvUci)) return;
   const uci = `${moved.from}${moved.to}${moved.promotion || ''}`;
   const expected = puzzle.pvUci[state.trainerStep];
   const isMateAlternative = state.chess.isCheckmate();

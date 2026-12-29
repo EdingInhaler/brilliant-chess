@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Brilliant Chess v6.0 — Lokales Schachstudio mit 19+ Reckless-Modellen</title>
+  <meta name="description" content="Open-Source Schachstudio mit Reckless/Stockfish, Modell-Arena 2.0, 19+ Spielstilen, Custom-Modell-Builder, Chess.com-Style Game Review und Chess960." />
+  <style>
+    :root {
+      --bg: #1e1d1a;
+      --surface: #262522;
+      --input: #302e2b;
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #ffffff;
+      --muted: #b5b3b0;
+      --teal: #1baca6;
+      --green: #81b64c;
+      --orange: #ff7a18;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top, #2c2a26 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .wrap { max-width: 1060px; margin: 0 auto; padding: 36px 20px 64px; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 48px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; }
+    .badge {
+      width: 38px; height: 38px; border-radius: 50%;
+      background: var(--teal); color: #fff;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 15px; font-weight: 800;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 10px 18px; border-radius: 8px;
+      font-weight: 700; text-decoration: none; font-size: 14px;
+      border: 1px solid var(--border); color: var(--text); background: var(--surface);
+      transition: transform 0.12s ease, background 0.12s ease;
+    }
+    .btn:hover { transform: translateY(-1px); background: #34322e; }
+    .btn-primary { background: var(--teal); border-color: var(--teal); }
+    .btn-primary:hover { background: #21c4bd; }
+    .hero { text-align: center; padding: 18px 0 42px; }
+    .hero h1 { font-size: clamp(2rem, 5vw, 3.2rem); margin: 0 0 14px; line-height: 1.1; }
+    .hero h1 span { color: var(--teal); }
+    .hero p { max-width: 680px; margin: 0 auto 26px; color: var(--muted); font-size: 17px; }
+    .cta-row { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin: 40px 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 16px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .section-title { font-size: 22px; margin: 46px 0 14px; }
+    .filters { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+    .filter-btn {
+      appearance: none; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted);
+      padding: 6px 12px; border-radius: 999px; font-weight: 600; cursor: pointer;
+    }
+    .filter-btn.active { background: var(--teal); color: #fff; border-color: var(--teal); }
+    .model-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 10px;
+    }
+    .m-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent, var(--teal));
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .m-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .m-limit { font-size: 11px; color: var(--muted); background: var(--input); padding: 2px 7px; border-radius: 4px; font-family: monospace; }
+    .m-card p { margin: 0; font-size: 13px; color: var(--muted); }
+    .steps {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 22px;
+      margin-top: 36px;
+    }
+    code {
+      background: var(--input);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+    }
+    footer { margin-top: 56px; text-align: center; color: var(--muted); font-size: 13px; }
+    footer a { color: var(--teal); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand"><span class="badge">!!</span> Brilliant Chess v6.0</div>
+      <a class="btn" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">GitHub Repo →</a>
+    </header>
+
+    <section class="hero">
+      <h1>Das lokale Schachstudio mit <span>19+ Reckless-Modellen</span></h1>
+      <p>Spiele, analysiere und lasse KI-Persönlichkeiten von <strong>Reckless Max (0 cp)</strong> bis <strong>Loseless (Worstfish)</strong> in der Arena 2.0 gegeneinander antreten — lokal auf deinem PC mit voller Hardware-Power.</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">Kostenlos auf GitHub holen</a>
+        <a class="btn" href="#modelle">Alle 19 Modelle ansehen</a>
+      </div>
+    </section>
+
+    <section class="features">
+      <div class="card"><h3>⚔️ Arena 2.0 &amp; Mini-Turniere</h3><p>Mehrpartien-Serien mit Farbtausch, 6-Partien Round-Robin-Turnier, scharfe Gambit-Startpakete, Anti-Remis, Elo-Leaderboard &amp; Engine-vs-Engine (z. B. Reckless vs. Stockfish).</p></div>
+      <div class="card"><h3>🛠 Custom-Modell-Builder</h3><p>Erstelle eigene Modelle mit Reglern für Opfer-Lust, Schach-Jagd, Königsmarsch, Bauernsturm, Abtausch-Vermeidung &amp; Königssicherheit.</p></div>
+      <div class="card"><h3>📊 Game Review (Chess.com-Style)</h3><p>10 Zugkategorien, Genauigkeit, Rating-Schätzung, parallele Multi-Worker-Auswertung, interaktiver Coach &amp; 1-Klick-Export als Puzzle.</p></div>
+      <div class="card"><h3>🎲 Chess960 &amp; Drills</h3><p>Vollständiger Scharnagl-Chess960-Generator (0–959), 16 Brillant-Puzzles, 6 Endspiel-Drills gegen Reckless Max &amp; 6 Eröffnungs-Drills.</p></div>
+      <div class="card"><h3>📚 Partien-Archiv &amp; PGN-Export</h3><p>Automatisches Archiv für Spiel &amp; Arena, persönliche Statistiken und kommentierter PGN-Download mit <code>[%eval ...]</code> und Symbolen.</p></div>
+      <div class="card"><h3>♟ 3 Figuren-Stile &amp; Blitz-Comfort</h3><p>Neo, Klassik (Elfenbein/Ebenholz) &amp; Minimal, Multi-Premove (bis 4 Züge), Auto-Dame und Spielende-Overlay direkt auf dem Brett.</p></div>
+    </section>
+
+    <section id="modelle">
+      <h2 class="section-title">Alle 19 eingebauten Modelle</h2>
+      <div class="filters" role="group" aria-label="Modelle filtern">
+        <button class="filter-btn active" data-filter="all">Alle (19)</button>
+        <button class="filter-btn" data-filter="reckless">Reckless-Modelle (9)</button>
+        <button class="filter-btn" data-filter="fun">Fun &amp; Anti (3)</button>
+        <button class="filter-btn" data-filter="classic">Klassisch (7)</button>
+      </div>
+      <div class="model-grid" id="model-grid"></div>
+    </section>
+
+    <section class="steps">
+      <h2 style="margin-top:0">Schnellstart (Windows / Linux / macOS)</h2>
+      <ol>
+        <li><code>git clone https://github.com/EdingInhaler/brilliant-chess.git</code></li>
+        <li>In den Ordner wechseln und <code>npm install</code> ausführen.</li>
+        <li>Lokale UCI-Engine (z. B. <code>reckless.exe</code> oder <code>stockfish.exe</code>) in den Ordner legen.</li>
+        <li>Windows: Doppelklick auf <code>start.bat</code> (Updates per <code>update.bat</code>) — sonst <code>npm start</code>.</li>
+        <li>Im Browser <code>http://127.0.0.1:3000</code> öffnen und loslegen!</li>
+      </ol>
+    </section>
+
+    <footer>
+      Brilliant Chess v6.0 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
+    </footer>
+  </div>
+
+  <script>
+    const MODELS = [
+      ['reckless', 'Reckless Max', '0 cp · Raw', '#ff7a18', '100% der objektiv stärkste Zug (MultiPV 1, volle Hardware).'],
+      ['reckless', 'Trickieless', '≤ 28 cp', '#ff4d94', 'Königsgabeln, Doppelangriffe, Fallen & Only-Move-Druck.'],
+      ['reckless', 'Drawless', 'Ziel 0.00', '#7c9cb0', 'Hält aktiv 0.00, Zugwiederholungen & tote Endspiele.'],
+      ['reckless', 'Endgameless', '≤ 15 cp', '#4db6ac', 'Damentausch, Freibauern & Königszentralisierung.'],
+      ['reckless', 'Gambitless', '≤ 35 cp', '#ff9800', 'Aktive Bauern- & Figurenopfer, Tempo-Druck & Initiative.'],
+      ['reckless', 'Fortressless', '≤ 12 cp', '#90a4ae', 'Festung, Rochade, Prophylaxe & maximale Sicherheit.'],
+      ['reckless', 'Checkless', '≤ 60 cp', '#ff6e40', 'Schachgebote, Doppelschachs & forcierende Züge.'],
+      ['reckless', 'Pawnless', '≤ 35 cp', '#66bb6a', 'Bauernstürme, Freibauern & Verwandlungs-Jagd.'],
+      ['reckless', 'Tradeless', '≤ 30 cp', '#ab47bc', 'Vermeidet Abtausch & hält maximale Brettspannung.'],
+      ['fun', 'Loseless', 'Worstfish', '#e53935', 'Sucht aktiv den objektiv schlechtesten legalen Zug.'],
+      ['fun', 'Kingless', 'Königsmarsch', '#ffd54f', 'Bongcloud-Königsmarsch mutig nach vorn ins Zentrum.'],
+      ['fun', 'Randomless', '≤ 120 cp', '#29b6f6', 'Gewichteter Zufallszug aus soliden Kandidaten.'],
+      ['classic', 'Brillant', '≤ 25 cp', '#1baca6', 'Sucht gezielt echte !!-Opfer & Opfer-Aufbauzüge.'],
+      ['classic', 'Crazy / Chaos', '≤ 25 cp', '#b366ff', 'Maximale taktische Schärfe & Komplikationen.'],
+      ['classic', 'Aggressiv', '≤ 18 cp', '#ef5350', 'Direkter Königsangriff, Batterien & Linienöffnung.'],
+      ['classic', '10-Zug-Architekt', '≤ 10 cp', '#26c2ba', 'Plant 10–12 Züge auf zukünftige Opfer mit Null-Verlust.'],
+      ['classic', 'Taktik-Falle', '≤ 40 cp', '#f7c631', 'Erzwingende Schachs, Schlagzüge & Fallen.'],
+      ['classic', 'Präzise / GM', '≤ 10 cp', '#81b64c', 'Objektiv stärkster #1-Zug, weicht nur für !! ab.'],
+      ['classic', 'Mensch (Elo)', '800–2600', '#5c8bb0', 'Menschlicher Trainingspartner mit wählbarer Elo.']
+    ];
+    const grid = document.getElementById('model-grid');
+    function draw(filter) {
+      grid.innerHTML = '';
+      MODELS.filter((m) => filter === 'all' || m[0] === filter).forEach(([, name, limit, color, desc]) => {
+        const el = document.createElement('div');
+        el.className = 'm-card';
+        el.style.setProperty('--accent', color);
+        el.innerHTML = `<div class="m-head"><strong>${name}</strong><span class="m-limit">${limit}</span></div><p>${desc}</p>`;
+        grid.appendChild(el);
+      });
+    }
+    document.querySelectorAll('.filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        draw(btn.dataset.filter);
+      });
+    });
+    draw('all');
+  </script>
+</body>
+</html>

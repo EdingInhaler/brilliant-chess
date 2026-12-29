@@ -48,6 +48,7 @@ import {
   evaluateAggressiveCandidate,
   evaluateChecklessCandidate,
   evaluateCrazyCandidate,
+  evaluateCustomCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -58,8 +59,9 @@ import {
   evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 } from './engine/modes.js';
+import { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
 import { OPENING_BOOK, SHARP_BOOK_LINES, detectOpening, isBookPosition } from './openings.js';
-import { BRILLIANT_PUZZLES } from './puzzles.js';
+import { BRILLIANT_PUZZLES, ENDGAME_DRILLS, OPENING_DRILLS } from './puzzles.js';
 import { createAppServer } from './server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -3031,6 +3033,131 @@ test('HTTP-Server v5.1: POST /api/move & SSE mit Loseless (ohne Buch, schlechtes
       assert.ok(mRes.result?.move);
       assert.ok(mRes.result?.reason);
     }
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v6.0: Chess960 Generator erzeugt valide Stellungen (0..959) & Drills in puzzles.js sind legal', () => {
+  const std960 = generateChess960Fen(518);
+  assert.equal(std960.id, 518);
+  assert.equal(std960.backRank, 'RNBQKBNR');
+  assert.ok(isValidChess960BackRank(std960.backRank));
+  assert.equal(isValidChess960BackRank('KRBNNQRB'), false); // König nicht zwischen Türmen
+  assert.equal(isValidChess960BackRank('BRBNNQKR'), false); // Gleichfarbige Läufer
+
+  for (const id of [0, 123, 518, 777, 959]) {
+    const pos = generateChess960Fen(id);
+    assert.ok(isValidChess960BackRank(pos.backRank), `Ungültige Back-Rank für #${id}: ${pos.backRank}`);
+    const c = new Chess(pos.fen);
+    assert.ok(c.moves().length >= 16, `Chess960 #${id} hat unerwartet wenige Züge`);
+  }
+
+  for (const drill of ENDGAME_DRILLS) {
+    const c = new Chess(drill.fen);
+    assert.ok(c.moves().length > 0, `Endspiel-Drill ${drill.id} hat keine legalen Züge`);
+  }
+
+  for (const drill of OPENING_DRILLS) {
+    const c = new Chess(drill.fen);
+    for (const uci of drill.pvUci) {
+      const m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+      assert.ok(m, `Illegaler Zug ${uci} in Eröffnungs-Drill ${drill.id}`);
+    }
+  }
+});
+
+test('v6.0: Custom-Modell-Builder (evaluateCustomCandidate & style=custom)', () => {
+  const profile = {
+    name: 'Schach-Stürmer',
+    accent: '#ff0088',
+    maxLossCp: 50,
+    weights: { sacrifice: 20, check: 90, kingWalk: 0, pawnStorm: 40, avoidTrade: 0, kingSafety: 0, equalBias: 0 }
+  };
+  const checkFen = 'r3k2r/pp3ppp/4q3/1N6/8/8/PPP1PPPP/R2QK2R w KQkq - 0 1';
+  const quiet = makeCand('a2a3', ['a2a3'], { cp: 40, pvIdx: 1, san: 'a3' });
+  const checkMove = makeCand('b5c7', ['b5c7'], { cp: 10, pvIdx: 2, san: 'Nc7+' });
+
+  const evCheck = evaluateCustomCandidate(checkFen, checkMove, quiet, profile);
+  const evQuiet = evaluateCustomCandidate(checkFen, quiet, quiet, profile);
+  assert.ok(evCheck.netScore > evQuiet.netScore);
+
+  const res = selectMoveByMode(
+    checkFen,
+    { move: 'a2a3', candidates: [quiet, checkMove] },
+    { style: 'custom', customProfile: profile }
+  );
+  assert.equal(res.move, 'b5c7');
+  assert.equal(res.mode, 'custom');
+  assert.equal(res.modeLabel, 'Schach-Stürmer');
+  assert.match(res.reason, /Schach-Stürmer/);
+});
+
+test('v6.0: Anti-Remis (avoidRepetition) meidet Zugwiederholung außer bei Drawless', () => {
+  const start = new Chess(FENS.startpos);
+  start.move('g1f3');
+  const repeatedCore = start.fen().split(' ').slice(0, 4).join(' ');
+  assert.ok(repeatedCore);
+  // Zugfolge: g1f3 g8f6 f3g1 f6g8 -> nach erneutem g1f3 wäre die Stellung wiederholt
+  const uciMoves = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+  const cands = [
+    makeCand('g1f3', ['g1f3'], { cp: 20, pvIdx: 1, san: 'Nf3' }),
+    makeCand('e2e4', ['e2e4'], { cp: 10, pvIdx: 2, san: 'e4' })
+  ];
+  const avoided = selectMoveByMode(
+    FENS.startpos,
+    { move: 'g1f3', candidates: cands },
+    { style: 'pure', baseFen: FENS.startpos, uciMoves, avoidRepetition: true }
+  );
+  assert.equal(avoided.move, 'e2e4');
+  assert.ok(avoided.modeReasons.includes('Anti-Remis'));
+
+  // Drawless darf Wiederholungen weiterhin aktiv wählen (bei 3-facher Stellungswiederholung trotz avoidRepetition)
+  const repeatMoves = ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8'];
+  const drawRes = selectMoveByMode(
+    FENS.startpos,
+    { move: 'g1f3', candidates: cands },
+    { style: 'drawless', baseFen: FENS.startpos, uciMoves: repeatMoves, avoidRepetition: true }
+  );
+  assert.equal(drawRes.move, 'g1f3');
+});
+
+test('HTTP-Server v6.0: GET /chess960.js, POST /api/move mit style=custom & avoidRepetition', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const c960Res = await fetch(`${baseUrl}/chess960.js`);
+    assert.equal(c960Res.status, 200);
+    assert.match(await c960Res.text(), /export function generateChess960Fen/);
+
+    const customRes = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen: FENS.greekGiftDeclined,
+        depth: 8,
+        multiPV: 4,
+        style: 'custom',
+        avoidRepetition: true,
+        customProfile: {
+          name: 'Mein Test-Bot',
+          accent: '#ec407a',
+          maxLossCp: 45,
+          weights: { sacrifice: 50, check: 40, pawnStorm: 20 }
+        }
+      })
+    })).json();
+    assert.equal(customRes.result?.mode, 'custom');
+    assert.equal(customRes.result?.modeLabel, 'Mein Test-Bot');
+    assert.ok(customRes.result?.move);
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

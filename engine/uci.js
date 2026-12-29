@@ -588,7 +588,9 @@ export class BrilliantEngine {
       : (isLoseless && !infinite && !movetime ? Math.min(softTimeMs || 2000, 2000) : softTimeMs);
     const smartStop = !pureMode && !isLoseless && Boolean(options.smartStop) && Boolean(effSoftTimeMs);
     const isPrefetch = Boolean(options.isPrefetch);
-    const noCache = Boolean(options.noCache || isRandomless);
+    const avoidRepetition = Boolean(options.avoidRepetition);
+    const customProfile = options.customProfile && typeof options.customProfile === 'object' ? options.customProfile : null;
+    const noCache = Boolean(options.noCache || isRandomless || avoidRepetition || customProfile);
     const baseFen = options.baseFen || null;
     const uciMoves = Array.isArray(options.uciMoves) ? options.uciMoves : null;
     const preempt = Boolean(options.preempt);
@@ -812,6 +814,8 @@ export class BrilliantEngine {
             style: engineStyle,
             baseFen,
             uciMoves,
+            avoidRepetition,
+            customProfile,
             ...(typeof options.rng === 'function' ? { rng: options.rng } : {})
           });
         }
@@ -820,7 +824,11 @@ export class BrilliantEngine {
 
       const buildResult = (entries, isProg = false) => {
         if (pureMode) {
-          return buildPureEngineResult(fen, entries, { telemetry: { ...telemetry }, isProgress: isProg });
+          const pureRes = buildPureEngineResult(fen, entries, { telemetry: { ...telemetry }, isProgress: isProg });
+          if (avoidRepetition && pureRes) {
+            return selectMoveByMode(fen, pureRes, { style: 'pure', baseFen, uciMoves, avoidRepetition: true });
+          }
+          return pureRes;
         }
         return applyEngineMode(
           selectBrilliantOrBest(fen, entries, { ...selectionOptions, isProgress: isProg, skipSetup }),

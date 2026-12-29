@@ -1,7 +1,15 @@
 import { Chess } from '/vendor/chess.js';
-import { pieceDataUri, pieceNameDe } from '/pieces.js';
+import { pieceDataUri, pieceNameDe, setPieceSet } from '/pieces.js';
 import { playSound, setMuted, unlockAudio } from '/sounds.js';
+import { generateChess960Fen } from '/chess960.js';
+import { buildAnnotatedPgn, downloadPgnFile } from './js/pgnExport.js';
 import {
+  recordPersonalGameResult,
+  renderArchiveModal,
+  saveGameToArchive
+} from './js/archive.js';
+import {
+  CUSTOM_MODELS_KEY,
   PLAY_MODE_META,
   SAVED_BRILLIANTS_KEY,
   SETTINGS_REV,
@@ -56,7 +64,13 @@ import {
   setPanelCallbacks,
   updateStatusPill
 } from './js/panels.js';
-import { initArena, renderArenaPanel, stopArena } from './js/arena.js';
+import {
+  initArena,
+  populateArenaEngineSelects,
+  populateArenaModelSelects,
+  renderArenaPanel,
+  stopArena
+} from './js/arena.js';
 import { initShortcuts } from './js/shortcuts.js';
 import { handleEditorSquareClick, initEditor, setEditorCallbacks } from './js/editor.js';
 import { closeOnlineImport, initOnlineImport } from './js/onlineImport.js';
@@ -150,7 +164,9 @@ function persistSettings() {
     showHintArrows: state.showHintArrows,
     compactArrows: Boolean(state.compactArrows),
     estimatedWdl: Boolean(state.estimatedWdl),
-    reviewSpeed: state.reviewSpeed || 'standard'
+    reviewSpeed: state.reviewSpeed || 'standard',
+    pieceSet: state.pieceSet || 'neo',
+    autoQueen: Boolean(state.autoQueen)
   });
 }
 
@@ -226,6 +242,12 @@ function restoreSettings() {
     if (['fast', 'standard', 'deep'].includes(s.reviewSpeed)) {
       state.reviewSpeed = s.reviewSpeed;
     }
+    if (['neo', 'classic', 'minimal'].includes(s.pieceSet)) {
+      state.pieceSet = s.pieceSet;
+    }
+    if (typeof s.autoQueen === 'boolean') {
+      state.autoQueen = s.autoQueen;
+    }
   } else {
     el.settingDepth.value = '20';
     el.valDepth.textContent = '20';
@@ -241,11 +263,16 @@ function restoreSettings() {
     state.compactArrows = true;
     state.estimatedWdl = true;
     state.reviewSpeed = 'standard';
+    state.pieceSet = 'neo';
+    state.autoQueen = false;
     if (el.settingOpeningBook) el.settingOpeningBook.checked = true;
     if (el.settingSacrificeProbe) el.settingSacrificeProbe.checked = true;
     if (el.settingDeepVerify) el.settingDeepVerify.checked = true;
     needsPersist = true;
   }
+  setPieceSet(state.pieceSet || 'neo');
+  if (el.selectPieceSet) el.selectPieceSet.value = state.pieceSet || 'neo';
+  if (el.settingAutoQueen) el.settingAutoQueen.checked = Boolean(state.autoQueen);
   if (el.settingCompactArrows) el.settingCompactArrows.checked = Boolean(state.compactArrows);
   if (el.settingEstWdl) el.settingEstWdl.checked = Boolean(state.estimatedWdl);
   if (el.selectReviewSpeed) el.selectReviewSpeed.value = state.reviewSpeed || 'standard';
@@ -468,7 +495,46 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
 
   if (state.chess.isGameOver() || state.clock.flagged) {
     state.premove = null;
+    state.premoveQueue = [];
     state.premoveFrom = null;
+    renderGameOverOverlay();
+    if (state.mode === 'play' && !state.gameSavedForCurrentId && state.moves.length > 0) {
+      state.gameSavedForCurrentId = true;
+      let result = '1/2-1/2';
+      let reason = 'Remis';
+      if (state.clock.flagged) {
+        result = state.clock.flagged === 'w' ? '0-1' : '1-0';
+        reason = 'Zeitablauf';
+      } else if (state.chess.isCheckmate()) {
+        result = state.chess.turn() === 'w' ? '0-1' : '1-0';
+        reason = 'Schachmatt';
+      } else if (state.chess.isStalemate()) reason = 'Patt';
+      else if (state.chess.isThreefoldRepetition()) reason = 'Zugwiederholung';
+      const engLabel = PLAY_MODE_META[state.style]?.label || state.style;
+      const wLbl = state.engineAutoPlay ? (state.playerColor === 'w' ? 'Du' : engLabel) : 'Weiß';
+      const bLbl = state.engineAutoPlay ? (state.playerColor === 'b' ? 'Du' : engLabel) : 'Schwarz';
+      const brilliants = state.moves.filter((m) => m.isBrilliant).length;
+      saveGameToArchive({
+        id: state.gameId || `g-${Date.now()}`,
+        source: 'play',
+        whiteLabel: wLbl,
+        blackLabel: bLbl,
+        whiteModel: state.engineAutoPlay && state.playerColor === 'b' ? state.style : null,
+        blackModel: state.engineAutoPlay && state.playerColor === 'w' ? state.style : null,
+        result,
+        reason,
+        plyCount: state.moves.length,
+        brilliants,
+        baseFen: state.baseFen,
+        moves: [...state.moves]
+      });
+      if (state.engineAutoPlay) {
+        const myOutcome = result === '1/2-1/2'
+          ? 'draw'
+          : ((result === '1-0' && state.playerColor === 'w') || (result === '0-1' && state.playerColor === 'b') ? 'win' : 'loss');
+        recordPersonalGameResult({ model: state.style, outcome: myOutcome, brilliants });
+      }
+    }
     return true;
   }
 
@@ -479,22 +545,30 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
     return true;
   }
 
-  if (fromEngine && state.mode === 'play' && state.premove && isHumanTurn()) {
-    const pm = state.premove;
-    state.premove = null;
-    state.premoveFrom = null;
-    const isLegalPm = state.chess.moves({ verbose: true }).find(
-      (m) => m.from === pm.from && m.to === pm.to && (!m.promotion || m.promotion === (pm.promotion || 'q'))
-    );
-    if (isLegalPm) {
-      setTimeout(() => {
-        if (state.mode === 'play' && isHumanTurn() && !state.chess.isGameOver() && !state.clock.flagged) {
-          executeMoveObject({ from: pm.from, to: pm.to, promotion: isLegalPm.promotion || undefined }, { fromEngine: false });
-        }
-      }, 40);
-      return true;
+  if (fromEngine && state.mode === 'play' && isHumanTurn()) {
+    const queue = Array.isArray(state.premoveQueue) && state.premoveQueue.length > 0
+      ? state.premoveQueue
+      : (state.premove ? [state.premove] : []);
+    if (queue.length > 0) {
+      const pm = queue.shift();
+      state.premoveQueue = queue;
+      state.premove = queue[0] || null;
+      state.premoveFrom = null;
+      const isLegalPm = state.chess.moves({ verbose: true }).find(
+        (m) => m.from === pm.from && m.to === pm.to && (!m.promotion || m.promotion === (pm.promotion || 'q'))
+      );
+      if (isLegalPm) {
+        setTimeout(() => {
+          if (state.mode === 'play' && isHumanTurn() && !state.chess.isGameOver() && !state.clock.flagged) {
+            executeMoveObject({ from: pm.from, to: pm.to, promotion: isLegalPm.promotion || undefined }, { fromEngine: false });
+          }
+        }, 40);
+        return true;
+      }
+      state.premoveQueue = [];
+      state.premove = null;
+      renderBoard();
     }
-    renderBoard();
   }
 
   if (state.mode === 'play') {
@@ -526,12 +600,43 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
   return true;
 }
 
+function renderGameOverOverlay() {
+  if (!el.gameoverOverlay) return;
+  const over = state.chess.isGameOver() || Boolean(state.clock.flagged);
+  if (!over || state.gameoverDismissed || (state.mode === 'arena' && state.arena.running)) {
+    el.gameoverOverlay.hidden = true;
+    return;
+  }
+  let title = 'Remis';
+  let sub = 'Unentschieden';
+  if (state.clock.flagged) {
+    title = `${state.clock.flagged === 'w' ? 'Schwarz' : 'Weiß'} gewinnt!`;
+    sub = 'Durch Zeitüberschreitung';
+  } else if (state.chess.isCheckmate()) {
+    title = `${state.chess.turn() === 'w' ? 'Schwarz' : 'Weiß'} gewinnt!`;
+    sub = 'Durch Schachmatt';
+  } else if (state.chess.isStalemate()) {
+    title = 'Remis durch Patt';
+    sub = 'Keine legalen Züge mehr';
+  } else if (state.chess.isThreefoldRepetition()) {
+    title = 'Remis (Zugwiederholung)';
+    sub = 'Dreifache Stellungswiederholung';
+  } else if (state.chess.isInsufficientMaterial()) {
+    title = 'Remis (Materialmangel)';
+    sub = 'Kein Matt mehr möglich';
+  }
+  if (el.gameoverTitle) el.gameoverTitle.textContent = title;
+  if (el.gameoverSub) el.gameoverSub.textContent = sub;
+  el.gameoverOverlay.hidden = false;
+}
+
 function jumpToPly(targetPly) {
   const clamped = Math.max(0, Math.min(state.moves.length, targetPly));
   if (clamped === state.viewPly && !state.showMoves && !state.retryMode) return;
   stopAnalysisStream();
   clearSelection();
   state.premove = null;
+  state.premoveQueue = [];
   state.premoveFrom = null;
   state.showMoves = null;
   state.retryMode = null;
@@ -557,6 +662,7 @@ function jumpToPly(targetPly) {
   }
 
   renderAll();
+  renderGameOverOverlay();
   persistGameState();
   if (state.mode !== 'trainer') fetchBookMoves();
   if (state.showThreat) fetchThreat();
@@ -565,12 +671,17 @@ function jumpToPly(targetPly) {
   }
 }
 
-async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
-  stopArena();
+async function startNewGame(fen = START_FEN, { resetEval = true, preserveArena = false } = {}) {
+  if (!preserveArena) stopArena();
   stopAnalysisStream();
   stopClock();
   state.premove = null;
+  state.premoveQueue = [];
   state.premoveFrom = null;
+  state.gameoverDismissed = false;
+  state.gameSavedForCurrentId = false;
+  state.gameId = `g-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  if (el.gameoverOverlay) el.gameoverOverlay.hidden = true;
   state.showMoves = null;
   state.retryMode = null;
   state.requestId += 1;
@@ -612,13 +723,13 @@ async function startNewGame(fen = START_FEN, { resetEval = true } = {}) {
   });
   renderAll();
   persistGameState();
-  fetchBookMoves();
+  if (!preserveArena) fetchBookMoves();
 
   const reqId = state.requestId;
   fetch('/api/new-game', { method: 'POST' })
     .catch(() => {})
     .finally(() => {
-      if (reqId !== state.requestId || state.chess.isGameOver()) return;
+      if (preserveArena || reqId !== state.requestId || state.chess.isGameOver()) return;
       if (state.mode === 'play') {
         if (state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
           requestEngineMove();
@@ -739,8 +850,12 @@ async function tryMove(from, to) {
   if (candidates.length === 0) return false;
   let promotion;
   if (candidates.some((m) => m.promotion)) {
-    promotion = await showPromotionDialog(state.chess.turn());
-    if (!promotion) return false;
+    if (state.autoQueen) {
+      promotion = 'q';
+    } else {
+      promotion = await showPromotionDialog(state.chess.turn());
+      if (!promotion) return false;
+    }
   }
   if (state.retryMode && !state.retryMode.solved) {
     return handleRetryMove(from, to, promotion);
@@ -753,6 +868,7 @@ setClockCallbacks({
   onFlag: (loser) => {
     playSound('gameOver');
     showToast(`Zeit abgelaufen — ${loser === 'w' ? 'Schwarz' : 'Weiß'} gewinnt!`);
+    renderGameOverOverlay();
     renderAll();
   }
 });
@@ -778,7 +894,8 @@ setEngineCallbacks({
   updateStatusPill,
   renderEvalChart,
   renderMoveHistory,
-  executeMoveObject
+  executeMoveObject,
+  onEnginesLoaded: () => populateArenaEngineSelects()
 });
 
 function canQueuePremove() {
@@ -807,8 +924,9 @@ el.board.addEventListener('pointerdown', (e) => {
   }
 
   if (e.button === 2) {
-    if (state.premove || state.premoveFrom) {
+    if ((state.premoveQueue && state.premoveQueue.length > 0) || state.premove || state.premoveFrom) {
       state.premove = null;
+      state.premoveQueue = [];
       state.premoveFrom = null;
       renderBoard();
       return;
@@ -829,19 +947,24 @@ el.board.addEventListener('pointerdown', (e) => {
     if (state.premoveFrom && sq !== state.premoveFrom) {
       const pPiece = state.chess.get(state.premoveFrom);
       const backRank = pPiece?.type === 'p' && (sq[1] === '8' || sq[1] === '1');
-      state.premove = { from: state.premoveFrom, to: sq, promotion: backRank ? 'q' : undefined };
+      if (!Array.isArray(state.premoveQueue)) state.premoveQueue = [];
+      if (state.premoveQueue.length < 4) {
+        state.premoveQueue.push({ from: state.premoveFrom, to: sq, promotion: backRank ? 'q' : undefined });
+      }
+      state.premove = state.premoveQueue[0] || null;
       state.premoveFrom = null;
       renderBoard();
       return;
     }
-    if (piece && piece.color === state.playerColor) {
+    if ((piece && piece.color === state.playerColor) || (state.premoveQueue || []).some((pm) => pm.to === sq)) {
       state.premoveFrom = sq;
-      state.drag = { from: sq, code: `${piece.color}${piece.type}`, startX: e.clientX, startY: e.clientY, active: false, ghost: null, isPremove: true };
+      state.drag = { from: sq, code: piece ? `${piece.color}${piece.type}` : `${state.playerColor}p`, startX: e.clientX, startY: e.clientY, active: false, ghost: null, isPremove: true };
       el.board.setPointerCapture(e.pointerId);
       renderBoard();
       return;
     }
     state.premove = null;
+    state.premoveQueue = [];
     state.premoveFrom = null;
     renderBoard();
     return;
@@ -910,7 +1033,11 @@ el.board.addEventListener('pointerup', (e) => {
     if (targetSq && targetSq !== drag.from) {
       const pPiece = state.chess.get(drag.from);
       const backRank = pPiece?.type === 'p' && (targetSq[1] === '8' || targetSq[1] === '1');
-      state.premove = { from: drag.from, to: targetSq, promotion: backRank ? 'q' : undefined };
+      if (!Array.isArray(state.premoveQueue)) state.premoveQueue = [];
+      if (state.premoveQueue.length < 4) {
+        state.premoveQueue.push({ from: drag.from, to: targetSq, promotion: backRank ? 'q' : undefined });
+      }
+      state.premove = state.premoveQueue[0] || null;
       state.premoveFrom = null;
       renderBoard();
       return;
@@ -1563,11 +1690,17 @@ el.btnCopyFen.addEventListener('click', async () => {
 });
 el.btnCopyPgn.addEventListener('click', async () => {
   try {
-    const tmp = new Chess(state.baseFen);
-    for (const m of state.moves) tmp.move({ from: m.from, to: m.to, ...(m.promotion ? { promotion: m.promotion } : {}) });
-    await navigator.clipboard.writeText(tmp.pgn() || '*');
-    showToast('PGN kopiert');
+    const pgn = buildAnnotatedPgn({ baseFen: state.baseFen, moves: state.moves, reviewByPly: state.reviewByPly });
+    await navigator.clipboard.writeText(pgn || '*');
+    showToast('Kommentiertes PGN kopiert');
   } catch { showToast('Kopieren fehlgeschlagen'); }
+});
+el.btnDownloadPgn?.addEventListener('click', () => {
+  try {
+    const pgn = buildAnnotatedPgn({ baseFen: state.baseFen, moves: state.moves, reviewByPly: state.reviewByPly });
+    downloadPgnFile(pgn, `brilliant-chess-${new Date().toISOString().slice(0, 10)}.pgn`);
+    showToast('.pgn heruntergeladen');
+  } catch { showToast('Download fehlgeschlagen'); }
 });
 el.btnToggleIo.addEventListener('click', () => {
   const next = !el.ioDrawer.hidden;
@@ -1816,10 +1949,252 @@ el.settingEstWdl?.addEventListener('change', () => {
   persistSettings();
   renderVerdict();
 });
+el.settingAutoQueen?.addEventListener('change', () => {
+  state.autoQueen = Boolean(el.settingAutoQueen.checked);
+  persistSettings();
+});
+el.selectPieceSet?.addEventListener('change', () => {
+  state.pieceSet = setPieceSet(el.selectPieceSet.value || 'neo');
+  persistSettings();
+  renderBoard();
+});
 el.selectReviewSpeed?.addEventListener('change', () => {
   state.reviewSpeed = el.selectReviewSpeed.value || 'standard';
   persistSettings();
 });
+
+// Chess960 Button
+el.btnChess960?.addEventListener('click', () => {
+  const pos = generateChess960Fen();
+  startNewGame(pos.fen);
+  showToast(`🎲 Chess960 Stellung #${pos.id} (${pos.backRank})`);
+});
+
+// Game-Over Overlay Buttons
+el.btnGameoverClose?.addEventListener('click', () => {
+  state.gameoverDismissed = true;
+  if (el.gameoverOverlay) el.gameoverOverlay.hidden = true;
+});
+el.btnGameoverRematch?.addEventListener('click', () => {
+  startNewGame(START_FEN);
+});
+el.btnGameoverReview?.addEventListener('click', () => {
+  state.gameoverDismissed = true;
+  if (el.gameoverOverlay) el.gameoverOverlay.hidden = true;
+  setMode('analyze');
+  runGameReview();
+});
+
+// Review → Puzzle speichern
+el.btnCoachToPuzzle?.addEventListener('click', () => {
+  const rev = state.reviewByPly.get(state.viewPly);
+  if (!rev?.fenBefore || !rev?.classification) return;
+  const cls = rev.classification;
+  const sol = cls.bestMove || rev.move;
+  if (!sol || sol.length < 4) return;
+  const pvUci = Array.isArray(cls.bestPvUci) && cls.bestPvUci.length > 0 ? cls.bestPvUci.slice(0, 5) : [sol];
+  const entry = {
+    id: `rev-${Date.now()}`,
+    title: `Review Zug ${Math.ceil(rev.ply / 2)}: ${formatSanDe(cls.bestSan || rev.san)}`,
+    player: 'Aus eigener Partie',
+    motif: cls.label || 'Taktik',
+    fen: rev.fenBefore,
+    pvUci,
+    solutionUci: sol,
+    hintPieceSquare: sol.slice(0, 2),
+    hintText: cls.coachText || `Finde den stärksten Zug (${formatSanDe(cls.bestSan || '')})!`
+  };
+  state.savedBrilliants.push(entry);
+  saveJsonStorage(SAVED_BRILLIANTS_KEY, state.savedBrilliants);
+  showToast('Zum Brillant-Trainer hinzugefügt!');
+});
+
+// Trainer-Kategorien & Endspiel-Drill starten
+if (Array.isArray(el.trainerCatBtns)) {
+  for (const btn of el.trainerCatBtns) {
+    btn.addEventListener('click', () => {
+      state.trainerCategory = btn.dataset.cat || 'brilliant';
+      state.trainerIdx = 0;
+      loadTrainerPuzzle(0);
+    });
+  }
+}
+el.btnTrainerPlayEndgame?.addEventListener('click', () => {
+  const p = getCurrentPuzzle();
+  if (!p?.fen) return;
+  state.engineAutoPlay = true;
+  state.playerColor = p.side || 'w';
+  state.orientation = state.playerColor;
+  applyPlayStyle('pure', { triggerSearch: false, toast: false });
+  setMode('play');
+  startNewGame(p.fen);
+  showToast(`Endspiel gegen Reckless Max: ${p.title}`);
+});
+
+// Partien-Archiv & Arena-Leaderboard Modal
+const closeArchiveModal = () => {
+  if (el.archiveModal) el.archiveModal.hidden = true;
+};
+const loadArchivedGame = (game, autoReview = false) => {
+  if (!game || !Array.isArray(game.moves)) return;
+  closeArchiveModal();
+  stopArena();
+  stopAnalysisStream();
+  stopClock();
+  state.baseFen = game.baseFen || START_FEN;
+  state.moves = [...game.moves];
+  state.variations = [];
+  state.activeVariationIdx = 0;
+  state.mainlineSnapshot = null;
+  state.viewPly = state.moves.length;
+  syncChessToViewPly();
+  state.reviewSummary = null;
+  state.reviewByPly.clear();
+  state.evalHistory.clear();
+  state.displayedEval = null;
+  state.analysis = null;
+  state.gameoverDismissed = true;
+  setMode('analyze');
+  renderAll();
+  if (autoReview && state.moves.length > 0) runGameReview();
+};
+const openArchiveModal = (tab = 'games') => {
+  if (!el.archiveModal) return;
+  state.archiveTab = tab;
+  renderArchiveModal({
+    onLoadGame: (g) => loadArchivedGame(g, false),
+    onReviewGame: (g) => loadArchivedGame(g, true)
+  });
+  el.archiveModal.hidden = false;
+};
+el.btnOpenArchive?.addEventListener('click', () => openArchiveModal('games'));
+el.btnCloseArchive?.addEventListener('click', closeArchiveModal);
+el.archiveModal?.addEventListener('click', (e) => {
+  if (e.target === el.archiveModal) closeArchiveModal();
+});
+el.archiveTabGames?.addEventListener('click', () => {
+  state.archiveTab = 'games';
+  renderArchiveModal({ onLoadGame: (g) => loadArchivedGame(g, false), onReviewGame: (g) => loadArchivedGame(g, true) });
+});
+el.archiveTabStats?.addEventListener('click', () => {
+  state.archiveTab = 'stats';
+  renderArchiveModal({ onLoadGame: (g) => loadArchivedGame(g, false), onReviewGame: (g) => loadArchivedGame(g, true) });
+});
+
+// Custom-Modell-Builder
+function renderCustomModelPillsAndList() {
+  const list = Array.isArray(state.customModels) ? state.customModels : [];
+  if (el.modePillsCustomWrap && el.modePillsCustom) {
+    el.modePillsCustomWrap.hidden = list.length === 0;
+    el.modePillsCustom.innerHTML = '';
+    for (const cm of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `mode-pill mode-pill-custom${state.style === 'custom' && state.activeCustomId === cm.id ? ' active' : ''}`;
+      btn.dataset.customId = cm.id;
+      btn.style.setProperty('--mode-accent', cm.accent || '#ec407a');
+      btn.textContent = `🛠 ${cm.name}`;
+      btn.title = `${cm.name} (≤ ${cm.maxLossCp ?? 35} cp)`;
+      btn.addEventListener('click', () => {
+        state.activeCustomId = cm.id;
+        state.style = 'custom';
+        state.architectMode = false;
+        renderModePicker();
+        persistSettings();
+        showToast(`Eigenes Modell: ${cm.name}`);
+        if (state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
+          startAnalysisStream({ force: true });
+        }
+      });
+      el.modePillsCustom.appendChild(btn);
+    }
+  }
+  if (el.customModelList) {
+    el.customModelList.innerHTML = '';
+    for (const cm of list) {
+      const row = document.createElement('div');
+      row.className = 'archive-row';
+      const meta = document.createElement('div');
+      meta.className = 'archive-meta';
+      const title = document.createElement('strong');
+      title.textContent = cm.name;
+      title.style.color = cm.accent || '#ec407a';
+      const sub = document.createElement('span');
+      sub.className = 'muted-meta mono';
+      sub.textContent = `≤ ${cm.maxLossCp} cp · Opfer ${cm.weights?.sacrifice ?? 0} · Schach ${cm.weights?.check ?? 0} · König ${cm.weights?.kingWalk ?? 0}`;
+      meta.append(title, sub);
+      const bDel = document.createElement('button');
+      bDel.type = 'button';
+      bDel.className = 'btn btn-secondary btn-xs';
+      bDel.textContent = 'Löschen';
+      bDel.addEventListener('click', () => {
+        state.customModels = state.customModels.filter((m) => m.id !== cm.id);
+        saveJsonStorage(CUSTOM_MODELS_KEY, state.customModels);
+        if (state.activeCustomId === cm.id) {
+          state.activeCustomId = null;
+          if (state.style === 'custom') state.style = 'brilliant';
+        }
+        renderCustomModelPillsAndList();
+        populateArenaModelSelects();
+        renderModePicker();
+      });
+      row.append(meta, bDel);
+      el.customModelList.appendChild(row);
+    }
+  }
+}
+
+const closeCustomModelModal = () => {
+  if (el.customModelModal) el.customModelModal.hidden = true;
+};
+const openCustomModelModal = () => {
+  renderCustomModelPillsAndList();
+  if (el.customModelModal) el.customModelModal.hidden = false;
+};
+el.btnOpenCustomModel?.addEventListener('click', openCustomModelModal);
+el.btnCloseCustomModel?.addEventListener('click', closeCustomModelModal);
+el.customModelModal?.addEventListener('click', (e) => {
+  if (e.target === el.customModelModal) closeCustomModelModal();
+});
+if (el.customModelForm) {
+  el.customModelForm.querySelectorAll('input[type="range"]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const span = el.customModelForm.querySelector(`[data-cm-val="${inp.name}"]`);
+      if (span) span.textContent = inp.value;
+    });
+  });
+  el.customModelForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nameEl = document.getElementById('cm-name');
+    const accentEl = document.getElementById('cm-accent');
+    const maxEl = document.getElementById('cm-maxloss');
+    const name = (nameEl?.value || '').trim();
+    if (!name) return;
+    const weights = {};
+    el.customModelForm.querySelectorAll('input[type="range"]').forEach((inp) => {
+      weights[inp.name] = Number(inp.value) || 0;
+    });
+    const prof = {
+      id: `cm-${Date.now()}`,
+      name,
+      accent: accentEl?.value || '#ec407a',
+      maxLossCp: Math.max(0, Math.min(250, Number(maxEl?.value) || 40)),
+      weights
+    };
+    if (!Array.isArray(state.customModels)) state.customModels = [];
+    state.customModels.push(prof);
+    saveJsonStorage(CUSTOM_MODELS_KEY, state.customModels);
+    state.activeCustomId = prof.id;
+    state.style = 'custom';
+    state.architectMode = false;
+    if (nameEl) nameEl.value = '';
+    renderCustomModelPillsAndList();
+    populateArenaModelSelects();
+    renderModePicker();
+    closeCustomModelModal();
+    showToast(`Eigenes Modell „${prof.name}“ gespeichert!`);
+  });
+}
 
 // Tastenkürzel (ausgelagert in ./js/shortcuts.js)
 initShortcuts({
@@ -1829,6 +2204,8 @@ initShortcuts({
   exitShowMoves,
   closeSettingsModal,
   closeModelsModal,
+  closeArchiveModal,
+  closeCustomModelModal,
   clearSelection,
   renderBoard
 });
@@ -1836,10 +2213,13 @@ initShortcuts({
 // Start
 restoreSettings();
 restoreGameState();
+renderCustomModelPillsAndList();
 initEditor();
 initArena({
   executeMoveObject,
   renderAll,
+  startNewGame,
+  openLeaderboard: () => openArchiveModal('stats'),
   stopStream: stopAnalysisStream,
   startReview: () => {
     setMode('analyze');

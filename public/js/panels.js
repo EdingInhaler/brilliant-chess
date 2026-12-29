@@ -107,16 +107,33 @@ export function renderEvalBar() {
 }
 
 export function renderModePicker() {
-  const activeStyle = PLAY_MODE_META[state.style] ? state.style : 'brilliant';
-  const meta = PLAY_MODE_META[activeStyle];
+  const isCustom = state.style === 'custom' && Array.isArray(state.customModels) && state.customModels.length > 0;
+  const activeCustom = isCustom ? state.customModels.find((m) => m.id === state.activeCustomId) : null;
+  const activeStyle = PLAY_MODE_META[state.style] ? state.style : (activeCustom ? 'custom' : 'brilliant');
+  const meta = activeCustom
+    ? {
+        id: 'custom',
+        label: activeCustom.name,
+        accent: activeCustom.accent || '#ec407a',
+        limitLabel: `≤ ${activeCustom.maxLossCp ?? 35} cp`,
+        description: `Eigenes Modell (Opfer ${activeCustom.weights?.sacrifice ?? 0}, Schach ${activeCustom.weights?.check ?? 0}, König ${activeCustom.weights?.kingWalk ?? 0}, Bauern ${activeCustom.weights?.pawnStorm ?? 0}).`
+      }
+    : (PLAY_MODE_META[activeStyle] || PLAY_MODE_META.brilliant);
   if (Array.isArray(el.modePills)) {
     for (const btn of el.modePills) {
       const m = PLAY_MODE_META[btn.dataset.style];
-      const isMatch = btn.dataset.style === activeStyle;
+      const isMatch = activeStyle !== 'custom' && btn.dataset.style === activeStyle;
       btn.classList.toggle('active', isMatch);
       btn.setAttribute('aria-pressed', String(isMatch));
       if (m) btn.title = `${m.label} (${m.limitLabel}): ${m.description}`;
     }
+  }
+  if (el.modePillsCustom) {
+    el.modePillsCustom.querySelectorAll('.mode-pill-custom').forEach((btn) => {
+      const isMatch = activeStyle === 'custom' && btn.dataset.customId === state.activeCustomId;
+      btn.classList.toggle('active', isMatch);
+      btn.setAttribute('aria-pressed', String(isMatch));
+    });
   }
   if (el.modeDesc) {
     el.modeDesc.textContent = meta.description;
@@ -895,8 +912,10 @@ export function renderCoachCard() {
   const hasLine = (Array.isArray(cls.bestPvUci) && cls.bestPvUci.length > 0) ||
     (Array.isArray(cls.refutationPvUci) && cls.refutationPvUci.length > 0);
   const canRetry = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls.type) || Boolean(cls.missedBrilliant);
+  const canToPuzzle = ['blunder', 'mistake', 'miss', 'brilliant'].includes(cls.type) && Boolean(rev.fenBefore && (cls.bestMove || rev.move));
   if (el.btnCoachShow) el.btnCoachShow.hidden = !hasLine;
   if (el.btnCoachRetry) el.btnCoachRetry.hidden = !canRetry || !rev.fenBefore || !cls.bestMove;
+  if (el.btnCoachToPuzzle) el.btnCoachToPuzzle.hidden = !canToPuzzle;
   if (el.btnCoachNext) el.btnCoachNext.disabled = state.viewPly >= state.moves.length;
 }
 
@@ -1058,10 +1077,27 @@ export function renderTrainerPanel() {
   const list = getAllPuzzles();
   const p = getCurrentPuzzle();
   if (!p) return;
+  if (Array.isArray(el.trainerCatBtns)) {
+    for (const btn of el.trainerCatBtns) {
+      const act = btn.dataset.cat === state.trainerCategory;
+      btn.classList.toggle('active', act);
+      btn.setAttribute('aria-pressed', String(act));
+    }
+  }
   el.trainerProgress.textContent = `${state.trainerIdx + 1} / ${list.length}`;
   el.trainerStreak.textContent = `Streak: ${state.trainerStreak}`;
   el.trainerTitle.textContent = p.title;
-  el.trainerSub.textContent = `${p.player} · ${p.motif}`;
+  if (state.trainerCategory === 'endgame') {
+    el.trainerSub.textContent = `${p.sub || 'Endspiel-Drill'}`;
+    if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = false;
+  } else {
+    el.trainerSub.textContent = `${p.player || 'Drill'} · ${p.motif || ''}`;
+    if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = true;
+  }
+  const isInteractive = state.trainerCategory !== 'endgame';
+  if (el.btnTrainerHint1) el.btnTrainerHint1.hidden = !isInteractive;
+  if (el.btnTrainerHint2) el.btnTrainerHint2.hidden = !isInteractive;
+  if (el.btnTrainerSolution) el.btnTrainerSolution.hidden = !isInteractive;
 }
 
 export function renderTurnAndControls() {

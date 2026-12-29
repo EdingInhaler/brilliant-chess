@@ -16,6 +16,7 @@ import {
 import {
   buildRecentFenCounts,
   evaluateChecklessCandidate,
+  evaluateCustomCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -30,6 +31,7 @@ import {
 export {
   buildRecentFenCounts,
   evaluateChecklessCandidate,
+  evaluateCustomCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
   evaluateFortresslessCandidate,
@@ -405,17 +407,45 @@ export function normalizeModeId(raw) {
   if (lower === 'pawn' || lower === 'pawns' || lower === 'storm' || lower === 'push' || lower === 'pushless') return 'pawnless';
   if (lower === 'notrade' || lower === 'keep' || lower === 'complex' || lower === 'tension') return 'tradeless';
   if (lower === 'random' || lower === 'rng' || lower === 'wild' || lower === 'dice' || lower === 'chaosless') return 'randomless';
+  if (lower === 'custom') return 'custom';
   if (lower === 'tal' || lower === 'precise' || Object.prototype.hasOwnProperty.call(PLAY_MODES, lower)) {
     return lower;
   }
   return null;
 }
 
-export function getModeConfig(modeId) {
+export function getModeConfig(modeId, customProfile = null) {
   const norm = normalizeModeId(modeId);
   if (norm === 'tal') return PLAY_MODES.brilliant;
   if (norm === 'precise') {
     return { ...PLAY_MODES.gm, id: 'precise', brilliantMaxLossCp: 10 };
+  }
+  if (norm === 'custom') {
+    const rawMax = Number(customProfile?.maxLossCp);
+    const maxLossCp = Number.isFinite(rawMax) ? Math.max(0, Math.min(250, Math.round(rawMax))) : 35;
+    const name = typeof customProfile?.name === 'string' && customProfile.name.trim()
+      ? customProfile.name.trim().slice(0, 32)
+      : 'Eigenes Modell';
+    return {
+      id: 'custom',
+      group: 'custom',
+      label: name,
+      shortLabel: name,
+      badge: '🛠 Custom',
+      accent: typeof customProfile?.accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(customProfile.accent)
+        ? customProfile.accent
+        : '#ec407a',
+      limitLabel: `≤ ${maxLossCp} cp`,
+      maxLossCp,
+      maxWinDropPct: Math.max(1.5, maxLossCp / 10),
+      minEvalCp: -120,
+      minMultiPV: 8,
+      brilliantHunt: Number(customProfile?.weights?.sacrifice || 0) > 20,
+      sacrificeProbe: false,
+      brilliantLookahead: false,
+      architectMode: false,
+      description: 'Benutzerdefiniertes Modell.'
+    };
   }
   return (norm && PLAY_MODES[norm]) || PLAY_MODES.brilliant;
 }
@@ -939,30 +969,146 @@ export function buildPureEngineResult(fen, rawCandidates, { telemetry = null, is
   };
 }
 
+function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, maxLossCp = 45 } = {}) {
+  if (!Array.isArray(candidates) || candidates.length < 2) return { candidates, avoided: false };
+  const recentFens = buildRecentFenCounts(baseFen, uciMoves);
+  if (recentFens.size === 0) return { candidates, avoided: false };
+  const best = candidates[0];
+  if (!best || best.scoreType === 'mate' || (best.cp ?? best.score ?? 0) < -60) {
+    return { candidates, avoided: false };
+  }
+  const bestCp = best.cp ?? best.score ?? 0;
+  const repeats = new Set();
+  const nonRepeating = [];
+  for (const c of candidates) {
+    let isRep = false;
+    try {
+      const p = parseUciMove(c.move);
+      if (p) {
+        const probe = new Chess(fen);
+        const mv = probe.move(p);
+        if (mv) {
+          isRep = Boolean(
+            probe.isThreefoldRepetition() ||
+            probe.isDraw() ||
+            (recentFens.get(fenCorePrefix(probe.fen())) || 0) >= 1
+          );
+        }
+      }
+    } catch {
+      isRep = false;
+    }
+    if (isRep) {
+      repeats.add(c);
+    } else if (c.scoreType === 'cp') {
+      const cCp = c.cp ?? c.score ?? 0;
+      const loss = bestCp - cCp;
+      if (loss <= Math.max(45, maxLossCp) && cCp >= -45) {
+        nonRepeating.push(c);
+      }
+    }
+  }
+  if (repeats.size > 0 && nonRepeating.length > 0) {
+    return { candidates: nonRepeating, avoided: repeats.has(best) };
+  }
+  return { candidates, avoided: false };
+}
+
 /**
  * Zentrale Modus-Auswahl: jeder starke Modus prägt einen eigenen Stil innerhalb enger Qualitätsgrenzen.
  */
-export function selectMoveByMode(fen, result, { style = 'tal', elo = 1600, rng = Math.random, nativeEloActive = false, baseFen = null, uciMoves = null } = {}) {
+export function selectMoveByMode(
+  fen,
+  result,
+  {
+    style = 'tal',
+    elo = 1600,
+    rng = Math.random,
+    nativeEloActive = false,
+    baseFen = null,
+    uciMoves = null,
+    avoidRepetition = false,
+    customProfile = null
+  } = {}
+) {
   if (!result || !Array.isArray(result.candidates) || result.candidates.length === 0) {
     return result;
   }
 
   const normStyle = normalizeModeId(style) || 'brilliant';
-  const cfg = getModeConfig(normStyle);
-  const candidates = result.candidates;
+  const cfg = getModeConfig(normStyle, customProfile);
+  let candidates = result.candidates;
+  let avoidedRepetition = false;
+
+  if (avoidRepetition && normStyle !== 'drawless' && normStyle !== 'loseless') {
+    const filtered = filterAntiRepetitionCandidates(fen, candidates, {
+      baseFen,
+      uciMoves,
+      maxLossCp: Math.max(45, cfg.maxLossCp ?? 45)
+    });
+    candidates = filtered.candidates;
+    avoidedRepetition = filtered.avoided;
+  }
   const best = candidates[0];
+  const withAntiDrawTag = (res) => {
+    if (!avoidedRepetition || !res) return res;
+    const prevReasons = Array.isArray(res.modeReasons) ? res.modeReasons : [];
+    return {
+      ...res,
+      modeReasons: prevReasons.includes('Anti-Remis') ? prevReasons : ['Anti-Remis', ...prevReasons]
+    };
+  };
 
   if (normStyle === 'pure') {
-    return {
+    const reason = avoidedRepetition
+      ? 'Reckless Max (Anti-Remis): vermeidet Zugwiederholung'
+      : 'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)';
+    return withAntiDrawTag({
       ...buildModeResult(
         result,
         best,
         cfg,
-        'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)',
-        { isBrilliant: false, isBrilliantSetup: false, plannedSacrifice: null, modeReasons: ['100% Raw Engine'] }
+        reason,
+        {
+          isBrilliant: false,
+          isBrilliantSetup: false,
+          plannedSacrifice: null,
+          modeReasons: avoidedRepetition ? ['Anti-Remis', '100% Raw Engine'] : ['100% Raw Engine']
+        }
       ),
       pureMode: true
-    };
+    });
+  }
+
+  if (normStyle === 'custom') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: Math.max(50, cfg.maxLossCp + 20)
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateCustomCandidate(fen, c, best, customProfile) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 8
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return withAntiDrawTag(buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `${cfg.label} (${lossTag}): ${topReasons || 'Benutzerdefiniertes Profil'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons.length ? picked.eval.reasons : [cfg.label]
+      }
+    ));
   }
 
   if (normStyle === 'trickieless') {

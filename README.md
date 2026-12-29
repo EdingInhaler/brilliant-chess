@@ -1,6 +1,6 @@
-# Brilliant Chess v5.0
+# Brilliant Chess v6.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **Modell-Arena (Modell vs. Modell)**, **echter Fallen-Dichte für `Trickieless`**, **proaktiver Wiederholungs-/Endspiel-Erkennung für `Drawless`**, **parallelem Multi-Worker Game Review**, **aufgeräumtem 1080p-Layout mit Settings-Modal**, **kompakten Brett-Pfeilen**, **Premove**, **geschätzter WDL-Leiste**, **Eröffnungs-Explorer (`GET /api/book`)**, **Windows 1-Klick-Start (`start.bat` / `update.bat`)** und **Benchmark (`npm run bench`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **Arena 2.0 (Serien, Mini-Turnier, Startpakete, Anti-Remis & Engine-vs-Engine)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Endspiel-/Eröffnungs-Drills**, **Review → Puzzle**, **kommentiertem PGN-Export**, **Spielende-Overlay**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,16 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v6.0 (Komplett-Ausbau)
+
+- **Arena 2.0 (`public/js/arena.js`, `arenaPresets.js`):** Mehrpartien-Serien (`1/2/4/6/10` mit Farbtausch), **`🏆 Mini-Turnier`** (6-Partien Round-Robin), wählbare Startpakete (*Scharfe Gambits*, *Unbalanciert*, *Endspiele*, *Chess960*), **Anti-Remis (`avoidRepetition`)**, optionales **Engine-vs-Engine** (bei 2+ lokalen Engines) und gespeichertes **Elo-Leaderboard**.
+- **Partien-Archiv & Persönliche Statistiken (`public/js/archive.js`):** Automatisches Speichern beendeter Partien (Spielen & Arena) mit Filter, Laden, Auswerten, Löschen sowie Bilanz & `!!`-Statistiken.
+- **Custom-Modell-Builder (`evaluateCustomCandidate`):** Eigene Modelle mit Name, Farbe, Verlustgrenze und 7 Gewichtungs-Reglern erstellen, speichern und direkt in Spiel, Analyse & Arena verwenden.
+- **Chess960 (`engine/chess960.js`):** Vollständiger Scharnagl-Generator (`0–959`) via **`🎲 960`**-Button und als Arena-Startpaket.
+- **Trainer & Review-Integration (`puzzles.js`, `pgnExport.js`):** 6 neue **Endspiel-Drills** (gegen `Reckless Max` ausspielbar), 6 **Eröffnungs-Drills**, **`+ Als Puzzle`** direkt aus dem Game Review sowie kommentierter PGN-Export/Download (`[%eval ...]`, `!!`, `!`, `?!`, `?`, `??`).
+- **Brett-Feinschliff (`public/pieces.js`, `board.js`):** **Spielende-Overlay** direkt auf dem Brett, **3 Figuren-Stile** (*Neo*, *Klassik*, *Minimal*), **Auto-Dame** und **Multi-Premove** (bis 4 Züge).
+- **Projektseite (`docs/index.html`):** Fertige statische GitHub-Pages-Seite (ideal für `brilliantchess.me`).
 
 ## Features in v5.1 (19 Modelle inkl. Anti- & Fun-Modelle)
 

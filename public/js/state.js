@@ -1,16 +1,17 @@
 import { Chess } from '/vendor/chess.js';
-import { BRILLIANT_PUZZLES } from '/puzzles.js';
+import { BRILLIANT_PUZZLES, ENDGAME_DRILLS, OPENING_DRILLS } from '/puzzles.js';
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 13;
+export const SETTINGS_REV = 14;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
 export const IMPORT_STORAGE_KEY = 'brilliant-chess-v3-import';
+export const CUSTOM_MODELS_KEY = 'brilliant-chess-v6-custom-models';
 const MAX_CACHE_ENTRIES = 120;
 
 export const PLAY_MODE_META = {
@@ -433,17 +434,40 @@ export const state = {
   compactArrows: true,
   estimatedWdl: true,
   premove: null,
+  premoveQueue: [],
   premoveFrom: null,
   reviewSpeed: 'standard',
   bookMoves: [],
+  // v6.0 Extensions
+  pieceSet: 'neo',
+  autoQueen: false,
+  customModels: loadJsonStorage(CUSTOM_MODELS_KEY, []),
+  activeCustomId: null,
+  trainerCategory: 'brilliant',
+  availableEngines: [],
+  gameoverDismissed: false,
+  gameSavedForCurrentId: false,
+  gameId: `g-${Date.now()}`,
+  archiveTab: 'games',
   arena: {
     running: false,
     paused: false,
     whiteModel: 'trickieless',
-    blackModel: 'fortressless',
-    depth: 14,
-    delayMs: 600,
+    blackModel: 'gambitless',
+    baseWhiteModel: 'trickieless',
+    baseBlackModel: 'gambitless',
+    depth: 12,
+    delayMs: 500,
     useBook: true,
+    antiDraw: true,
+    startPack: 'gambits',
+    currentStartName: '',
+    seriesTotal: 4,
+    seriesPlayed: 0,
+    seriesScore: { aWins: 0, bWins: 0, draws: 0 },
+    whiteEngine: '',
+    blackEngine: '',
+    tournamentQueue: null,
     abortController: null,
     timerId: null,
     runToken: 0
@@ -458,6 +482,7 @@ export const el = {
   tabPure: document.getElementById('tab-pure'),
   tabArena: document.getElementById('tab-arena'),
   tabTrainer: document.getElementById('tab-trainer'),
+  btnOpenArchive: document.getElementById('btn-open-archive'),
   btnOpenSettings: document.getElementById('btn-open-settings'),
   btnSettingsSummaryOpen: document.getElementById('btn-settings-summary-open'),
   btnCloseSettings: document.getElementById('btn-close-settings'),
@@ -465,20 +490,38 @@ export const el = {
   settingsSummaryText: document.getElementById('settings-summary-text'),
   settingCompactArrows: document.getElementById('setting-compact-arrows'),
   settingEstWdl: document.getElementById('setting-est-wdl'),
+  settingAutoQueen: document.getElementById('setting-auto-queen'),
+  selectPieceSet: document.getElementById('select-piece-set'),
   selectReviewSpeed: document.getElementById('select-review-speed'),
+  btnChess960: document.getElementById('btn-chess960'),
   bookExplorer: document.getElementById('book-explorer'),
   bookExplorerMoves: document.getElementById('book-explorer-moves'),
+  gameoverOverlay: document.getElementById('gameover-overlay'),
+  gameoverTitle: document.getElementById('gameover-title'),
+  gameoverSub: document.getElementById('gameover-sub'),
+  btnGameoverRematch: document.getElementById('btn-gameover-rematch'),
+  btnGameoverReview: document.getElementById('btn-gameover-review'),
+  btnGameoverClose: document.getElementById('btn-gameover-close'),
   arenaControls: document.getElementById('arena-controls'),
   arenaWhiteModel: document.getElementById('arena-white-model'),
   arenaBlackModel: document.getElementById('arena-black-model'),
   btnArenaSwap: document.getElementById('btn-arena-swap'),
+  arenaStartPack: document.getElementById('arena-start-pack'),
+  arenaSeriesTotal: document.getElementById('arena-series-total'),
   arenaDepth: document.getElementById('arena-depth'),
   arenaDelay: document.getElementById('arena-delay'),
   arenaUseBook: document.getElementById('arena-use-book'),
+  arenaAntiDraw: document.getElementById('arena-anti-draw'),
+  arenaEnginesRow: document.getElementById('arena-engines-row'),
+  arenaWhiteEngine: document.getElementById('arena-white-engine'),
+  arenaBlackEngine: document.getElementById('arena-black-engine'),
+  arenaScoreboard: document.getElementById('arena-scoreboard'),
   btnArenaStart: document.getElementById('btn-arena-start'),
+  btnArenaTournament: document.getElementById('btn-arena-tournament'),
   btnArenaPause: document.getElementById('btn-arena-pause'),
   btnArenaStop: document.getElementById('btn-arena-stop'),
   btnArenaReview: document.getElementById('btn-arena-review'),
+  btnArenaLeaderboard: document.getElementById('btn-arena-leaderboard'),
   arenaStatus: document.getElementById('arena-status'),
   pureControls: document.getElementById('pure-controls'),
   pureEngineBadge: document.getElementById('pure-engine-badge'),
@@ -683,10 +726,26 @@ export const el = {
   valMultiPV: document.getElementById('val-multipv'),
   valTolerance: document.getElementById('val-tolerance'),
   btnOpenModels: document.getElementById('btn-open-models'),
+  btnOpenCustomModel: document.getElementById('btn-open-custom-model'),
+  modePillsCustomWrap: document.getElementById('mode-pills-custom-wrap'),
+  modePillsCustom: document.getElementById('mode-pills-custom'),
   btnArenaModels: document.getElementById('btn-arena-models'),
   modelsModal: document.getElementById('models-modal'),
   btnCloseModels: document.getElementById('btn-close-models'),
   modelsModalBody: document.getElementById('models-modal-body'),
+  archiveModal: document.getElementById('archive-modal'),
+  btnCloseArchive: document.getElementById('btn-close-archive'),
+  archiveTabGames: document.getElementById('archive-tab-games'),
+  archiveTabStats: document.getElementById('archive-tab-stats'),
+  archiveModalBody: document.getElementById('archive-modal-body'),
+  customModelModal: document.getElementById('custom-model-modal'),
+  btnCloseCustomModel: document.getElementById('btn-close-custom-model'),
+  customModelForm: document.getElementById('custom-model-form'),
+  customModelList: document.getElementById('custom-model-list'),
+  btnCoachToPuzzle: document.getElementById('btn-coach-to-puzzle'),
+  btnDownloadPgn: document.getElementById('btn-download-pgn'),
+  trainerCatBtns: [...document.querySelectorAll('.trainer-cat-btn')],
+  btnTrainerPlayEndgame: document.getElementById('btn-trainer-play-endgame'),
   arenaWhiteDesc: document.getElementById('arena-white-desc'),
   arenaBlackDesc: document.getElementById('arena-black-desc'),
   promoModal: document.getElementById('promotion-modal'),
@@ -705,7 +764,14 @@ export function showToast(msg) {
   }, 2400);
 }
 
+export function getActiveCustomProfile(id = state.activeCustomId) {
+  if (!id || !Array.isArray(state.customModels)) return null;
+  return state.customModels.find((m) => m.id === id) || null;
+}
+
 export function getAllPuzzles() {
+  if (state.trainerCategory === 'endgame') return ENDGAME_DRILLS;
+  if (state.trainerCategory === 'opening') return OPENING_DRILLS;
   return [...BRILLIANT_PUZZLES, ...state.savedBrilliants];
 }
 
@@ -764,6 +830,7 @@ export function getSearchSettings() {
     };
   }
   const probeEnabled = Boolean(el.settingSacrificeProbe?.checked ?? true);
+  const customProfile = state.style === 'custom' ? getActiveCustomProfile() : null;
   return {
     depth: parseInt(el.settingDepth.value, 10) || 20,
     multiPV: parseInt(el.settingMultiPV.value, 10) || 6,
@@ -779,6 +846,7 @@ export function getSearchSettings() {
     architectMode: Boolean(state.architectMode),
     pureMode: false,
     style: state.style,
+    ...(customProfile ? { customProfile } : {}),
     elo: state.elo
   };
 }

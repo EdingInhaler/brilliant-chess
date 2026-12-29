@@ -13,7 +13,6 @@ import {
   createEmptyCounts,
   discoverLocalEngines,
   estimateGameRating,
-  estimateWdlFromCp,
   fetchOnlineGames,
   getMaxHardware,
   getModeConfig,
@@ -33,6 +32,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const CHESS_JS_ESM = path.join(__dirname, 'node_modules', 'chess.js', 'dist', 'esm', 'chess.js');
 const OPENINGS_JS = path.join(__dirname, 'openings.js');
 const PUZZLES_JS = path.join(__dirname, 'puzzles.js');
+const CHESS960_JS = path.join(__dirname, 'engine', 'chess960.js');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -224,6 +224,7 @@ export function createAppServer(options = {}) {
   });
 
   let lastError = null;
+  const extraEngines = new Map();
 
   async function ensureEngine() {
     try {
@@ -234,6 +235,36 @@ export function createAppServer(options = {}) {
       lastError = err.message || String(err);
       throw err;
     }
+  }
+
+  async function getEngineForRequest(reqEnginePath) {
+    const clean = typeof reqEnginePath === 'string' ? reqEnginePath.trim() : '';
+    if (!clean || clean === engine.enginePath) {
+      return ensureEngine();
+    }
+    const available = discoverLocalEngines(__dirname);
+    const matched = available.find((e) => e.path === clean || e.name === clean);
+    if (!matched) {
+      throw new Error(`Unbekannte lokale Engine: ${clean}`);
+    }
+    if (matched.path === engine.enginePath) {
+      return ensureEngine();
+    }
+    let sub = extraEngines.get(matched.path);
+    if (!sub) {
+      sub = new BrilliantEngine({
+        enginePath: matched.path,
+        defaultDepth,
+        defaultMultiPV,
+        timeoutMs,
+        threads: Math.max(1, Math.floor((engine.threads || 2) / 2)),
+        hash: Math.min(256, engine.hash || 128),
+        syzygyPath: engine.syzygyPath
+      });
+      extraEngines.set(matched.path, sub);
+    }
+    await sub.init();
+    return sub;
   }
 
   function validateFenPayload(body) {
@@ -322,11 +353,27 @@ export function createAppServer(options = {}) {
         searchOpts.brilliantLookahead = false;
         searchOpts.architectMode = false;
         searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'custom') {
+        let parsedCustom = null;
+        if (src.customProfile && typeof src.customProfile === 'object') {
+          parsedCustom = src.customProfile;
+        } else if (typeof src.customProfile === 'string' && src.customProfile.trim()) {
+          try { parsedCustom = JSON.parse(src.customProfile); } catch { parsedCustom = null; }
+        }
+        if (parsedCustom) searchOpts.customProfile = parsedCustom;
+        searchOpts.brilliantHunt = Number(parsedCustom?.weights?.sacrifice || 0) > 20;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
       } else if (normStyle === 'gm' || normStyle === 'precise') {
         if (src.architectMode !== true && src.architectMode !== 'true') {
           searchOpts.architectMode = false;
         }
       }
+    }
+    if (src.avoidRepetition === true || src.avoidRepetition === 'true') {
+      searchOpts.avoidRepetition = true;
     }
     if (src.architectMaxLossCp !== undefined && src.architectMaxLossCp !== null && src.architectMaxLossCp !== '') {
       searchOpts.architectMaxLossCp = clampInt(src.architectMaxLossCp, 0, 25, 10);
@@ -365,7 +412,7 @@ export function createAppServer(options = {}) {
     const reqArchitect = !isPureMove && (body.architectMode === true || body.architectMode === 'true' || style === 'architect');
 
     // Optionales eingebautes / lokales Eröffnungsbuch für sofortige, abwechslungsreiche Partien
-    const skipBookForStyle = isPureMove || style === 'loseless' || style === 'kingless' || style === 'randomless';
+    const skipBookForStyle = isPureMove || style === 'loseless' || style === 'kingless' || style === 'randomless' || style === 'custom';
     if (isMove && body.useOpeningBook === true && !skipBookForStyle) {
       const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style });
       if (book) {
@@ -429,7 +476,7 @@ export function createAppServer(options = {}) {
       if (isPureMove) {
         searchOpts.pureMode = true;
         searchOpts.style = 'pure';
-        searchOpts.multiPV = 1;
+        searchOpts.multiPV = searchOpts.avoidRepetition ? 4 : 1;
         searchOpts.deepVerify = false;
         searchOpts.smartStop = false;
         searchOpts.fastForcedMove = false;
@@ -462,6 +509,10 @@ export function createAppServer(options = {}) {
           searchOpts.sacrificeProbe = false;
           searchOpts.brilliantLookahead = false;
           searchOpts.multiPV = Math.max(searchOpts.multiPV, 20);
+        } else if (style === 'custom') {
+          searchOpts.sacrificeProbe = false;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
         } else if (style === 'kingless' || style === 'randomless' || style === 'pawnless' || style === 'tradeless') {
           const mcfgMove = getModeConfig(style);
           searchOpts.brilliantHunt = false;
@@ -482,7 +533,7 @@ export function createAppServer(options = {}) {
     }
 
     try {
-      const eng = await ensureEngine();
+      const eng = await getEngineForRequest(body.enginePath);
       if (isMove && style === 'human') {
         if (eng.supportsLimitStrength) {
           searchOpts.limitStrength = { enabled: true, elo };
@@ -506,10 +557,24 @@ export function createAppServer(options = {}) {
         result = pickMoveForStyle(fen, result, {
           style,
           elo,
-          nativeEloActive: Boolean(result.nativeEloActive)
+          nativeEloActive: Boolean(result.nativeEloActive),
+          baseFen: searchOpts.baseFen,
+          uciMoves: searchOpts.uciMoves,
+          avoidRepetition: Boolean(searchOpts.avoidRepetition),
+          customProfile: searchOpts.customProfile || null
         });
       }
-      if (isMove && !options.enginePath && options.enablePrefetch !== false && style !== 'loseless' && style !== 'randomless' && result && !result.isBook && result.pv?.length >= 2) {
+      if (
+        isMove &&
+        !options.enginePath &&
+        options.enablePrefetch !== false &&
+        !body.enginePath &&
+        !searchOpts.avoidRepetition &&
+        !['loseless', 'randomless', 'custom'].includes(style) &&
+        result &&
+        !result.isBook &&
+        result.pv?.length >= 2
+      ) {
         try {
           const pChess = new Chess(fen);
           const m1 = pChess.move({ from: result.pv[0].slice(0, 2), to: result.pv[0].slice(2, 4), ...(result.pv[0][4] ? { promotion: result.pv[0][4] } : {}) });
@@ -596,6 +661,8 @@ export function createAppServer(options = {}) {
       brilliantLookahead: reqUrl.searchParams.get('brilliantLookahead'),
       style: reqUrl.searchParams.get('style'),
       pureMode: reqUrl.searchParams.get('pureMode'),
+      customProfile: reqUrl.searchParams.get('customProfile'),
+      avoidRepetition: reqUrl.searchParams.get('avoidRepetition'),
       baseFen: reqUrl.searchParams.get('baseFen'),
       moves: reqUrl.searchParams.get('moves')
     };
@@ -1151,6 +1218,9 @@ export function createAppServer(options = {}) {
     if (pathname === '/puzzles.js') {
       return serveFile(req, res, PUZZLES_JS);
     }
+    if (pathname === '/chess960.js') {
+      return serveFile(req, res, CHESS960_JS);
+    }
 
     const safePath = pathname === '/' ? '/index.html' : pathname;
     const resolved = path.normalize(path.join(PUBLIC_DIR, safePath));
@@ -1170,7 +1240,12 @@ export function createAppServer(options = {}) {
   };
 
   const shutdown = async () => {
-    await engine.close();
+    const closers = [engine.close()];
+    for (const sub of extraEngines.values()) {
+      closers.push(sub.close());
+    }
+    extraEngines.clear();
+    await Promise.allSettled(closers);
   };
 
   return { server, engine, warmUp, shutdown };
@@ -1183,7 +1258,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v5.0 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v6.0 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

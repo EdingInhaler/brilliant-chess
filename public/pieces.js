@@ -162,16 +162,89 @@ const PIECE_SVGS = {
   bk: buildKing('b')
 };
 
-const URI_CACHE = new Map();
-
-export const pieceSvg = (code) => PIECE_SVGS[code] || '';
-
-export const pieceDataUri = (code) => {
-  if (!PIECE_SVGS[code]) return '';
-  if (!URI_CACHE.has(code)) {
-    URI_CACHE.set(code, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PIECE_SVGS[code])}`);
+const PALETTES = {
+  neo: {
+    w: { fill: '#ffffff', shade: '#d8dadb', stroke: '#434240', inner: '#434240' },
+    b: { fill: '#555351', shade: '#403e3c', stroke: '#2a2927', inner: '#353331' },
+    strokeWidth: '2.8',
+    shaded: true
+  },
+  classic: {
+    w: { fill: '#fdf4dc', shade: '#e0cc9f', stroke: '#2c2118', inner: '#5e442c' },
+    b: { fill: '#382c24', shade: '#221914', stroke: '#16100c', inner: '#c8b48c' },
+    strokeWidth: '3.2',
+    shaded: true
+  },
+  minimal: {
+    w: { fill: '#ffffff', shade: '#ffffff', stroke: '#262626', inner: '#262626' },
+    b: { fill: '#262626', shade: '#262626', stroke: '#d6d6d6', inner: '#bdbdbd' },
+    strokeWidth: '3.0',
+    shaded: false
   }
-  return URI_CACHE.get(code);
+};
+
+function buildSetSvgs(setName) {
+  const pal = PALETTES[setName] || PALETTES.neo;
+  const map = {};
+  for (const side of ['w', 'b']) {
+    const base = {
+      p: buildPawn(side),
+      r: buildRook(side),
+      n: buildKnight(side),
+      b: buildBishop(side),
+      q: buildQueen(side),
+      k: buildKing(side)
+    };
+    const orig = PALETTE[side];
+    const next = pal[side];
+    for (const [k, raw] of Object.entries(base)) {
+      let out = raw;
+      if (setName !== 'neo') {
+        out = out
+          .replaceAll(`fill="${orig.fill}"`, `fill="${next.fill}"`)
+          .replaceAll(`fill="${orig.shade}"`, pal.shaded ? `fill="${next.shade}"` : 'fill="none" opacity="0"')
+          .replaceAll(`stroke="${orig.stroke}"`, `stroke="${next.stroke}"`)
+          .replaceAll(`stroke="${orig.inner}"`, `stroke="${next.inner}"`)
+          .replaceAll('stroke-width="2.8"', `stroke-width="${pal.strokeWidth}"`);
+      }
+      map[`${side}${k}`] = out;
+    }
+  }
+  return map;
+}
+
+const PIECE_SET_CACHE = new Map();
+const URI_CACHE = new Map();
+let activePieceSet = 'neo';
+
+function getSetMap(setName) {
+  const key = PALETTES[setName] ? setName : 'neo';
+  if (!PIECE_SET_CACHE.has(key)) {
+    PIECE_SET_CACHE.set(key, key === 'neo' ? PIECE_SVGS : buildSetSvgs(key));
+  }
+  return PIECE_SET_CACHE.get(key);
+}
+
+export function setPieceSet(name) {
+  activePieceSet = PALETTES[name] ? name : 'neo';
+  return activePieceSet;
+}
+
+export function getPieceSet() {
+  return activePieceSet;
+}
+
+export const pieceSvg = (code, setName = activePieceSet) => getSetMap(setName)[code] || '';
+
+export const pieceDataUri = (code, setName = activePieceSet) => {
+  const key = PALETTES[setName] ? setName : 'neo';
+  const raw = getSetMap(key)[code];
+  if (!raw) return '';
+  const cacheKey = `${key}:${code}`;
+  if (!URI_CACHE.has(cacheKey)) {
+    URI_CACHE.set(cacheKey, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(raw)}`);
+  }
+  return URI_CACHE.get(cacheKey);
 };
 
 export const pieceNameDe = (type) => ({
