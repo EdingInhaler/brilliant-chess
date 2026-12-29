@@ -268,6 +268,67 @@ export function createAppServer(options = {}) {
     return sub;
   }
 
+  const arenaWorkers = new Map();
+  const arenaWorkerInitPromises = new Map();
+
+  async function closeArenaWorkers() {
+    const closers = [...arenaWorkers.values()].map((w) => w.close());
+    arenaWorkers.clear();
+    arenaWorkerInitPromises.clear();
+    await Promise.allSettled(closers);
+  }
+
+  async function getArenaWorkerEngine(reqEnginePath, workerSlot = 0) {
+    const slot = clampInt(workerSlot, 0, 3, 0);
+    if (slot === 0) {
+      return getEngineForRequest(reqEnginePath);
+    }
+    const clean = typeof reqEnginePath === 'string' ? reqEnginePath.trim() : '';
+    let target;
+    if (!clean || clean === engine.enginePath) {
+      target = { enginePath: engine.enginePath, engineArgs: engine.engineArgs };
+    } else {
+      const available = discoverLocalEngines(__dirname);
+      const matched = available.find((e) => e.path === clean || e.name === clean);
+      if (!matched) {
+        throw new Error(`Unbekannte lokale Engine: ${clean}`);
+      }
+      target = {
+        enginePath: matched.path,
+        engineArgs: matched.path === engine.enginePath ? engine.engineArgs : []
+      };
+    }
+
+    const key = `${target.enginePath}#${slot}`;
+    if (arenaWorkers.has(key)) {
+      const existing = arenaWorkers.get(key);
+      await existing.init();
+      return existing;
+    }
+    if (!arenaWorkerInitPromises.has(key)) {
+      const initPromise = (async () => {
+        const sub = new BrilliantEngine({
+          enginePath: target.enginePath,
+          engineArgs: target.engineArgs,
+          defaultDepth,
+          defaultMultiPV,
+          timeoutMs,
+          threads: (getMaxHardware().threads || 2) >= 8 ? 2 : 1,
+          hash: Math.min(128, Math.max(32, Math.floor((engine.hash || 128) / 2))),
+          syzygyPath: engine.syzygyPath
+        });
+        await sub.init();
+        arenaWorkers.set(key, sub);
+        return sub;
+      })().catch((err) => {
+        arenaWorkerInitPromises.delete(key);
+        throw err;
+      });
+      arenaWorkerInitPromises.set(key, initPromise);
+    }
+    return arenaWorkerInitPromises.get(key);
+  }
+
   let bgEngine = null;
   let bgEngineInitPromise = null;
   const bgEvalCache = new Map();
@@ -691,7 +752,8 @@ export function createAppServer(options = {}) {
     }
 
     try {
-      const eng = await getEngineForRequest(body.enginePath);
+      const workerSlot = isMove ? clampInt(body.workerSlot, 0, 3, 0) : 0;
+      const eng = await getArenaWorkerEngine(body.enginePath, workerSlot);
       if (isMove && style === 'human') {
         if (eng.supportsLimitStrength) {
           searchOpts.limitStrength = { enabled: true, elo };
@@ -725,6 +787,7 @@ export function createAppServer(options = {}) {
       }
       if (
         isMove &&
+        workerSlot === 0 &&
         !options.enginePath &&
         options.enablePrefetch !== false &&
         !body.enginePath &&
@@ -1231,6 +1294,7 @@ export function createAppServer(options = {}) {
         maxHardware: getMaxHardware(),
         availableEngines,
         recklessEngine: availableEngines.find((e) => /reckless/i.test(e.name)) || null,
+        maxParallelBoards: 4,
         playModes: listPlayModes(),
         error: lastError
       });
@@ -1310,6 +1374,7 @@ export function createAppServer(options = {}) {
           hash: body.hash,
           syzygyPath: body.syzygyPath
         });
+        await closeArenaWorkers();
         saveConfigFile(configFile, {
           threads: engine.threads,
           hash: engine.hash,
@@ -1407,7 +1472,7 @@ export function createAppServer(options = {}) {
   };
 
   const shutdown = async () => {
-    const closers = [engine.close()];
+    const closers = [engine.close(), closeArenaWorkers()];
     if (bgEngine) {
       closers.push(bgEngine.close());
       bgEngine = null;
@@ -1431,7 +1496,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v6.3 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v6.4 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

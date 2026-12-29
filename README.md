@@ -1,6 +1,6 @@
-# Brilliant Chess v6.3
+# Brilliant Chess v6.4
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **Anti-Remis Kampf-Contempt (*Normal / Kampf / Blutbad*)**, **PV-Wiederholungs-Erkennung**, **TCEC-Kampfstellungen & Blutbad-Startpaketen**, **TCEC-Gewinnentscheidung**, **automatischer Hintergrund-Zugbewertung (`!!`, `!`, `?!`, `?`, `??`)**, **20 eingebauten Modellen inkl. `Dirtyless`**, **5 Turnier-Modi (Schweizer System, Liga, K.O., King of the Hill & Gauntlet)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **parallelen Multi-Board-Turnieren (bis zu 4 Bretter / 8 Modelle gleichzeitig mit echten parallelen Engine-Workern)**, **Anti-Remis Kampf-Contempt (*Normal / Kampf / Blutbad*)**, **PV-Wiederholungs-Erkennung**, **TCEC-Kampfstellungen & Blutbad-Startpaketen**, **TCEC-Gewinnentscheidung**, **automatischer Hintergrund-Zugbewertung (`!!`, `!`, `?!`, `?`, `??`)**, **20 eingebauten Modellen inkl. `Dirtyless`**, **5 Turnier-Modi (Schweizer System, Liga, K.O., King of the Hill & Gauntlet)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,13 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v6.4 (Parallele Multi-Board-Turniere)
+
+- **Bis zu 4 Bretter / 8 Modelle gleichzeitig:** Im Turnier-Manager kann zwischen **1, 2, 3 oder 4 gleichzeitigen Brettern** gewählt werden (neues Preset **`Top 8 (4 Bretter)`**; *King of the Hill* läuft weiterhin sequenziell).
+- **Echter paralleler Engine-Worker-Pool (`server.js`):** Eigene Lazy-Worker-Instanzen pro `workerSlot` (`0..3`), `maxParallelBoards: 4` in `/api/status`, automatische Bereinigung bei `/api/config` & `shutdown()`.
+- **Sprungfreie 2×2-Live-Ansicht & Fokus-Umschaltung (`public/js/arena.js`):** Alle parallelen Mini-Bretter mit Live-Eval-Balken, `!!`-Badges und Overlay-Ergebnis-Pill laufen ruhig ohne Layout-Sprung. Ein Klick auf ein Brett (oder auf eine laufende Paarung in der Tabelle) öffnet das große Fokus-Brett mit Schnellwechsel-Leiste oben.
+- **Disjunkte Turnier-Planung & `!!`-Spalte (`engine/tournament.js`):** `getNextPendingMatches()` vermeidet doppelte Gleichzeitigkeit derselben Modelle wo möglich und füllt freie Bretter bei Liga/Gauntlet auf; kein vorzeitiges Turnierende bei noch laufenden Brettern. Eigene begrenzte Hintergrund-Bewertungsqueue (`public/js/liveEval.js`) für parallele Bretter.
 
 ## Features in v6.3 (Schluss mit 100%-Remis in der Arena)
 

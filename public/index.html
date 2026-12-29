@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v6.3 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v6.4 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -71,6 +71,7 @@
 
     <main class="workspace">
       <section class="board-stage" aria-label="Schachbrett">
+        <div id="arena-focus-strip" class="arena-focus-strip" hidden aria-label="Parallele Turnier-Bretter"></div>
         <div class="board-meta-row">
           <div id="captured-top" class="captured-strip" aria-label="Geschlagene Figuren oben"></div>
           <div class="board-meta-right">
@@ -142,6 +143,16 @@
         <div id="book-explorer" class="book-explorer" hidden aria-label="Eröffnungs-Explorer">
           <span class="book-exp-label">📖 Buch</span>
           <div id="book-explorer-moves" class="book-exp-moves"></div>
+        </div>
+        <div id="arena-multiboard" class="arena-multiboard" hidden aria-label="Parallele Turnier-Bretter">
+          <div class="multiboard-bar">
+            <span id="multiboard-title" class="multiboard-title mono">⚔️ Turnier Live</span>
+            <div class="inline-actions">
+              <button id="btn-multiboard-standings" class="btn btn-secondary btn-xs" type="button">📊 Tabelle</button>
+              <button id="btn-multiboard-focus" class="btn btn-secondary btn-xs" type="button">🔍 Fokus-Brett</button>
+            </div>
+          </div>
+          <div id="multiboard-grid" class="multiboard-grid" data-active-count="4"></div>
         </div>
       </section>
 
@@ -635,6 +646,7 @@
             <button id="btn-arena-start" class="btn btn-accent btn-xs" type="button">▶ Match starten</button>
             <button id="btn-arena-tournament" class="btn btn-secondary btn-xs" type="button" title="Turnier einrichten: Schweizer System, Jeder gegen Jeden, K.O., King of the Hill &amp; Gauntlet">🏆 Turnier…</button>
             <button id="btn-arena-tournament-standings" class="btn btn-secondary btn-xs" type="button" hidden title="Live-Tabelle &amp; Paarungen des aktuellen Turniers öffnen">📊 Turnier-Stand</button>
+            <button id="btn-arena-view-toggle" class="btn btn-secondary btn-xs" type="button" hidden title="Zwischen Multi-Brett-Übersicht und großem Fokus-Brett wechseln">⊞ Bretter</button>
             <button id="btn-arena-pause" class="btn btn-secondary btn-xs" type="button" disabled>⏸ Pause</button>
             <button id="btn-arena-stop" class="btn btn-secondary btn-xs" type="button" disabled>⏹ Stop</button>
             <button id="btn-arena-leaderboard" class="btn btn-secondary btn-xs" type="button">🏆 Tabelle</button>
@@ -925,10 +937,20 @@
             <label for="tourn-koth-games" class="muted-meta">Anzahl Duelle</label>
             <input id="tourn-koth-games" class="text-input mono num-input" type="number" min="3" max="30" value="8" />
           </div>
+          <div class="tourn-field">
+            <label for="tourn-parallel" class="muted-meta">Gleichzeitige Bretter</label>
+            <select id="tourn-parallel" class="select-compact">
+              <option value="1">1 Brett (Einzeln)</option>
+              <option value="2">2 Bretter (bis 4 Modelle)</option>
+              <option value="3">3 Bretter (bis 6 Modelle)</option>
+              <option value="4" selected>4 Bretter (bis 8 Modelle)</option>
+            </select>
+          </div>
         </div>
         <p id="tourn-format-desc" class="tourn-format-desc muted-meta">Gleiche Punktzahl trifft aufeinander — keine Rückmatches, fairer Farbausgleich &amp; Buchholz-/Sonneborn-Berger-Feinwertung.</p>
         <div class="tourn-presets" role="group" aria-label="Schnellauswahl Teilnehmer">
           <span class="muted-meta">Auswahl:</span>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top8">Top 8 (4 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top6">Top 6 Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="reckless">Alle Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="fun">Chaos &amp; Fun</button>
@@ -937,7 +959,7 @@
         </div>
         <div id="tourn-roster-grid" class="tourn-roster-grid"></div>
         <div class="tourn-footer-row">
-          <span id="tourn-roster-count" class="muted-meta mono">6 ausgewählt · min. 4</span>
+          <span id="tourn-roster-count" class="muted-meta mono">8 ausgewählt · min. 4</span>
           <button id="btn-tourn-launch" class="btn btn-accent btn-xs" type="button">🏆 Turnier starten</button>
         </div>
       </div>

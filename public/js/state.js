@@ -6,7 +6,7 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 17;
+export const SETTINGS_REV = 18;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
@@ -489,13 +489,18 @@ export const state = {
     tournament: null,
     activeMatchId: null,
     tournamentTab: 'setup',
+    parallelMode: false,
+    viewMode: 'grid',
+    focusedSlotIndex: 0,
+    slots: [],
     tournamentConfig: {
       format: 'swiss',
       rounds: 4,
       doubleRound: false,
       focusId: 'dirtyless',
       kothGames: 8,
-      participants: ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive']
+      parallelBoards: 4,
+      participants: ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive', 'crazy', 'brilliant']
     },
     abortController: null,
     timerId: null,
@@ -506,6 +511,14 @@ export const state = {
 export const boardCells = [];
 
 export const el = {
+  workspace: document.querySelector('.workspace'),
+  boardStage: document.querySelector('.board-stage'),
+  arenaFocusStrip: document.getElementById('arena-focus-strip'),
+  arenaMultiboard: document.getElementById('arena-multiboard'),
+  multiboardTitle: document.getElementById('multiboard-title'),
+  multiboardGrid: document.getElementById('multiboard-grid'),
+  btnMultiboardStandings: document.getElementById('btn-multiboard-standings'),
+  btnMultiboardFocus: document.getElementById('btn-multiboard-focus'),
   tabPlay: document.getElementById('tab-play'),
   tabAnalyze: document.getElementById('tab-analyze'),
   tabPure: document.getElementById('tab-pure'),
@@ -554,6 +567,7 @@ export const el = {
   btnArenaStart: document.getElementById('btn-arena-start'),
   btnArenaTournament: document.getElementById('btn-arena-tournament'),
   btnArenaTournamentStandings: document.getElementById('btn-arena-tournament-standings'),
+  btnArenaViewToggle: document.getElementById('btn-arena-view-toggle'),
   btnArenaPause: document.getElementById('btn-arena-pause'),
   btnArenaStop: document.getElementById('btn-arena-stop'),
   btnArenaReview: document.getElementById('btn-arena-review'),
@@ -794,6 +808,7 @@ export const el = {
   tournFocus: document.getElementById('tourn-focus'),
   tournOptKothWrap: document.getElementById('tourn-opt-koth-wrap'),
   tournKothGames: document.getElementById('tourn-koth-games'),
+  tournParallel: document.getElementById('tourn-parallel'),
   tournRosterGrid: document.getElementById('tourn-roster-grid'),
   tournRosterCount: document.getElementById('tourn-roster-count'),
   btnTournLaunch: document.getElementById('btn-tourn-launch'),

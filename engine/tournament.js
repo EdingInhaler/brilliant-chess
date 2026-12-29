@@ -98,7 +98,8 @@ function makePlayerRecord(p, seed) {
     eliminatedRound: null,
     streak: 0,
     bestStreak: 0,
-    reigns: 0
+    reigns: 0,
+    brilliants: 0
   };
 }
 
@@ -558,6 +559,51 @@ export function getNextPendingMatch(t) {
   return t.matches.find((m) => m.status === 'pending') || null;
 }
 
+export function getNextPendingMatches(t, maxCount = 1, { allowSamePlayerParallel } = {}) {
+  if (!t || !Array.isArray(t.matches) || t.status === 'finished') return [];
+  const limit = Math.max(1, Math.floor(Number(maxCount) || 1));
+  const pending = t.matches.filter((m) => m.status === 'pending');
+  if (pending.length === 0) return [];
+
+  const busyPlayers = new Set();
+  for (const m of t.matches) {
+    if (m.status === 'running') {
+      if (m.whiteId) busyPlayers.add(m.whiteId);
+      if (m.blackId) busyPlayers.add(m.blackId);
+    }
+  }
+
+  const selected = [];
+  const selectedIds = new Set();
+
+  // Pass 1: disjunkte Spieler bevorzugen (kein Modell spielt gleichzeitig doppelt, wenn möglich)
+  for (const m of pending) {
+    if (selected.length >= limit) break;
+    if (!m.blackId) continue;
+    if (!busyPlayers.has(m.whiteId) && !busyPlayers.has(m.blackId)) {
+      selected.push(m);
+      selectedIds.add(m.id);
+      busyPlayers.add(m.whiteId);
+      busyPlayers.add(m.blackId);
+    }
+  }
+
+  // Pass 2: Bei festem Spielplan (Liga / Gauntlet) verbleibende freie Bretter auffüllen
+  const canOverlap = typeof allowSamePlayerParallel === 'boolean'
+    ? allowSamePlayerParallel
+    : (t.format === 'round_robin' || t.format === 'gauntlet');
+  if (canOverlap && selected.length < limit) {
+    for (const m of pending) {
+      if (selected.length >= limit) break;
+      if (selectedIds.has(m.id) || !m.blackId) continue;
+      selected.push(m);
+      selectedIds.add(m.id);
+    }
+  }
+
+  return selected;
+}
+
 export function markMatchRunning(t, matchId) {
   if (!t || !Array.isArray(t.matches)) return null;
   const m = t.matches.find((item) => item.id === matchId);
@@ -578,7 +624,7 @@ function updatePlayerColor(p, color) {
   }
 }
 
-export function recordTournamentMatchResult(t, matchId, result, { reason = '', startName = '' } = {}) {
+export function recordTournamentMatchResult(t, matchId, result, { reason = '', startName = '', whiteBrilliants = 0, blackBrilliants = 0 } = {}) {
   if (!t || !Array.isArray(t.matches)) return t;
   const match = t.matches.find((m) => m.id === matchId);
   if (!match || match.status === 'done' || match.status === 'bye') return t;
@@ -590,11 +636,17 @@ export function recordTournamentMatchResult(t, matchId, result, { reason = '', s
   const pb = t.players[match.blackId];
   if (!pw || !pb) return t;
 
+  const wBril = Math.max(0, Number(whiteBrilliants) || 0);
+  const bBril = Math.max(0, Number(blackBrilliants) || 0);
   match.status = 'done';
   match.result = result;
   match.reason = reason || '';
   match.startName = startName || '';
+  match.whiteBrilliants = wBril;
+  match.blackBrilliants = bBril;
 
+  pw.brilliants = (pw.brilliants || 0) + wBril;
+  pb.brilliants = (pb.brilliants || 0) + bBril;
   pw.games += 1;
   pb.games += 1;
   pw.opponents.push(pb.id);
@@ -641,9 +693,9 @@ export function recordTournamentMatchResult(t, matchId, result, { reason = '', s
       }
     }
   } else if (t.format === 'round_robin' || t.format === 'gauntlet') {
-    const next = getNextPendingMatch(t);
-    if (next) {
-      t.currentRound = next.round;
+    const open = t.matches.filter((m) => m.status === 'pending' || m.status === 'running');
+    if (open.length > 0) {
+      t.currentRound = Math.min(...open.map((m) => m.round));
     } else {
       t.status = 'finished';
       const standings = getTournamentStandings(t);
@@ -804,10 +856,11 @@ export function getTournamentStandings(t) {
 
 export function getTournamentProgress(t) {
   if (!t) {
-    return { played: 0, total: 0, currentRound: 0, totalRounds: 0, finished: false, leader: null, champion: null };
+    return { played: 0, total: 0, running: 0, currentRound: 0, totalRounds: 0, finished: false, leader: null, champion: null };
   }
   const realMatches = t.matches.filter((m) => m.status !== 'bye');
   const played = realMatches.filter((m) => m.status === 'done').length;
+  const running = realMatches.filter((m) => m.status === 'running').length;
   const total = t.format === 'swiss'
     ? Math.max(realMatches.length, Math.floor(t.order.length / 2) * t.totalRounds)
     : t.format === 'king_of_the_hill'
@@ -817,6 +870,7 @@ export function getTournamentProgress(t) {
   return {
     played,
     total,
+    running,
     currentRound: t.currentRound,
     totalRounds: t.totalRounds,
     finished: t.status === 'finished',

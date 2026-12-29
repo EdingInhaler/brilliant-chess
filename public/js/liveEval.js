@@ -310,3 +310,84 @@ async function drainQueue() {
     }
   }
 }
+
+// Separate, begrenzte FIFO-Queue für parallele Turnier-Bretter (bis zu 4 gleichzeitig)
+const MAX_SLOT_QUEUE = 24;
+let slotSessionToken = 0;
+let slotQueue = [];
+let slotDraining = false;
+let slotActiveAbort = null;
+
+export function resetSlotLiveEval() {
+  slotSessionToken += 1;
+  slotQueue = [];
+  if (slotActiveAbort) {
+    try { slotActiveAbort.abort(); } catch { /* ignore */ }
+    slotActiveAbort = null;
+  }
+  slotDraining = false;
+}
+
+export function enqueueSlotMoveClassification(job, onClassified) {
+  if (!state.autoLiveEval || !job || !job.fenBefore || !job.uci) return;
+  if (slotQueue.some((item) => item.job.slotGameId === job.slotGameId && item.job.ply === job.ply)) return;
+  if (slotQueue.length >= MAX_SLOT_QUEUE) {
+    const nonBrilIdx = slotQueue.findIndex((item) => !item.job.isKnownBrilliant);
+    if (nonBrilIdx >= 0) slotQueue.splice(nonBrilIdx, 1);
+    else slotQueue.shift();
+  }
+  slotQueue.push({ job, onClassified });
+  if (!slotDraining) {
+    drainSlotQueue();
+  }
+}
+
+async function drainSlotQueue() {
+  if (slotDraining) return;
+  slotDraining = true;
+  const myToken = slotSessionToken;
+
+  try {
+    while (slotQueue.length > 0 && myToken === slotSessionToken) {
+      const entry = slotQueue.shift();
+      if (!entry?.job) continue;
+      const { job, onClassified } = entry;
+      const ac = new AbortController();
+      slotActiveAbort = ac;
+      try {
+        const res = await fetch('/api/classify-move', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fenBefore: job.fenBefore,
+            fenAfter: job.fenAfter,
+            playedUci: job.uci,
+            baseFen: job.baseFen,
+            sanHistory: job.sanHistory,
+            uciMovesBefore: job.uciMovesBefore,
+            depth: 10,
+            multiPV: 3,
+            isKnownBrilliant: Boolean(job.isKnownBrilliant)
+          }),
+          signal: ac.signal
+        });
+        if (myToken !== slotSessionToken) break;
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (myToken !== slotSessionToken) break;
+        if (typeof onClassified === 'function') {
+          onClassified(data, job);
+        }
+      } catch (err) {
+        if (err?.name === 'AbortError' || myToken !== slotSessionToken) break;
+      } finally {
+        if (slotActiveAbort === ac) slotActiveAbort = null;
+      }
+    }
+  } finally {
+    if (myToken === slotSessionToken) {
+      slotDraining = false;
+    }
+  }
+}
+

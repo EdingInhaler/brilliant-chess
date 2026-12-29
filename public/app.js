@@ -80,6 +80,7 @@ import {
   populateArenaEngineSelects,
   populateArenaModelSelects,
   refreshTournamentRoster,
+  renderArenaMultiBoard,
   renderArenaPanel,
   stopArena
 } from './js/arena.js';
@@ -111,6 +112,7 @@ function renderAll(animateMove = null) {
   renderCoachCard();
   renderPurePanel();
   renderArenaPanel();
+  renderArenaMultiBoard();
   renderBookExplorer();
   renderSettingsSummary();
   renderMultiPV();

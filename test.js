@@ -65,6 +65,7 @@ import {
   TOURNAMENT_FORMATS,
   createTournament,
   getNextPendingMatch,
+  getNextPendingMatches,
   getTournamentProgress,
   getTournamentStandings,
   markMatchRunning,
@@ -3545,6 +3546,123 @@ test('HTTP-Server v6.3: POST /api/move mit contemptLevel=2 & pureMode MultiPV-Au
     assert.ok(res.result?.move);
     assert.equal(res.result?.mode, 'pure');
     assert.ok(res.result?.candidates?.length >= 2);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v6.4: Parallele Turnier-Planung (getNextPendingMatches, Swiss/KO/RR/Gauntlet, kein vorzeitiges Ende & Brillant-Zähler)', () => {
+  const players8 = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive', 'crazy', 'brilliant']
+    .map((id) => ({ id, label: id }));
+
+  // 1. Schweizer System (8 Modelle): 4 komplett disjunkte Bretter in Runde 1 + Brillant-Zähler
+  const swiss = createTournament({ format: 'swiss', participants: players8, rounds: 3 });
+  const r1 = getNextPendingMatches(swiss, 4);
+  assert.equal(r1.length, 4);
+  const seenPlayers = new Set();
+  for (const m of r1) {
+    assert.ok(!seenPlayers.has(m.whiteId) && !seenPlayers.has(m.blackId));
+    seenPlayers.add(m.whiteId);
+    seenPlayers.add(m.blackId);
+    markMatchRunning(swiss, m.id);
+  }
+  assert.equal(seenPlayers.size, 8);
+  assert.equal(getTournamentProgress(swiss).running, 4);
+
+  recordTournamentMatchResult(swiss, r1[0].id, '1-0', { whiteBrilliants: 2, blackBrilliants: 1 });
+  recordTournamentMatchResult(swiss, r1[1].id, '0-1', { whiteBrilliants: 0, blackBrilliants: 3 });
+  recordTournamentMatchResult(swiss, r1[2].id, '1/2-1/2', { whiteBrilliants: 1, blackBrilliants: 1 });
+  assert.equal(swiss.currentRound, 1);
+  assert.equal(swiss.status, 'running');
+  recordTournamentMatchResult(swiss, r1[3].id, '1-0', { whiteBrilliants: 1, blackBrilliants: 0 });
+  assert.equal(swiss.currentRound, 2);
+  assert.equal(swiss.players[r1[0].whiteId].brilliants, 2);
+  assert.equal(swiss.players[r1[0].blackId].brilliants, 1);
+  assert.equal(swiss.players[r1[1].blackId].brilliants, 3);
+
+  // 2. K.O.-System (8 Modelle): 4 parallele Viertelfinal-Paarungen
+  const ko = createTournament({ format: 'knockout', participants: players8 });
+  const qf = getNextPendingMatches(ko, 4);
+  assert.equal(qf.length, 4);
+  for (const m of qf) markMatchRunning(ko, m.id);
+  for (const m of qf) recordTournamentMatchResult(ko, m.id, '1-0', { whiteBrilliants: 1 });
+  assert.equal(getNextPendingMatches(ko, 4).length, 2);
+
+  // 3. Jeder gegen Jeden (4 Modelle): Pass 1 disjunkt (2), Pass 2 füllt auf (4); kein vorzeitiges Finish bei laufenden Matches!
+  const rr = createTournament({ format: 'round_robin', participants: players8.slice(0, 4) });
+  const rrBatch = getNextPendingMatches(rr, 4);
+  assert.equal(rrBatch.length, 4);
+  for (const m of rrBatch) markMatchRunning(rr, m.id);
+  for (const m of rr.matches) {
+    if (m.status === 'pending') {
+      markMatchRunning(rr, m.id);
+      recordTournamentMatchResult(rr, m.id, '1-0');
+    }
+  }
+  recordTournamentMatchResult(rr, rrBatch[0].id, '1-0');
+  recordTournamentMatchResult(rr, rrBatch[1].id, '0-1');
+  recordTournamentMatchResult(rr, rrBatch[2].id, '1-0');
+  assert.equal(rr.status, 'running');
+  assert.equal(getTournamentProgress(rr).running, 1);
+  recordTournamentMatchResult(rr, rrBatch[3].id, '1/2-1/2');
+  assert.equal(rr.status, 'finished');
+  assert.ok(rr.championId);
+
+  // 4. Gauntlet (4 Modelle): alle 3 Spiele parallel erlaubt, kein vorzeitiges Finish
+  const g = createTournament({ format: 'gauntlet', participants: players8.slice(0, 4), focusId: 'dirtyless' });
+  const gBatch = getNextPendingMatches(g, 3);
+  assert.equal(gBatch.length, 3);
+  for (const m of gBatch) markMatchRunning(g, m.id);
+  recordTournamentMatchResult(g, gBatch[0].id, '1-0');
+  recordTournamentMatchResult(g, gBatch[1].id, '0-1');
+  assert.equal(g.status, 'running');
+  recordTournamentMatchResult(g, gBatch[2].id, '1-0');
+  assert.equal(g.status, 'finished');
+});
+
+test('HTTP-Server v6.4: Paralleler Arena-Worker-Pool (4 gleichzeitige POST /api/move auf workerSlot 0..3 & /api/status maxParallelBoards)', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(status.maxParallelBoards, 4);
+
+    const jobs = [
+      { workerSlot: 0, style: 'pure', pureMode: true, fen: FENS.startpos },
+      { workerSlot: 1, style: 'dirtyless', fen: FENS.greekGiftDeclined },
+      { workerSlot: 2, style: 'trickieless', fen: FENS.startpos },
+      { workerSlot: 3, style: 'gambitless', fen: FENS.greekGiftDeclined }
+    ];
+    const results = await Promise.all(
+      jobs.map((job) =>
+        fetch(`${baseUrl}/api/move`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fen: job.fen,
+            depth: 8,
+            multiPV: 4,
+            style: job.style,
+            pureMode: Boolean(job.pureMode),
+            useOpeningBook: false,
+            workerSlot: job.workerSlot
+          })
+        }).then(async (r) => ({ status: r.status, body: await r.json(), expectedStyle: job.style }))
+      )
+    );
+    for (const item of results) {
+      assert.equal(item.status, 200);
+      assert.ok(item.body.result?.move);
+      assert.equal(item.body.result?.mode, item.expectedStyle);
+    }
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));
