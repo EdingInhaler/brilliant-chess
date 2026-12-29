@@ -1,6 +1,7 @@
 import { Chess } from '/vendor/chess.js';
 import { playSound } from '/sounds.js';
 import {
+  TRAINER_SOLVED_KEY,
   TRAINER_STREAK_KEY,
   el,
   formatSanDe,
@@ -78,6 +79,13 @@ export function handleTrainerMove(moved) {
       state.trainerLocked = false;
       state.trainerStreak += 1;
       saveJsonStorage(TRAINER_STREAK_KEY, state.trainerStreak);
+      if (puzzle.id) {
+        if (!Array.isArray(state.trainerSolvedIds)) state.trainerSolvedIds = [];
+        if (!state.trainerSolvedIds.includes(puzzle.id)) {
+          state.trainerSolvedIds.push(puzzle.id);
+          saveJsonStorage(TRAINER_SOLVED_KEY, state.trainerSolvedIds);
+        }
+      }
       el.trainerFeedback.textContent = isMateAlternative && uci !== expected
         ? `Stark! Alternativer Mattzug gefunden — „${puzzle.title}“ gelöst!`
         : `Stark! „${puzzle.title}“ gelöst! (${puzzle.motif})`;
@@ -109,6 +117,13 @@ export function handleTrainerMove(moved) {
           state.trainerSolved = true;
           state.trainerStreak += 1;
           saveJsonStorage(TRAINER_STREAK_KEY, state.trainerStreak);
+          if (puzzle.id) {
+            if (!Array.isArray(state.trainerSolvedIds)) state.trainerSolvedIds = [];
+            if (!state.trainerSolvedIds.includes(puzzle.id)) {
+              state.trainerSolvedIds.push(puzzle.id);
+              saveJsonStorage(TRAINER_SOLVED_KEY, state.trainerSolvedIds);
+            }
+          }
           el.trainerFeedback.textContent = `Glückwunsch! „${puzzle.title}“ gelöst!`;
         }
         cbs.renderAll({ from: r.from, to: r.to });

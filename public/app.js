@@ -6,6 +6,7 @@ import { buildAnnotatedPgn, downloadPgnFile } from './js/pgnExport.js';
 import {
   addArenaBrilliantsDelta,
   addPersonalBrilliantsDelta,
+  loadArchive,
   recordPersonalGameResult,
   renderArchiveModal,
   saveGameToArchive,
@@ -25,6 +26,7 @@ import {
   SETTINGS_REV,
   START_FEN,
   STORAGE_KEY,
+  TRAINER_SOLVED_KEY,
   TRAINER_STREAK_KEY,
   clearAnalysisCache,
   el,
@@ -77,6 +79,7 @@ import {
 import {
   closeTournamentModal,
   initArena,
+  openTournamentModal,
   populateArenaEngineSelects,
   populateArenaModelSelects,
   refreshTournamentRoster,
@@ -84,6 +87,7 @@ import {
   renderArenaPanel,
   stopArena
 } from './js/arena.js';
+import { closeCommandPalette, initCommandPalette, openCommandPalette } from './js/commandPalette.js';
 import { initShortcuts } from './js/shortcuts.js';
 import { handleEditorSquareClick, initEditor, setEditorCallbacks } from './js/editor.js';
 import { closeOnlineImport, initOnlineImport } from './js/onlineImport.js';
@@ -849,6 +853,7 @@ function jumpToPly(targetPly) {
 }
 
 async function startNewGame(fen = START_FEN, { resetEval = true, preserveArena = false } = {}) {
+  stopAutoplay();
   if (!preserveArena) stopArena();
   stopAnalysisStream();
   resetLiveEval();
@@ -926,6 +931,7 @@ async function startNewGame(fen = START_FEN, { resetEval = true, preserveArena =
 }
 
 function setMode(mode) {
+  stopAutoplay();
   if (mode !== 'arena') stopArena();
   stopAnalysisStream();
   state.premove = null;
@@ -1682,14 +1688,65 @@ el.btnTrainerReset.addEventListener('click', () => loadTrainerPuzzle(state.train
 el.btnTrainerPrev.addEventListener('click', () => loadTrainerPuzzle(state.trainerIdx - 1));
 el.btnTrainerNext.addEventListener('click', () => loadTrainerPuzzle(state.trainerIdx + 1));
 
-// Zeitreise & Chart
-el.btnNavStart.addEventListener('click', () => jumpToPly(0));
-el.btnNavPrev.addEventListener('click', () => jumpToPly(state.viewPly - 1));
-el.btnNavNext.addEventListener('click', () => jumpToPly(state.viewPly + 1));
-el.btnNavEnd.addEventListener('click', () => jumpToPly(state.moves.length));
+// Zeitreise, Auto-Replay & Chart
+function stopAutoplay() {
+  if (state.autoplayTimer) {
+    clearInterval(state.autoplayTimer);
+    state.autoplayTimer = null;
+  }
+  if (el.btnNavAutoplay) {
+    el.btnNavAutoplay.textContent = '▶';
+    el.btnNavAutoplay.classList.remove('active');
+    el.btnNavAutoplay.title = 'Auto-Replay starten/stoppen';
+  }
+}
+
+function toggleAutoplay() {
+  if (state.autoplayTimer) {
+    stopAutoplay();
+    return;
+  }
+  if (state.moves.length === 0) {
+    showToast('Keine Züge zum Abspielen');
+    return;
+  }
+  if (state.viewPly >= state.moves.length) {
+    jumpToPly(0);
+  }
+  const speed = Math.max(200, Number(state.autoplaySpeedMs) || 800);
+  if (el.btnNavAutoplay) {
+    el.btnNavAutoplay.textContent = '⏸';
+    el.btnNavAutoplay.classList.add('active');
+    el.btnNavAutoplay.title = 'Auto-Replay pausieren';
+  }
+  state.autoplayTimer = setInterval(() => {
+    if (state.viewPly >= state.moves.length) {
+      stopAutoplay();
+      return;
+    }
+    jumpToPly(state.viewPly + 1);
+    if (state.viewPly >= state.moves.length) {
+      stopAutoplay();
+    }
+  }, speed);
+}
+
+el.btnNavStart.addEventListener('click', () => { stopAutoplay(); jumpToPly(0); });
+el.btnNavPrev.addEventListener('click', () => { stopAutoplay(); jumpToPly(state.viewPly - 1); });
+el.btnNavAutoplay?.addEventListener('click', toggleAutoplay);
+el.selectAutoplaySpeed?.addEventListener('change', () => {
+  state.autoplaySpeedMs = Math.max(200, parseInt(el.selectAutoplaySpeed.value, 10) || 800);
+  if (state.autoplayTimer) {
+    stopAutoplay();
+    toggleAutoplay();
+  }
+});
+el.btnNavNext.addEventListener('click', () => { stopAutoplay(); jumpToPly(state.viewPly + 1); });
+el.btnNavEnd.addEventListener('click', () => { stopAutoplay(); jumpToPly(state.moves.length); });
 
 el.evalChart.addEventListener('click', (e) => {
   if (state.moves.length === 0) return;
+  stopAutoplay();
   const rect = el.evalChart.getBoundingClientRect();
   const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
   jumpToPly(Math.round(ratio * state.moves.length));
@@ -2186,6 +2243,30 @@ el.selectPieceSet?.addEventListener('change', () => {
   state.pieceSet = setPieceSet(el.selectPieceSet.value || 'neo');
   persistSettings();
   renderBoard();
+  renderArenaMultiBoard();
+});
+el.btnRunBenchmark?.addEventListener('click', async () => {
+  if (!el.btnRunBenchmark || !el.benchResult) return;
+  el.btnRunBenchmark.disabled = true;
+  el.benchResult.textContent = 'Läuft (3 Stellungen · T12)…';
+  try {
+    const res = await fetch('/api/benchmark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ depth: 12 })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      el.benchResult.textContent = `Fehler: ${data.error || res.status}`;
+    } else {
+      const npsPart = data.avgNps ? `${Math.round(data.avgNps / 1000)} kN/s · ` : '';
+      el.benchResult.textContent = `${npsPart}${data.avgMs} ms/Stellung · ${data.totalMs} ms gesamt`;
+    }
+  } catch (err) {
+    el.benchResult.textContent = `Fehler: ${err.message}`;
+  } finally {
+    el.btnRunBenchmark.disabled = false;
+  }
 });
 el.selectReviewSpeed?.addEventListener('change', () => {
   state.reviewSpeed = el.selectReviewSpeed.value || 'standard';
@@ -2299,13 +2380,34 @@ const loadArchivedGame = (game, autoReview = false) => {
   renderAll();
   if (autoReview && state.moves.length > 0) runGameReview();
 };
+const handleBackupImported = () => {
+  state.customModels = loadJsonStorage(CUSTOM_MODELS_KEY, []);
+  state.savedBrilliants = loadJsonStorage(SAVED_BRILLIANTS_KEY, []);
+  state.trainerSolvedIds = loadJsonStorage(TRAINER_SOLVED_KEY, []);
+  state.trainerStreak = Number(loadJsonStorage(TRAINER_STREAK_KEY, 0)) || 0;
+  renderCustomModelPillsAndList();
+  populateArenaModelSelects();
+  refreshTournamentRoster();
+  renderModePicker();
+  renderTrainerPanel();
+  renderAll();
+};
+const loadArchivedGameById = (id) => {
+  if (!id) return false;
+  const g = loadArchive().find((entry) => entry.id === id);
+  if (!g) return false;
+  loadArchivedGame(g, false);
+  return true;
+};
+const getArchiveCallbacks = () => ({
+  onLoadGame: (g) => loadArchivedGame(g, false),
+  onReviewGame: (g) => loadArchivedGame(g, true),
+  onBackupImported: handleBackupImported
+});
 const openArchiveModal = (tab = 'games') => {
   if (!el.archiveModal) return;
   state.archiveTab = tab;
-  renderArchiveModal({
-    onLoadGame: (g) => loadArchivedGame(g, false),
-    onReviewGame: (g) => loadArchivedGame(g, true)
-  });
+  renderArchiveModal(getArchiveCallbacks());
   el.archiveModal.hidden = false;
 };
 el.btnOpenArchive?.addEventListener('click', () => openArchiveModal('games'));
@@ -2315,14 +2417,64 @@ el.archiveModal?.addEventListener('click', (e) => {
 });
 el.archiveTabGames?.addEventListener('click', () => {
   state.archiveTab = 'games';
-  renderArchiveModal({ onLoadGame: (g) => loadArchivedGame(g, false), onReviewGame: (g) => loadArchivedGame(g, true) });
+  renderArchiveModal(getArchiveCallbacks());
 });
 el.archiveTabStats?.addEventListener('click', () => {
   state.archiveTab = 'stats';
-  renderArchiveModal({ onLoadGame: (g) => loadArchivedGame(g, false), onReviewGame: (g) => loadArchivedGame(g, true) });
+  renderArchiveModal(getArchiveCallbacks());
+});
+el.archiveTabTournaments?.addEventListener('click', () => {
+  state.archiveTab = 'tournaments';
+  renderArchiveModal(getArchiveCallbacks());
 });
 
-// Custom-Modell-Builder
+// Custom-Modell-Builder (inkl. Vorlagen & Bearbeiten)
+const CUSTOM_MODEL_PRESETS = {
+  berserker: {
+    name: 'Berserker',
+    accent: '#ff5252',
+    maxLossCp: 55,
+    weights: { sacrifice: 90, check: 80, kingWalk: -10, pawnStorm: 70, avoidTrade: 60, kingSafety: -20, equalBias: 0 }
+  },
+  fortress: {
+    name: 'Beton-Festung',
+    accent: '#78909c',
+    maxLossCp: 15,
+    weights: { sacrifice: -30, check: -10, kingWalk: -40, pawnStorm: -10, avoidTrade: -30, kingSafety: 95, equalBias: 85 }
+  },
+  chaosking: {
+    name: 'Chaos-König',
+    accent: '#ffd54f',
+    maxLossCp: 120,
+    weights: { sacrifice: 75, check: 50, kingWalk: 100, pawnStorm: 40, avoidTrade: 50, kingSafety: -40, equalBias: 0 }
+  },
+  sacmadness: {
+    name: 'Opfer-Wahn',
+    accent: '#ff4081',
+    maxLossCp: 90,
+    weights: { sacrifice: 100, check: 65, kingWalk: 0, pawnStorm: 55, avoidTrade: 40, kingSafety: -10, equalBias: 0 }
+  }
+};
+
+function populateCustomModelForm(prof, editId = '') {
+  if (!el.customModelForm || !prof) return;
+  const nameEl = document.getElementById('cm-name');
+  const accentEl = document.getElementById('cm-accent');
+  const maxEl = document.getElementById('cm-maxloss');
+  if (nameEl) nameEl.value = prof.name || '';
+  if (accentEl) accentEl.value = prof.accent || '#ec407a';
+  if (maxEl) maxEl.value = String(prof.maxLossCp ?? 40);
+  if (el.cmEditId) el.cmEditId.value = editId || '';
+  if (el.btnCmCancelEdit) el.btnCmCancelEdit.hidden = !editId;
+  const w = prof.weights || {};
+  el.customModelForm.querySelectorAll('input[type="range"]').forEach((inp) => {
+    const val = Number.isFinite(Number(w[inp.name])) ? Number(w[inp.name]) : 0;
+    inp.value = String(val);
+    const span = el.customModelForm.querySelector(`[data-cm-val="${inp.name}"]`);
+    if (span) span.textContent = String(val);
+  });
+}
+
 function renderCustomModelPillsAndList() {
   const list = Array.isArray(state.customModels) ? state.customModels : [];
   if (el.modePillsCustomWrap && el.modePillsCustom) {
@@ -2364,6 +2516,17 @@ function renderCustomModelPillsAndList() {
       sub.className = 'muted-meta mono';
       sub.textContent = `≤ ${cm.maxLossCp} cp · Opfer ${cm.weights?.sacrifice ?? 0} · Schach ${cm.weights?.check ?? 0} · König ${cm.weights?.kingWalk ?? 0}`;
       meta.append(title, sub);
+      const acts = document.createElement('div');
+      acts.className = 'archive-actions';
+      const bEdit = document.createElement('button');
+      bEdit.type = 'button';
+      bEdit.className = 'btn btn-secondary btn-xs';
+      bEdit.textContent = '✎';
+      bEdit.title = 'Modell bearbeiten';
+      bEdit.addEventListener('click', () => {
+        populateCustomModelForm(cm, cm.id);
+        document.getElementById('cm-name')?.focus();
+      });
       const bDel = document.createElement('button');
       bDel.type = 'button';
       bDel.className = 'btn btn-secondary btn-xs';
@@ -2371,6 +2534,10 @@ function renderCustomModelPillsAndList() {
       bDel.addEventListener('click', () => {
         state.customModels = state.customModels.filter((m) => m.id !== cm.id);
         saveJsonStorage(CUSTOM_MODELS_KEY, state.customModels);
+        if (el.cmEditId?.value === cm.id) {
+          el.cmEditId.value = '';
+          if (el.btnCmCancelEdit) el.btnCmCancelEdit.hidden = true;
+        }
         if (state.activeCustomId === cm.id) {
           state.activeCustomId = null;
           if (state.style === 'custom') state.style = 'brilliant';
@@ -2380,7 +2547,8 @@ function renderCustomModelPillsAndList() {
         refreshTournamentRoster();
         renderModePicker();
       });
-      row.append(meta, bDel);
+      acts.append(bEdit, bDel);
+      row.append(meta, acts);
       el.customModelList.appendChild(row);
     }
   }
@@ -2397,6 +2565,18 @@ el.btnOpenCustomModel?.addEventListener('click', openCustomModelModal);
 el.btnCloseCustomModel?.addEventListener('click', closeCustomModelModal);
 el.customModelModal?.addEventListener('click', (e) => {
   if (e.target === el.customModelModal) closeCustomModelModal();
+});
+document.querySelectorAll('[data-cm-preset]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const preset = CUSTOM_MODEL_PRESETS[btn.dataset.cmPreset];
+    if (preset) populateCustomModelForm(preset, '');
+  });
+});
+el.btnCmCancelEdit?.addEventListener('click', () => {
+  if (el.cmEditId) el.cmEditId.value = '';
+  if (el.btnCmCancelEdit) el.btnCmCancelEdit.hidden = true;
+  const nameEl = document.getElementById('cm-name');
+  if (nameEl) nameEl.value = '';
 });
 if (el.customModelForm) {
   el.customModelForm.querySelectorAll('input[type="range"]').forEach((inp) => {
@@ -2416,28 +2596,109 @@ if (el.customModelForm) {
     el.customModelForm.querySelectorAll('input[type="range"]').forEach((inp) => {
       weights[inp.name] = Number(inp.value) || 0;
     });
+    const editId = (el.cmEditId?.value || '').trim();
+    if (!Array.isArray(state.customModels)) state.customModels = [];
+    const existingIdx = editId ? state.customModels.findIndex((m) => m.id === editId) : -1;
     const prof = {
-      id: `cm-${Date.now()}`,
+      id: existingIdx >= 0 ? editId : `cm-${Date.now()}`,
       name,
       accent: accentEl?.value || '#ec407a',
       maxLossCp: Math.max(0, Math.min(250, Number(maxEl?.value) || 40)),
       weights
     };
-    if (!Array.isArray(state.customModels)) state.customModels = [];
-    state.customModels.push(prof);
+    if (existingIdx >= 0) {
+      state.customModels[existingIdx] = prof;
+    } else {
+      state.customModels.push(prof);
+    }
     saveJsonStorage(CUSTOM_MODELS_KEY, state.customModels);
     state.activeCustomId = prof.id;
     state.style = 'custom';
     state.architectMode = false;
+    if (el.cmEditId) el.cmEditId.value = '';
+    if (el.btnCmCancelEdit) el.btnCmCancelEdit.hidden = true;
     if (nameEl) nameEl.value = '';
     renderCustomModelPillsAndList();
     populateArenaModelSelects();
     refreshTournamentRoster();
     renderModePicker();
     closeCustomModelModal();
-    showToast(`Eigenes Modell „${prof.name}“ gespeichert!`);
+    showToast(existingIdx >= 0 ? `Eigenes Modell „${prof.name}“ aktualisiert!` : `Eigenes Modell „${prof.name}“ gespeichert!`);
   });
 }
+
+// Tastenkürzel-Hilfe Modal
+const closeShortcutsModal = () => {
+  if (el.shortcutsModal) el.shortcutsModal.hidden = true;
+};
+const openShortcutsModal = () => {
+  if (el.shortcutsModal) el.shortcutsModal.hidden = false;
+};
+el.btnOpenShortcuts?.addEventListener('click', openShortcutsModal);
+el.btnCloseShortcuts?.addEventListener('click', closeShortcutsModal);
+el.shortcutsModal?.addEventListener('click', (e) => {
+  if (e.target === el.shortcutsModal) closeShortcutsModal();
+});
+
+// Command Palette (Strg+K)
+el.btnOpenCommand?.addEventListener('click', openCommandPalette);
+initCommandPalette({
+  getActions: () => {
+    const actions = [
+      { id: 'mode-play', group: 'Modus', label: 'Spielen', sub: 'Gegen Engine oder frei spielen', accent: '#81b64c', run: () => setMode('play') },
+      { id: 'mode-analyze', group: 'Modus', label: 'Analyse-Labor', sub: 'Game Review, Coach & Import', accent: '#5c8bb0', run: () => setMode('analyze') },
+      { id: 'mode-pure', group: 'Modus', label: '⚡ Reckless Max', sub: '100% Raw-Analyse (MultiPV 1)', accent: '#ff7a18', shortcut: 'R', run: () => setMode('pure') },
+      { id: 'mode-arena', group: 'Modus', label: '⚔️ Arena', sub: 'Modell vs. Modell & Turniere', accent: '#ff4d94', run: () => setMode('arena') },
+      { id: 'mode-trainer', group: 'Modus', label: 'Brillant-Trainer', sub: '!!-Aufgaben, Endspiele & Eröffnungen', accent: '#1baca6', run: () => setMode('trainer') },
+      { id: 'act-new', group: 'Aktion', label: 'Neues Spiel', sub: 'Startstellung laden', accent: '#81b64c', run: () => startNewGame(START_FEN) },
+      { id: 'act-960', group: 'Aktion', label: '🎲 Chess960', sub: 'Zufällige Fischer-Random-Stellung', accent: '#b366ff', run: () => el.btnChess960?.click() },
+      { id: 'act-review', group: 'Aktion', label: 'Partie auswerten', sub: 'Chess.com-Style Game Review starten', accent: '#1baca6', run: () => { setMode('analyze'); runGameReview(); } },
+      { id: 'act-tourn', group: 'Aktion', label: '🏆 Turnier-Manager', sub: 'Schweizer System, Liga, K.O., KOTH, Gauntlet', accent: '#ffd54f', shortcut: 'T', run: () => { setMode('arena'); openTournamentModal('auto'); } },
+      { id: 'act-archive', group: 'Aktion', label: '📚 Archiv & Statistiken', sub: 'Partien, Arena-Tabelle, Turniere & Backup', accent: '#5c8bb0', run: () => openArchiveModal('games') },
+      { id: 'act-custom', group: 'Aktion', label: '🛠 Eigenes Modell bauen', sub: 'Eigene Gewichte & Vorlagen', accent: '#ec407a', run: openCustomModelModal },
+      { id: 'act-bench', group: 'Aktion', label: '⚡ Engine-Benchmark', sub: '3 Stellungen auf Tiefe 12 testen', accent: '#ff7a18', run: () => { if (el.settingsModal) el.settingsModal.hidden = false; el.btnRunBenchmark?.click(); } },
+      { id: 'act-settings', group: 'Aktion', label: '⚙ Parameter', sub: 'Tiefe, MultiPV, Threads, Hash & Syzygy', accent: '#90a4ae', run: () => { if (el.settingsModal) el.settingsModal.hidden = false; } },
+      { id: 'act-shortcuts', group: 'Aktion', label: '⌨ Tastenkürzel', sub: 'Alle Shortcuts anzeigen', accent: '#90a4ae', shortcut: '?', run: openShortcutsModal },
+      { id: 'act-flip', group: 'Aktion', label: 'Brett drehen', sub: 'Perspektive wechseln', accent: '#81b64c', shortcut: 'F', run: () => el.btnFlip?.click() },
+      { id: 'act-autoplay', group: 'Aktion', label: 'Auto-Replay', sub: 'Aktuelle Partie automatisch abspielen', accent: '#26c2ba', run: toggleAutoplay }
+    ];
+    for (const m of Object.values(PLAY_MODE_META)) {
+      actions.push({
+        id: `model-${m.id}`,
+        group: 'Modell',
+        label: m.label,
+        sub: `${m.limitLabel} · ${m.description}`,
+        accent: m.accent,
+        keywords: m.group,
+        run: () => {
+          if (m.id === 'pure') setMode('pure');
+          else applyPlayStyle(m.id);
+        }
+      });
+    }
+    for (const cm of (Array.isArray(state.customModels) ? state.customModels : [])) {
+      actions.push({
+        id: `custom-${cm.id}`,
+        group: 'Eigenes Modell',
+        label: `🛠 ${cm.name}`,
+        sub: `≤ ${cm.maxLossCp ?? 35} cp`,
+        accent: cm.accent || '#ec407a',
+        run: () => {
+          state.activeCustomId = cm.id;
+          state.style = 'custom';
+          state.architectMode = false;
+          renderModePicker();
+          persistSettings();
+          showToast(`Eigenes Modell: ${cm.name}`);
+          if (state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
+            startAnalysisStream({ force: true });
+          }
+        }
+      });
+    }
+    return actions;
+  }
+});
 
 // Tastenkürzel (ausgelagert in ./js/shortcuts.js)
 initShortcuts({
@@ -2450,6 +2711,10 @@ initShortcuts({
   closeArchiveModal,
   closeCustomModelModal,
   closeTournamentModal,
+  closeCommandPalette,
+  closeShortcutsModal,
+  openShortcutsModal,
+  openTournamentModal,
   clearSelection,
   renderBoard
 });
@@ -2463,6 +2728,7 @@ initArena({
   executeMoveObject,
   renderAll,
   startNewGame,
+  loadArchivedGameById,
   openLeaderboard: () => openArchiveModal('stats'),
   stopStream: stopAnalysisStream,
   startReview: () => {

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v6.0 — Lokales Schachstudio mit 19+ Reckless-Modellen</title>
-  <meta name="description" content="Open-Source Schachstudio mit Reckless/Stockfish, Modell-Arena 2.0, 19+ Spielstilen, Custom-Modell-Builder, Chess.com-Style Game Review und Chess960." />
+  <title>Brilliant Chess v7.0 — Lokales Schachstudio mit 20+ Reckless-Modellen</title>
+  <meta name="description" content="Open-Source Schachstudio mit Reckless/Stockfish, Command Palette (Strg+K), 6-Board-Turnieren, Kreuztabelle & Podium, Archiv 2.0 mit JSON-Backup, Game Review und Chess960." />
   <style>
     :root {
       --bg: #1e1d1a;
@@ -58,7 +58,7 @@
     .cta-row { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
     .features {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
       gap: 14px;
       margin: 40px 0;
     }
@@ -114,13 +114,13 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="brand"><span class="badge">!!</span> Brilliant Chess v6.4</div>
+      <div class="brand"><span class="badge">!!</span> Brilliant Chess v7.0</div>
       <a class="btn" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">GitHub Repo →</a>
     </header>
 
     <section class="hero">
-      <h1>Das lokale Schachstudio mit <span>20+ Reckless-Modellen</span></h1>
-      <p>Spiele, analysiere und lasse KI-Persönlichkeiten von <strong>Reckless Max (0 cp)</strong> über <strong>Dirtyless (Gift &amp; Chaos)</strong> bis <strong>Loseless (Worstfish)</strong> in der Arena 2.0 &amp; 5 Turnier-Modi gegeneinander antreten — lokal auf deinem PC mit voller Hardware-Power.</p>
+      <h1>Ultimate Schachstudio mit <span>20+ Reckless-Modellen</span></h1>
+      <p>Spiele, analysiere und lasse KI-Persönlichkeiten von <strong>Reckless Max (0 cp)</strong> über <strong>Dirtyless (Gift &amp; Chaos)</strong> bis <strong>Loseless (Worstfish)</strong> in parallelen 6-Board-Turnieren gegeneinander antreten — lokal auf deinem PC mit voller Hardware-Power.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">Kostenlos auf GitHub holen</a>
         <a class="btn" href="#modelle">Alle 20 Modelle ansehen</a>
@@ -128,12 +128,14 @@
     </section>
 
     <section class="features">
-      <div class="card"><h3>⚔️ Arena 2.0 &amp; 5 Turnier-Modi</h3><p>Schweizer System (Buchholz &amp; SB), Jeder gegen Jeden, K.O. mit Tiebreaks &amp; Armageddon, King of the Hill, Gauntlet, Anti-Remis, Elo-Leaderboard &amp; Engine-vs-Engine.</p></div>
-      <div class="card"><h3>🛠 Custom-Modell-Builder</h3><p>Erstelle eigene Modelle mit Reglern für Opfer-Lust, Schach-Jagd, Königsmarsch, Bauernsturm, Abtausch-Vermeidung &amp; Königssicherheit.</p></div>
-      <div class="card"><h3>📊 Game Review (Chess.com-Style)</h3><p>10 Zugkategorien, Genauigkeit, Rating-Schätzung, parallele Multi-Worker-Auswertung, interaktiver Coach &amp; 1-Klick-Export als Puzzle.</p></div>
-      <div class="card"><h3>🎲 Chess960 &amp; Drills</h3><p>Vollständiger Scharnagl-Chess960-Generator (0–959), 16 Brillant-Puzzles, 6 Endspiel-Drills gegen Reckless Max &amp; 6 Eröffnungs-Drills.</p></div>
-      <div class="card"><h3>📚 Partien-Archiv &amp; PGN-Export</h3><p>Automatisches Archiv für Spiel &amp; Arena, persönliche Statistiken und kommentierter PGN-Download mit <code>[%eval ...]</code> und Symbolen.</p></div>
-      <div class="card"><h3>♟ 3 Figuren-Stile &amp; Blitz-Comfort</h3><p>Neo, Klassik (Elfenbein/Ebenholz) &amp; Minimal, Multi-Premove (bis 4 Züge), Auto-Dame und Spielende-Overlay direkt auf dem Brett.</p></div>
+      <div class="card"><h3>⚔️ 6-Board-Turniere &amp; Kreuztabelle</h3><p>Bis zu 6 Bretter / 12 Modelle gleichzeitig mit Turbo-Tempo, Podium (🥇🥈🥉), Kreuztabelle, Highlights, Turnier-PGN &amp; 5 Modi (Schweizer, Liga, K.O., KOTH, Gauntlet).</p></div>
+      <div class="card"><h3>🔍 Command Palette (Strg+K)</h3><p>Fuzzy-Schnellsuche über alle 20 Modelle, Custom-Modelle, Modi &amp; Aktionen — plus Tastenkürzel-Hilfe (<code>?</code>) für ultraschnelles Arbeiten.</p></div>
+      <div class="card"><h3>📚 Archiv 2.0 &amp; JSON-Backup</h3><p>Gespeicherte Turnier-Historie, aufklappbare Head-to-Head-Bilanz, Ø Genauigkeit % sowie 1-Klick-Export &amp; Import aller Nutzerdaten als JSON.</p></div>
+      <div class="card"><h3>🛠 Custom-Modelle &amp; Vorlagen</h3><p>Erstelle und bearbeite eigene Modelle mit 4 Starter-Vorlagen (Berserker, Festung, Chaos-König, Opfer-Wahn) &amp; 7 Gewichtungs-Reglern.</p></div>
+      <div class="card"><h3>📊 Auto-Live-Review (Chess.com-Style)</h3><p>Automatische Hintergrund-Bewertung (<code>!!</code> bis <code>??</code>), 10 Kategorien, Genauigkeit, Coach, parallele Auswertung &amp; 1-Klick-Export als Puzzle.</p></div>
+      <div class="card"><h3>▶ Auto-Replay &amp; Benchmark</h3><p>Automatische Partiewiedergabe (0.4s / 0.8s / 1.5s), integrierter Live-Engine-Benchmark (T12) und <code>GET /api/health</code> Status-API.</p></div>
+      <div class="card"><h3>🎲 Chess960 &amp; Drills</h3><p>Vollständiger Scharnagl-Generator (0–959), 16 Brillant-Puzzles mit Fortschrittsspeicherung (<code>✓</code>), Endspiel-Drills &amp; Eröffnungs-Drills.</p></div>
+      <div class="card"><h3>♟ 3 Figuren-Stile &amp; Blitz-Comfort</h3><p>Neo, Klassik &amp; Minimal, Multi-Premove (bis 4 Züge), Auto-Dame, TCEC-Regel gegen Endlos-Remis und kommentierter PGN-Export.</p></div>
     </section>
 
     <section id="modelle">
@@ -159,7 +161,7 @@
     </section>
 
     <footer>
-      Brilliant Chess v6.1 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
+      Brilliant Chess v7.0 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
     </footer>
   </div>
 

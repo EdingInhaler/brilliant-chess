@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v6.4 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v7.0 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -56,6 +56,14 @@
 
         <button id="btn-open-settings" class="btn btn-secondary btn-xs btn-icon" type="button" title="Engine-Parameter &amp; Darstellung">
           ⚙ Parameter
+        </button>
+
+        <button id="btn-open-command" class="btn btn-secondary btn-xs btn-icon" type="button" title="Schnellsuche &amp; Befehle (Strg+K)">
+          🔍 ⌘K
+        </button>
+
+        <button id="btn-open-shortcuts" class="btn btn-secondary btn-xs btn-icon" type="button" title="Tastenkürzel (?)">
+          ?
         </button>
 
         <div id="status-pill" class="status-pill status-loading" role="status" aria-live="polite">
@@ -615,6 +623,8 @@
             <div class="field-inline">
               <label for="arena-delay" class="muted-meta">Tempo</label>
               <select id="arena-delay" class="select-compact">
+                <option value="40">⚡ Turbo (40 ms)</option>
+                <option value="120">120 ms</option>
                 <option value="250">250 ms</option>
                 <option value="500" selected>500 ms</option>
                 <option value="1000">1000 ms</option>
@@ -718,6 +728,12 @@
           <div class="nav-row">
             <button id="btn-nav-start" class="btn btn-secondary btn-xs mono" type="button" title="Anfang (Pos1)">|&lt;</button>
             <button id="btn-nav-prev" class="btn btn-secondary btn-xs mono" type="button" title="Zurück (&larr;)">&lt;</button>
+            <button id="btn-nav-autoplay" class="btn btn-secondary btn-xs mono" type="button" title="Auto-Replay starten/stoppen">▶</button>
+            <select id="select-autoplay-speed" class="select-compact select-mini" title="Auto-Replay Geschwindigkeit">
+              <option value="400">0.4s</option>
+              <option value="800" selected>0.8s</option>
+              <option value="1500">1.5s</option>
+            </select>
             <span id="nav-ply-label" class="muted-meta mono">Start</span>
             <button id="btn-nav-next" class="btn btn-secondary btn-xs mono" type="button" title="Vor (&rarr;)">&gt;</button>
             <button id="btn-nav-end" class="btn btn-secondary btn-xs mono" type="button" title="Ende (Ende)">&gt;|</button>
@@ -847,6 +863,10 @@
           <input id="setting-syzygy" class="text-input mono" type="text" placeholder="Optional, z. B. C:\tablebases\3-4-5" spellcheck="false" autocomplete="off" />
         </div>
         <span id="hw-hint" class="muted-meta hw-hint"></span>
+        <div class="bench-row">
+          <button id="btn-run-benchmark" class="btn btn-secondary btn-xs" type="button">⚡ Engine-Benchmark (T12)</button>
+          <span id="bench-result" class="muted-meta mono"></span>
+        </div>
       </div>
     </div>
   </div>
@@ -861,6 +881,7 @@
       <div class="analyze-subtabs" role="tablist">
         <button id="archive-tab-games" type="button" class="subtab-btn active">Partien-Archiv</button>
         <button id="archive-tab-stats" type="button" class="subtab-btn">Statistiken &amp; Arena-Tabelle</button>
+        <button id="archive-tab-tournaments" type="button" class="subtab-btn">🏆 Turniere</button>
       </div>
       <div id="archive-modal-body" class="archive-modal-body"></div>
     </div>
@@ -873,7 +894,15 @@
         <h2 id="custom-modal-title">🛠 Eigenes Modell bauen</h2>
         <button id="btn-close-custom-model" class="btn btn-secondary btn-xs" type="button">Schließen</button>
       </div>
+      <div class="cm-presets" role="group" aria-label="Vorlagen">
+        <span class="muted-meta">Vorlage:</span>
+        <button type="button" class="btn btn-secondary btn-xs" data-cm-preset="berserker">⚔️ Berserker</button>
+        <button type="button" class="btn btn-secondary btn-xs" data-cm-preset="fortress">🏰 Beton-Festung</button>
+        <button type="button" class="btn btn-secondary btn-xs" data-cm-preset="chaosking">👑 Chaos-König</button>
+        <button type="button" class="btn btn-secondary btn-xs" data-cm-preset="sacmadness">🔥 Opfer-Wahn</button>
+      </div>
       <form id="custom-model-form" class="custom-model-form">
+        <input id="cm-edit-id" type="hidden" value="" />
         <div class="custom-row-top">
           <input id="cm-name" class="text-input" type="text" maxlength="28" placeholder="Modellname, z. B. Berserker" required />
           <input id="cm-accent" type="color" value="#ec407a" title="Akzentfarbe" class="color-picker" />
@@ -890,6 +919,7 @@
         </div>
         <div class="inline-actions">
           <button type="submit" class="btn btn-accent btn-xs">Speichern &amp; Aktivieren</button>
+          <button id="btn-cm-cancel-edit" type="button" class="btn btn-secondary btn-xs" hidden>Abbrechen</button>
         </div>
       </form>
       <div id="custom-model-list" class="custom-model-list"></div>
@@ -944,12 +974,14 @@
               <option value="2">2 Bretter (bis 4 Modelle)</option>
               <option value="3">3 Bretter (bis 6 Modelle)</option>
               <option value="4" selected>4 Bretter (bis 8 Modelle)</option>
+              <option value="6">6 Bretter (bis 12 Modelle)</option>
             </select>
           </div>
         </div>
         <p id="tourn-format-desc" class="tourn-format-desc muted-meta">Gleiche Punktzahl trifft aufeinander — keine Rückmatches, fairer Farbausgleich &amp; Buchholz-/Sonneborn-Berger-Feinwertung.</p>
         <div class="tourn-presets" role="group" aria-label="Schnellauswahl Teilnehmer">
           <span class="muted-meta">Auswahl:</span>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top12">Top 12 (6 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top8">Top 8 (4 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top6">Top 6 Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="reckless">Alle Reckless</button>
@@ -986,6 +1018,45 @@
       <h2 id="promo-title">Bauernumwandlung wählen</h2>
       <div class="promo-grid" id="promo-grid"></div>
       <button id="btn-promo-cancel" class="btn btn-secondary btn-xs" type="button">Abbrechen</button>
+    </div>
+  </div>
+
+  <!-- Command Palette (Strg+K) -->
+  <div id="command-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="command-modal-title">
+    <div class="modal-card cmd-modal-card">
+      <div class="modal-head">
+        <h2 id="command-modal-title">🔍 Schnellsuche &amp; Befehle</h2>
+        <button id="btn-close-command" class="btn btn-secondary btn-xs" type="button">Esc</button>
+      </div>
+      <input id="cmd-input" class="text-input cmd-input" type="text" placeholder="Modell, Modus oder Aktion suchen… (z. B. Dirtyless, Arena, Benchmark)" autocomplete="off" spellcheck="false" />
+      <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Befehle"></div>
+    </div>
+  </div>
+
+  <!-- Tastenkürzel-Hilfe (?) -->
+  <div id="shortcuts-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <h2 id="shortcuts-modal-title">⌨ Tastenkürzel</h2>
+        <button id="btn-close-shortcuts" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <div class="shortcuts-grid">
+        <div class="shortcut-row"><kbd>Strg</kbd>+<kbd>K</kbd><span>Command Palette öffnen</span></div>
+        <div class="shortcut-row"><kbd>?</kbd><span>Tastenkürzel-Hilfe anzeigen</span></div>
+        <div class="shortcut-row"><kbd>←</kbd> / <kbd>→</kbd><span>Zug zurück / vor</span></div>
+        <div class="shortcut-row"><kbd>Pos1</kbd> / <kbd>Ende</kbd><span>Start / Ende der Partie</span></div>
+        <div class="shortcut-row"><kbd>Leertaste</kbd><span>Engine zieht 1 Zug</span></div>
+        <div class="shortcut-row"><kbd>E</kbd><span>Engine spielt umschalten</span></div>
+        <div class="shortcut-row"><kbd>R</kbd><span>Reckless Max-Analyse</span></div>
+        <div class="shortcut-row"><kbd>P</kbd><span>Live-Analyse pausieren</span></div>
+        <div class="shortcut-row"><kbd>A</kbd><span>Zugpfeile ein / aus</span></div>
+        <div class="shortcut-row"><kbd>X</kbd><span>Gegnerische Drohung</span></div>
+        <div class="shortcut-row"><kbd>L</kbd><span>10-Zug-Brillant-Planer</span></div>
+        <div class="shortcut-row"><kbd>F</kbd><span>Brett drehen</span></div>
+        <div class="shortcut-row"><kbd>M</kbd><span>Sound ein / aus</span></div>
+        <div class="shortcut-row"><kbd>T</kbd><span>Turnier-Manager (in Arena)</span></div>
+        <div class="shortcut-row"><kbd>Esc</kbd><span>Dialog schließen</span></div>
+      </div>
     </div>
   </div>
 

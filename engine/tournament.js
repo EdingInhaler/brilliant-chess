@@ -624,7 +624,7 @@ function updatePlayerColor(p, color) {
   }
 }
 
-export function recordTournamentMatchResult(t, matchId, result, { reason = '', startName = '', whiteBrilliants = 0, blackBrilliants = 0 } = {}) {
+export function recordTournamentMatchResult(t, matchId, result, { reason = '', startName = '', whiteBrilliants = 0, blackBrilliants = 0, plies = 0, archiveId = null } = {}) {
   if (!t || !Array.isArray(t.matches)) return t;
   const match = t.matches.find((m) => m.id === matchId);
   if (!match || match.status === 'done' || match.status === 'bye') return t;
@@ -644,6 +644,8 @@ export function recordTournamentMatchResult(t, matchId, result, { reason = '', s
   match.startName = startName || '';
   match.whiteBrilliants = wBril;
   match.blackBrilliants = bBril;
+  match.plies = Math.max(0, Number(plies) || 0);
+  match.archiveId = archiveId || null;
 
   pw.brilliants = (pw.brilliants || 0) + wBril;
   pb.brilliants = (pb.brilliants || 0) + bBril;
@@ -876,5 +878,126 @@ export function getTournamentProgress(t) {
     finished: t.status === 'finished',
     leader: standings[0] || null,
     champion: t.championId ? t.players[t.championId] || null : null
+  };
+}
+
+/**
+ * Erstellt eine nach aktuellem Stand sortierte Kreuztabelle (Paarungs-Matrix).
+ */
+export function buildTournamentCrosstable(t) {
+  if (!t || !t.players) return { players: [], matrix: {} };
+  const standings = getTournamentStandings(t);
+  const players = standings.map((r) => ({
+    id: r.id,
+    label: r.label,
+    accent: r.accent || '#81b64c',
+    points: r.points || 0,
+    games: r.games || 0,
+    brilliants: r.brilliants || 0
+  }));
+  const matrix = {};
+  for (const p of players) {
+    matrix[p.id] = {};
+    for (const q of players) {
+      matrix[p.id][q.id] = { wins: 0, draws: 0, losses: 0, games: 0, points: 0 };
+    }
+  }
+  for (const m of t.matches || []) {
+    if (m.status !== 'done' || !m.whiteId || !m.blackId) continue;
+    const wCell = matrix[m.whiteId]?.[m.blackId];
+    const bCell = matrix[m.blackId]?.[m.whiteId];
+    if (!wCell || !bCell) continue;
+    wCell.games += 1;
+    bCell.games += 1;
+    if (m.result === '1-0') {
+      wCell.wins += 1;
+      wCell.points += 1;
+      bCell.losses += 1;
+    } else if (m.result === '0-1') {
+      bCell.wins += 1;
+      bCell.points += 1;
+      wCell.losses += 1;
+    } else {
+      wCell.draws += 1;
+      bCell.draws += 1;
+      wCell.points += 0.5;
+      bCell.points += 0.5;
+    }
+  }
+  return { players, matrix };
+}
+
+/**
+ * Berechnet Turnier-Highlights (Podium, Entscheidungsquote, Brillant-König, schnellster Sieg, längste Schlacht).
+ */
+export function getTournamentHighlights(t) {
+  if (!t || !t.players) {
+    return {
+      totalGames: 0,
+      decisiveGames: 0,
+      drawGames: 0,
+      decisivePct: 0,
+      totalBrilliants: 0,
+      brilliantKing: null,
+      fastestWin: null,
+      longestGame: null,
+      podium: []
+    };
+  }
+  const doneMatches = (t.matches || []).filter((m) => m.status === 'done' && m.whiteId && m.blackId);
+  const totalGames = doneMatches.length;
+  const drawGames = doneMatches.filter((m) => m.result === '1/2-1/2').length;
+  const decisiveGames = totalGames - drawGames;
+  const decisivePct = totalGames > 0 ? Math.round((decisiveGames / totalGames) * 100) : 0;
+
+  const standings = getTournamentStandings(t);
+  const totalBrilliants = standings.reduce((sum, p) => sum + (p.brilliants || 0), 0);
+  const sortedByBril = [...standings].sort((a, b) => (b.brilliants || 0) - (a.brilliants || 0) || b.points - a.points);
+  const brilliantKing = (sortedByBril[0] && (sortedByBril[0].brilliants || 0) > 0)
+    ? { id: sortedByBril[0].id, label: sortedByBril[0].label, brilliants: sortedByBril[0].brilliants }
+    : null;
+
+  let fastestWin = null;
+  let longestGame = null;
+  for (const m of doneMatches) {
+    const plies = Number(m.plies) || 0;
+    if (plies <= 0) continue;
+    const wLabel = t.players[m.whiteId]?.label || m.whiteId;
+    const bLabel = t.players[m.blackId]?.label || m.blackId;
+    if (m.result === '1-0' || m.result === '0-1') {
+      if (!fastestWin || plies < fastestWin.plies) {
+        fastestWin = {
+          matchId: m.id,
+          archiveId: m.archiveId || null,
+          whiteLabel: wLabel,
+          blackLabel: bLabel,
+          winnerLabel: m.result === '1-0' ? wLabel : bLabel,
+          result: m.result,
+          plies
+        };
+      }
+    }
+    if (!longestGame || plies > longestGame.plies) {
+      longestGame = {
+        matchId: m.id,
+        archiveId: m.archiveId || null,
+        whiteLabel: wLabel,
+        blackLabel: bLabel,
+        result: m.result,
+        plies
+      };
+    }
+  }
+
+  return {
+    totalGames,
+    decisiveGames,
+    drawGames,
+    decisivePct,
+    totalBrilliants,
+    brilliantKing,
+    fastestWin,
+    longestGame,
+    podium: standings.slice(0, 3)
   };
 }

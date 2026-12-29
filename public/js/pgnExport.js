@@ -35,13 +35,16 @@ export function buildAnnotatedPgn({ baseFen = START_FEN, moves = [], reviewByPly
   const isCustomStart = baseFen && baseFen !== START_FEN;
 
   const finalHeaders = {
-    Event: headers.Event || 'Brilliant Chess v6.0',
+    Event: headers.Event || 'Brilliant Chess v7.0',
     Site: headers.Site || 'Local Studio',
     Date: headers.Date || dateStr,
     White: headers.White || 'Weiß',
     Black: headers.Black || 'Schwarz',
     Result: headers.Result || '*'
   };
+  if (headers.Round) {
+    finalHeaders.Round = String(headers.Round);
+  }
   if (isCustomStart) {
     finalHeaders.SetUp = '1';
     finalHeaders.FEN = baseFen;
@@ -82,6 +85,41 @@ export function buildAnnotatedPgn({ baseFen = START_FEN, moves = [], reviewByPly
 
   tokens.push(finalHeaders.Result);
   return `${headerLines}\n\n${tokens.join(' ')}`;
+}
+
+/**
+ * Exportiert alle abgeschlossenen Partien eines Turniers als kombiniertes Multi-Game-PGN.
+ */
+export function buildTournamentPgn(tournament, archiveGames = []) {
+  if (!tournament || !Array.isArray(tournament.matches)) return '';
+  const games = Array.isArray(archiveGames) ? archiveGames : [];
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const doneMatches = tournament.matches.filter((m) => m.status === 'done' && m.whiteId && m.blackId);
+  const chunks = [];
+  for (const m of doneMatches) {
+    const wLabel = tournament.players?.[m.whiteId]?.label || m.whiteId;
+    const bLabel = tournament.players?.[m.blackId]?.label || m.blackId;
+    let arch = m.archiveId ? byId.get(m.archiveId) : null;
+    if (!arch) {
+      arch = games.find(
+        (g) => g.source === 'arena' && g.whiteModel === m.whiteId && g.blackModel === m.blackId && g.result === m.result
+      ) || null;
+    }
+    chunks.push(
+      buildAnnotatedPgn({
+        baseFen: arch?.baseFen || START_FEN,
+        moves: Array.isArray(arch?.moves) ? arch.moves : [],
+        headers: {
+          Event: `${tournament.label || 'Turnier'} (${tournament.badge || 'Arena'})`,
+          Round: String(m.round || 1),
+          White: wLabel,
+          Black: bLabel,
+          Result: m.result || '*'
+        }
+      })
+    );
+  }
+  return chunks.join('\n\n');
 }
 
 /**

@@ -1,6 +1,6 @@
-# Brilliant Chess v6.4
+# Brilliant Chess v7.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **parallelen Multi-Board-Turnieren (bis zu 4 Bretter / 8 Modelle gleichzeitig mit echten parallelen Engine-Workern)**, **Anti-Remis Kampf-Contempt (*Normal / Kampf / Blutbad*)**, **PV-Wiederholungs-Erkennung**, **TCEC-Kampfstellungen & Blutbad-Startpaketen**, **TCEC-Gewinnentscheidung**, **automatischer Hintergrund-Zugbewertung (`!!`, `!`, `?!`, `?`, `??`)**, **20 eingebauten Modellen inkl. `Dirtyless`**, **5 Turnier-Modi (Schweizer System, Liga, K.O., King of the Hill & Gauntlet)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**) — jetzt als **Ultimate Studio Edition** mit **Command Palette (`Strg+K`)**, **6-Board-Turnieren (bis zu 12 Modelle gleichzeitig auf 8+ Kernen)**, **Turnier-Kreuztabelle, Podium & Highlights**, **Turnier-PGN-Export**, **Archiv 2.0 (Turnier-Historie, Head-to-Head, Ø Genauigkeit & JSON-Backup/Import)**, **Auto-Replay**, **Engine-Benchmark (`GET /api/health`, `POST /api/benchmark`)**, **Custom-Modell-Vorlagen & Bearbeiten** sowie **Tastenkürzel-Hilfe (`?`)**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,17 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v7.0 (Ultimate Studio Edition)
+
+- **Command Palette (`Strg+K` / `⌘K`, `public/js/commandPalette.js`):** Blitzschnelle Fuzzy-Suche über alle 20 eingebauten Modelle, eigene Custom-Modelle, Modi & Schnellaktionen per Tastatur (`↑/↓`, `Enter`, `Esc`).
+- **Tastenkürzel-Hilfe (`?`, `#shortcuts-modal`):** Kompakte Übersicht aller Shortcuts inkl. `T` für den Turnier-Manager in der Arena.
+- **6-Board-Turniere & Turbo-Tempo (`server.js`, `public/js/arena.js`):** Auf 8+-Kern-CPUs bis zu **6 Bretter / 12 Modelle gleichzeitig** (`Top 12`-Preset, `maxParallelBoards` in `/api/status`), inkl. **Turbo (`40 ms`)** & `120 ms` Zugpause und persistenter Arena-/Turnier-Einstellungen (`localStorage`).
+- **Turnier-Analytics (`engine/tournament.js`, `public/js/pgnExport.js`):** **Podium (`🥇🥈🥉`)**, **Highlights** (Entscheidungsquote, `!!`-König, schnellster Sieg, längste Schlacht), interaktive **Kreuztabelle**, **klickbare abgeschlossene Paarungen** (öffnen direkt aus dem Archiv), **Turnier-PGN-Export** (`buildTournamentPgn`) und **`🔄 Erneut starten`**.
+- **Archiv 2.0 (`public/js/archive.js`):** Neuer Tab **`🏆 Turniere`** für abgeschlossene Turniere, **`Ø Gen%`** & aufklappbare **Head-to-Head-Bilanz** in der Arena-Tabelle, sowie **JSON-Backup/Import** (`exportAllUserData` / `importAllUserData`) für Partien, Statistiken, Turniere, Custom-Modelle & Trainer-Fortschritt.
+- **Auto-Replay & Engine-Benchmark:** Automatische Zugwiedergabe (`0.4s / 0.8s / 1.5s`) direkt in der Navigationsleiste; Live-Benchmark (`POST /api/benchmark`, 3 Stellungen auf Tiefe 12) im Parameter-Modal sowie `GET /api/health`.
+- **Custom-Modelle & Trainer-Komfort:** 4 Starter-Vorlagen (*Berserker*, *Beton-Festung*, *Chaos-König*, *Opfer-Wahn*), **Bearbeiten (`✎`)** gespeicherter Custom-Modelle, Fortschritts-Speicherung gelöster Trainer-Aufgaben (`X/Y gelöst`, `✓`).
+- **Einheitliches Anti-Remis-Tagging (`engine/modes.js`):** Alle 20 Modi + Custom erhalten sauber deduplizierte Kampf-Contempt-/Anti-Remis-Tags.
 
 ## Features in v6.4 (Parallele Multi-Board-Turniere)
 

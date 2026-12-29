@@ -185,6 +185,7 @@ function saveConfigFile(configFile, data) {
 
 export function createAppServer(options = {}) {
   const hw = getRecommendedHardware();
+  const maxParallelBoards = hw.cpuCount >= 8 ? 6 : 4;
   const fetchFn = typeof options.fetchFn === 'function' ? options.fetchFn : fetch;
   const configFile = options.configFile !== undefined
     ? options.configFile
@@ -279,7 +280,7 @@ export function createAppServer(options = {}) {
   }
 
   async function getArenaWorkerEngine(reqEnginePath, workerSlot = 0) {
-    const slot = clampInt(workerSlot, 0, 3, 0);
+    const slot = clampInt(workerSlot, 0, 5, 0);
     if (slot === 0) {
       return getEngineForRequest(reqEnginePath);
     }
@@ -755,7 +756,7 @@ export function createAppServer(options = {}) {
     }
 
     try {
-      const workerSlot = isMove ? clampInt(body.workerSlot, 0, 3, 0) : 0;
+      const workerSlot = isMove ? clampInt(body.workerSlot, 0, 5, 0) : 0;
       const eng = await getArenaWorkerEngine(body.enginePath, workerSlot);
       if (isMove && style === 'human') {
         if (eng.supportsLimitStrength) {
@@ -1297,10 +1298,83 @@ export function createAppServer(options = {}) {
         maxHardware: getMaxHardware(),
         availableEngines,
         recklessEngine: availableEngines.find((e) => /reckless/i.test(e.name)) || null,
-        maxParallelBoards: 4,
+        maxParallelBoards,
         playModes: listPlayModes(),
         error: lastError
       });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/health') {
+      return sendJson(res, 200, {
+        ok: true,
+        version: '7.0.0',
+        ready: engine.ready,
+        engineName: engine.engineName,
+        maxParallelBoards
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/benchmark') {
+      let body = {};
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+      const benchDepth = clampInt(body.depth, 6, 18, 12);
+      const benchPositions = [
+        { name: 'Startstellung', fen: START_FEN },
+        { name: 'Greek Gift', fen: 'r1bq1rk1/pppn1ppp/4p3/3pP3/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 1' },
+        { name: 'Sizilianisch Drachen', fen: 'r1bq1rk1/pp2ppbp/2np1np1/8/3NP3/2N1BP2/PPPQ2PP/2KR1B1R w - - 0 9' }
+      ];
+      try {
+        const eng = await ensureEngine();
+        const positions = [];
+        let totalMs = 0;
+        let totalNodes = 0;
+        for (const bp of benchPositions) {
+          const t0 = Date.now();
+          const r = await eng.analyze(bp.fen, {
+            pureMode: true,
+            style: 'pure',
+            multiPV: 1,
+            depth: benchDepth,
+            deepVerify: false,
+            sacrificeProbe: false,
+            brilliantLookahead: false,
+            softTimeMs: 4000,
+            preempt: false
+          });
+          const elapsed = Math.max(1, r?.telemetry?.timeMs || (Date.now() - t0));
+          const nodes = r?.telemetry?.nodes || 0;
+          const nps = r?.telemetry?.nps || (nodes > 0 ? Math.round((nodes / elapsed) * 1000) : 0);
+          totalMs += elapsed;
+          totalNodes += nodes;
+          positions.push({
+            name: bp.name,
+            move: r?.move || null,
+            san: r?.san || null,
+            depth: r?.depth || benchDepth,
+            timeMs: elapsed,
+            nodes,
+            nps
+          });
+        }
+        const avgMs = Math.round(totalMs / positions.length);
+        const avgNps = totalMs > 0 && totalNodes > 0 ? Math.round((totalNodes / totalMs) * 1000) : 0;
+        return sendJson(res, 200, {
+          ok: true,
+          engineName: eng.engineName,
+          depth: benchDepth,
+          totalMs,
+          avgMs,
+          totalNodes,
+          avgNps,
+          positions
+        });
+      } catch (err) {
+        return sendJson(res, 503, { ok: false, error: `Benchmark fehlgeschlagen: ${err.message}` });
+      }
     }
 
     if (req.method === 'GET' && pathname === '/api/analyze-stream') {
@@ -1499,7 +1573,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v6.4 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v7.0 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

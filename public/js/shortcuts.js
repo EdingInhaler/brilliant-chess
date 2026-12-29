@@ -10,6 +10,10 @@ export function initShortcuts({
   closeArchiveModal,
   closeCustomModelModal,
   closeTournamentModal,
+  closeCommandPalette,
+  closeShortcutsModal,
+  openShortcutsModal,
+  openTournamentModal,
   clearSelection,
   renderBoard
 }) {
@@ -18,7 +22,11 @@ export function initShortcuts({
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
     if (e.key === 'Escape') {
-      if (el.tournamentModal && !el.tournamentModal.hidden) {
+      if (el.commandModal && !el.commandModal.hidden) {
+        closeCommandPalette?.();
+      } else if (el.shortcutsModal && !el.shortcutsModal.hidden) {
+        closeShortcutsModal?.();
+      } else if (el.tournamentModal && !el.tournamentModal.hidden) {
         closeTournamentModal?.();
       } else if (el.archiveModal && !el.archiveModal.hidden) {
         closeArchiveModal?.();
@@ -51,7 +59,9 @@ export function initShortcuts({
       return;
     }
 
-    if (e.key === 'ArrowLeft') { e.preventDefault(); jumpToPly(state.viewPly - 1); }
+    if (e.key === '?') { e.preventDefault(); openShortcutsModal?.(); }
+    else if (e.key.toLowerCase() === 't' && state.mode === 'arena') { e.preventDefault(); openTournamentModal?.('auto'); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); jumpToPly(state.viewPly - 1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); jumpToPly(state.viewPly + 1); }
     else if (e.key === 'Home') { e.preventDefault(); jumpToPly(0); }
     else if (e.key === 'End') { e.preventDefault(); jumpToPly(state.moves.length); }

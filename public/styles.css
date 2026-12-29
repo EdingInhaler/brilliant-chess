@@ -3145,3 +3145,308 @@ input[type='range'] { width: 100%; accent-color: var(--accent-green); cursor: po
   background: rgba(27, 172, 166, 0.18);
 }
 
+/* v7.0: Ultimate Studio Edition */
+.workspace.is-multiboard.is-multiboard-6 {
+  grid-template-columns: minmax(520px, min(980px, 64vw)) minmax(310px, 1fr);
+}
+@media (max-width: 1120px) {
+  .workspace.is-multiboard.is-multiboard-6 {
+    grid-template-columns: 1fr;
+  }
+}
+.multiboard-grid[data-active-count="5"],
+.multiboard-grid[data-active-count="6"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 1279px) {
+  .multiboard-grid[data-active-count="5"],
+  .multiboard-grid[data-active-count="6"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .multiboard-grid[data-active-count="5"],
+  .multiboard-grid[data-active-count="6"] {
+    grid-template-columns: 1fr;
+  }
+}
+
+.select-mini {
+  padding: 2px 6px;
+  font-size: 11px;
+  height: 24px;
+  min-width: 0;
+}
+
+.bench-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cm-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+/* Command Palette (Strg+K) */
+.cmd-modal-card {
+  width: min(620px, 94vw);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cmd-input {
+  width: 100%;
+  font-size: 14px;
+  padding: 10px 12px;
+}
+.cmd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.cmd-item {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease, border-color 0.1s ease;
+}
+.cmd-item:hover,
+.cmd-item.active {
+  background: var(--bg-input);
+  border-color: var(--mode-accent, var(--accent-teal));
+}
+.cmd-item-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+.cmd-item-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.cmd-item-txt strong {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-item-sub {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmd-item-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.cmd-group-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-secondary);
+}
+.cmd-kbd,
+.shortcuts-grid kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+/* Shortcuts Modal */
+.shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.shortcut-row span {
+  text-align: right;
+}
+
+/* Tournament Podium, Highlights & Actions */
+.tourn-podium {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.podium-card {
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  text-align: center;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+.podium-card.p1 {
+  border-color: rgba(247, 198, 49, 0.65);
+  background: linear-gradient(180deg, rgba(247, 198, 49, 0.14), rgba(48, 46, 43, 0.85));
+}
+.podium-card.p2 {
+  border-color: rgba(180, 190, 200, 0.55);
+}
+.podium-card.p3 {
+  border-color: rgba(205, 127, 50, 0.55);
+}
+.podium-medal {
+  font-size: 20px;
+  line-height: 1.2;
+}
+.podium-name {
+  font-weight: 700;
+  font-size: 13px;
+  margin-top: 2px;
+  color: var(--text-primary);
+}
+.podium-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.tourn-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.tourn-hl-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.tourn-action-bar {
+  margin-bottom: 8px;
+}
+
+/* Crosstable */
+.crosstable-wrap {
+  margin: 12px 0;
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  background: var(--bg-surface);
+}
+.crosstable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.crosstable th,
+.crosstable td {
+  padding: 4px 6px;
+  text-align: center;
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.crosstable thead th {
+  color: var(--text-secondary);
+  font-weight: 700;
+  background: var(--bg-input);
+}
+.crosstable .ct-row-lbl {
+  text-align: left;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.crosstable .ct-self {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+}
+.crosstable .ct-empty {
+  color: var(--text-muted);
+}
+.crosstable .ct-win {
+  background: rgba(129, 182, 76, 0.22);
+  color: #c5e898;
+  font-weight: 700;
+}
+.crosstable .ct-loss {
+  background: rgba(202, 52, 49, 0.2);
+  color: #fca5a5;
+}
+.crosstable .ct-draw {
+  background: rgba(144, 164, 174, 0.16);
+  color: var(--text-secondary);
+}
+.crosstable .ct-pts {
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--bg-input);
+}
+
+/* Archive 2.0 Expandable Head-to-Head */
+.leaderboard-row-click {
+  cursor: pointer;
+}
+.leaderboard-row-click:hover td {
+  background: rgba(27, 172, 166, 0.08);
+}
+.h2h-row td {
+  background: rgba(0, 0, 0, 0.18);
+  padding: 8px 10px;
+}
+.h2h-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.h2h-pill {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+

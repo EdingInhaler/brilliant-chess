@@ -1279,14 +1279,15 @@ export function selectMoveByMode(
     };
   };
 
-  if (normStyle === 'pure') {
-    const reason = contemptTag
-      ? `Reckless Max (${contemptTag}): sucht Kampf statt Remis`
-      : avoidedRepetition
-        ? 'Reckless Max (Anti-Remis): vermeidet Zugwiederholung'
-        : 'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)';
-    return withAntiDrawTag({
-      ...buildModeResult(
+  const pickResult = () => {
+    if (normStyle === 'pure') {
+      const reason = contemptTag
+        ? `Reckless Max (${contemptTag}): sucht Kampf statt Remis`
+        : avoidedRepetition
+          ? 'Reckless Max (Anti-Remis): vermeidet Zugwiederholung'
+          : 'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)';
+      return {
+        ...buildModeResult(
         result,
         best,
         cfg,
@@ -1303,7 +1304,7 @@ export function selectMoveByMode(
         }
       ),
       pureMode: true
-    });
+    };
   }
 
   if (normStyle === 'custom') {
@@ -2064,5 +2065,7 @@ export function selectMoveByMode(
     return buildModeResult(result, picked, cfg, tag);
   }
 
-  return result;
+    return result;
+  };
+  return withAntiDrawTag(pickResult());
 }

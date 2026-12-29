@@ -6,12 +6,14 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 18;
+export const SETTINGS_REV = 19;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
+export const TRAINER_SOLVED_KEY = 'brilliant-chess-v7-trainer-solved';
 export const IMPORT_STORAGE_KEY = 'brilliant-chess-v3-import';
 export const CUSTOM_MODELS_KEY = 'brilliant-chess-v6-custom-models';
+export const ARENA_SETTINGS_KEY = 'brilliant-chess-v7-arena-settings';
 const MAX_CACHE_ENTRIES = 120;
 
 export const PLAY_MODE_META = {
@@ -428,12 +430,16 @@ export const state = {
   editorBoard: new Map(),
   // Trainer
   savedBrilliants: loadJsonStorage(SAVED_BRILLIANTS_KEY, []),
+  trainerSolvedIds: loadJsonStorage(TRAINER_SOLVED_KEY, []),
   trainerIdx: 0,
   trainerStreak: Number(loadJsonStorage(TRAINER_STREAK_KEY, 0)) || 0,
   trainerStep: 0,
   trainerSolved: false,
   trainerHintLevel: 0,
   trainerLocked: false,
+  // v7.0 Auto-Replay
+  autoplayTimer: null,
+  autoplaySpeedMs: 800,
   // v3.8 Chess.com-Style Review / Coach
   analyzeSubtab: 'analysis',
   showMoves: null,
@@ -822,6 +828,22 @@ export const el = {
   promoModal: document.getElementById('promotion-modal'),
   promoGrid: document.getElementById('promo-grid'),
   btnPromoCancel: document.getElementById('btn-promo-cancel'),
+  // v7.0 Refs
+  btnOpenCommand: document.getElementById('btn-open-command'),
+  btnOpenShortcuts: document.getElementById('btn-open-shortcuts'),
+  btnNavAutoplay: document.getElementById('btn-nav-autoplay'),
+  selectAutoplaySpeed: document.getElementById('select-autoplay-speed'),
+  btnRunBenchmark: document.getElementById('btn-run-benchmark'),
+  benchResult: document.getElementById('bench-result'),
+  archiveTabTournaments: document.getElementById('archive-tab-tournaments'),
+  cmEditId: document.getElementById('cm-edit-id'),
+  btnCmCancelEdit: document.getElementById('btn-cm-cancel-edit'),
+  commandModal: document.getElementById('command-modal'),
+  cmdInput: document.getElementById('cmd-input'),
+  cmdList: document.getElementById('cmd-list'),
+  btnCloseCommand: document.getElementById('btn-close-command'),
+  shortcutsModal: document.getElementById('shortcuts-modal'),
+  btnCloseShortcuts: document.getElementById('btn-close-shortcuts'),
   toast: document.getElementById('toast')
 };
 

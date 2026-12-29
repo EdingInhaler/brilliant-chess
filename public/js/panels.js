@@ -1084,9 +1084,11 @@ export function renderTrainerPanel() {
       btn.setAttribute('aria-pressed', String(act));
     }
   }
-  el.trainerProgress.textContent = `${state.trainerIdx + 1} / ${list.length}`;
+  const solvedSet = new Set(Array.isArray(state.trainerSolvedIds) ? state.trainerSolvedIds : []);
+  const solvedCount = list.filter((item) => item?.id && solvedSet.has(item.id)).length;
+  el.trainerProgress.textContent = `${state.trainerIdx + 1} / ${list.length} · ${solvedCount} gelöst`;
   el.trainerStreak.textContent = `Streak: ${state.trainerStreak}`;
-  el.trainerTitle.textContent = p.title;
+  el.trainerTitle.textContent = `${p.id && solvedSet.has(p.id) ? '✓ ' : ''}${p.title}`;
   if (state.trainerCategory === 'endgame') {
     el.trainerSub.textContent = `${p.sub || 'Endspiel-Drill'}`;
     if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = false;

@@ -64,9 +64,11 @@ import {
 import { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
 import {
   TOURNAMENT_FORMATS,
+  buildTournamentCrosstable,
   createTournament,
   getNextPendingMatch,
   getNextPendingMatches,
+  getTournamentHighlights,
   getTournamentProgress,
   getTournamentStandings,
   markMatchRunning,
@@ -3680,7 +3682,7 @@ test('HTTP-Server v6.4: Paralleler Arena-Worker-Pool (4 gleichzeitige POST /api/
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.maxParallelBoards, 4);
+    assert.ok(status.maxParallelBoards >= 4 && status.maxParallelBoards <= 6);
 
     const jobs = [
       { workerSlot: 0, style: 'pure', pureMode: true, fen: FENS.startpos },
@@ -3761,6 +3763,152 @@ test('v6.4: Totes Endspiel (K+L vs K+S) blockiert Fake-Brillant, deaktiviert Ant
   );
   assert.equal(stalledPicked.move, 'g1f3');
   assert.ok(!stalledPicked.modeReasons?.includes('Anti-Remis'));
+});
+
+test('v7.0: Alle 20 Modi + Custom erhalten einheitlich Anti-Remis/Kampf-Contempt-Tags in selectMoveByMode', () => {
+  const hist = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+  const cands = [
+    makeCand('g1f3', ['g1f3', 'g8f6', 'f3g1', 'f6g8'], { cp: 20, pvIdx: 1, san: 'Nf3' }),
+    makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3', 'b8c6'], { cp: 15, pvIdx: 2, san: 'e4' }),
+    makeCand('d2d4', ['d2d4', 'd7d5', 'c2c4', 'e7e6'], { cp: 12, pvIdx: 3, san: 'd4' })
+  ];
+  const allModes = [...Object.keys(PLAY_MODES), 'custom'];
+  assert.equal(Object.keys(PLAY_MODES).length, 20);
+  for (const style of allModes) {
+    const picked = selectMoveByMode(
+      FENS.startpos,
+      { move: 'g1f3', candidates: cands },
+      {
+        style,
+        baseFen: FENS.startpos,
+        uciMoves: hist,
+        avoidRepetition: true,
+        contemptLevel: 2,
+        rng: () => 0.4,
+        ...(style === 'custom' ? { customProfile: { id: 'cm-test', name: 'Test', maxLossCp: 40, weights: { sacrifice: 50, check: 30 } } } : {})
+      }
+    );
+    assert.ok(picked && picked.move, `Kein Zug für Modus ${style}`);
+    if (style !== 'drawless' && style !== 'loseless' && style !== 'pure') {
+      assert.ok(
+        Array.isArray(picked.modeReasons) && picked.modeReasons.some((r) => /Anti-Remis|Blutbad|Kampf/.test(r)),
+        `Erwartete Anti-Remis/Contempt-Tag für Modus ${style}, erhalten: ${JSON.stringify(picked.modeReasons)}`
+      );
+    }
+    // Keine doppelten Tags
+    if (Array.isArray(picked.modeReasons)) {
+      assert.equal(new Set(picked.modeReasons).size, picked.modeReasons.length, `Doppelte Tags in ${style}`);
+    }
+  }
+});
+
+test('v7.0: Turnier-Kreuztabelle (buildTournamentCrosstable) & Highlights (Podium, Brillant-König, schnellster Sieg)', () => {
+  const t = createTournament({
+    format: 'round_robin',
+    participants: [
+      { id: 'pure', label: 'Reckless Max', accent: '#ff7a18' },
+      { id: 'dirtyless', label: 'Dirtyless', accent: '#cddc39' },
+      { id: 'trickieless', label: 'Trickieless', accent: '#ff4d94' }
+    ]
+  });
+  const m1 = getNextPendingMatch(t);
+  recordTournamentMatchResult(t, m1.id, '1-0', { whiteBrilliants: 2, blackBrilliants: 0, plies: 38, archiveId: 'arch-1' });
+  const m2 = getNextPendingMatch(t);
+  recordTournamentMatchResult(t, m2.id, '1/2-1/2', { whiteBrilliants: 1, blackBrilliants: 3, plies: 92, archiveId: 'arch-2' });
+  const m3 = getNextPendingMatch(t);
+  recordTournamentMatchResult(t, m3.id, '0-1', { whiteBrilliants: 0, blackBrilliants: 1, plies: 54, archiveId: 'arch-3' });
+
+  const ct = buildTournamentCrosstable(t);
+  assert.equal(ct.players.length, 3);
+  assert.equal(ct.matrix[m1.whiteId][m1.blackId].wins, 1);
+  assert.equal(ct.matrix[m1.blackId][m1.whiteId].losses, 1);
+  assert.equal(ct.matrix[m2.whiteId][m2.blackId].draws, 1);
+
+  const totals = { pure: 0, dirtyless: 0, trickieless: 0 };
+  totals[m1.whiteId] += 2;
+  totals[m1.blackId] += 0;
+  totals[m2.whiteId] += 1;
+  totals[m2.blackId] += 3;
+  totals[m3.whiteId] += 0;
+  totals[m3.blackId] += 1;
+  const maxBril = Math.max(...Object.values(totals));
+  const hl = getTournamentHighlights(t);
+  assert.equal(hl.totalGames, 3);
+  assert.equal(hl.decisiveGames, 2);
+  assert.equal(hl.drawGames, 1);
+  assert.equal(hl.decisivePct, 67);
+  assert.equal(hl.totalBrilliants, 7);
+  assert.equal(hl.brilliantKing.brilliants, maxBril);
+  assert.equal(totals[hl.brilliantKing.id], maxBril);
+  assert.equal(hl.fastestWin.plies, 38);
+  assert.equal(hl.fastestWin.archiveId, 'arch-1');
+  assert.equal(hl.longestGame.plies, 92);
+  assert.equal(hl.podium.length, 3);
+});
+
+test('HTTP-Server v7.0: GET /api/health, POST /api/benchmark & paralleler 6-Slot-Pool', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const health = await healthRes.json();
+    assert.equal(health.ok, true);
+    assert.equal(health.version, '7.0.0');
+    assert.ok(health.maxParallelBoards >= 4 && health.maxParallelBoards <= 6);
+
+    const benchRes = await fetch(`${baseUrl}/api/benchmark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ depth: 8 })
+    });
+    assert.equal(benchRes.status, 200);
+    const bench = await benchRes.json();
+    assert.equal(bench.ok, true);
+    assert.equal(bench.positions.length, 3);
+    assert.ok(bench.avgMs >= 1);
+
+    const jobs = [
+      { workerSlot: 0, style: 'pure', pureMode: true, fen: FENS.startpos },
+      { workerSlot: 1, style: 'dirtyless', fen: FENS.greekGiftDeclined },
+      { workerSlot: 2, style: 'trickieless', fen: FENS.startpos },
+      { workerSlot: 3, style: 'gambitless', fen: FENS.greekGiftDeclined },
+      { workerSlot: 4, style: 'checkless', fen: FENS.startpos },
+      { workerSlot: 5, style: 'pawnless', fen: FENS.greekGiftDeclined }
+    ];
+    const results = await Promise.all(
+      jobs.map((job) =>
+        fetch(`${baseUrl}/api/move`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fen: job.fen,
+            depth: 8,
+            multiPV: 4,
+            style: job.style,
+            pureMode: Boolean(job.pureMode),
+            useOpeningBook: false,
+            workerSlot: job.workerSlot
+          })
+        }).then(async (r) => ({ status: r.status, body: await r.json(), expectedStyle: job.style }))
+      )
+    );
+    for (const item of results) {
+      assert.equal(item.status, 200);
+      assert.ok(item.body.result?.move);
+      assert.equal(item.body.result?.mode, item.expectedStyle);
+    }
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
 });
 
 // Optionaler Integrationstest mit echter nativer Reckless-Binary

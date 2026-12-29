@@ -81,8 +81,11 @@ export { fetchOnlineGames } from './engine/gameImport.js';
 export { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
 export {
   TOURNAMENT_FORMATS,
+  buildTournamentCrosstable,
   createTournament,
   getNextPendingMatch,
+  getNextPendingMatches,
+  getTournamentHighlights,
   getTournamentProgress,
   getTournamentStandings,
   markMatchRunning,
