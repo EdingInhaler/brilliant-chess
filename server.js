@@ -529,6 +529,10 @@ export function createAppServer(options = {}) {
     if (src.avoidRepetition === true || src.avoidRepetition === 'true') {
       searchOpts.avoidRepetition = true;
     }
+    const contemptLevel = clampInt(src.contemptLevel, 0, 2, 0);
+    if (contemptLevel > 0) {
+      searchOpts.contemptLevel = contemptLevel;
+    }
     if (src.architectMaxLossCp !== undefined && src.architectMaxLossCp !== null && src.architectMaxLossCp !== '') {
       searchOpts.architectMaxLossCp = clampInt(src.architectMaxLossCp, 0, 25, 10);
     }
@@ -630,7 +634,7 @@ export function createAppServer(options = {}) {
       if (isPureMove) {
         searchOpts.pureMode = true;
         searchOpts.style = 'pure';
-        searchOpts.multiPV = searchOpts.avoidRepetition ? 4 : 1;
+        searchOpts.multiPV = (searchOpts.avoidRepetition || (searchOpts.contemptLevel || 0) > 0) ? 6 : 1;
         searchOpts.deepVerify = false;
         searchOpts.smartStop = false;
         searchOpts.fastForcedMove = false;
@@ -715,6 +719,7 @@ export function createAppServer(options = {}) {
           baseFen: searchOpts.baseFen,
           uciMoves: searchOpts.uciMoves,
           avoidRepetition: Boolean(searchOpts.avoidRepetition),
+          contemptLevel: searchOpts.contemptLevel || 0,
           customProfile: searchOpts.customProfile || null
         });
       }
@@ -724,6 +729,7 @@ export function createAppServer(options = {}) {
         options.enablePrefetch !== false &&
         !body.enginePath &&
         !searchOpts.avoidRepetition &&
+        !(searchOpts.contemptLevel > 0) &&
         !['loseless', 'randomless', 'custom'].includes(style) &&
         result &&
         !result.isBook &&
@@ -1425,7 +1431,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v6.2 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v6.3 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

@@ -990,18 +990,55 @@ export function buildPureEngineResult(fen, rawCandidates, { telemetry = null, is
   };
 }
 
-function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, maxLossCp = 45 } = {}) {
+function countNonPawnPiecesLocal(chess) {
+  let count = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.type !== 'p' && sq.type !== 'k') count += 1;
+    }
+  }
+  return count;
+}
+
+function isOppositeBishopsLocal(chess) {
+  const bishops = { w: [], b: [] };
+  let other = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (!sq || sq.type === 'k' || sq.type === 'p') continue;
+      if (sq.type === 'b') {
+        const file = sq.square.charCodeAt(0) - 97;
+        const rank = parseInt(sq.square[1], 10);
+        bishops[sq.color].push((file + rank) % 2);
+      } else {
+        other += 1;
+      }
+    }
+  }
+  return other === 0 && bishops.w.length === 1 && bishops.b.length === 1 && bishops.w[0] !== bishops.b[0];
+}
+
+function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, maxLossCp = 45, contemptLevel = 0 } = {}) {
   if (!Array.isArray(candidates) || candidates.length < 2) return { candidates, avoided: false };
   const recentFens = buildRecentFenCounts(baseFen, uciMoves);
   if (recentFens.size === 0) return { candidates, avoided: false };
   const best = candidates[0];
-  if (!best || best.scoreType === 'mate' || (best.cp ?? best.score ?? 0) < -60) {
+  if (!best || best.scoreType === 'mate' || (best.cp ?? best.score ?? 0) < (contemptLevel >= 2 ? -200 : contemptLevel >= 1 ? -120 : -60)) {
     return { candidates, avoided: false };
   }
   const bestCp = best.cp ?? best.score ?? 0;
+  const escapeLoss = contemptLevel >= 2
+    ? Math.max(200, maxLossCp + 120)
+    : contemptLevel >= 1
+      ? Math.max(110, maxLossCp + 50)
+      : Math.max(45, maxLossCp);
+  const minFloor = contemptLevel >= 2 ? -240 : contemptLevel >= 1 ? -130 : -45;
+  const pvDepth = contemptLevel >= 1 ? 4 : 1;
+
   const repeats = new Set();
   const nonRepeating = [];
   for (const c of candidates) {
+    if (c.scoreType === 'mate' && c.mateIn < 0) continue;
     let isRep = false;
     try {
       const p = parseUciMove(c.move);
@@ -1014,6 +1051,22 @@ function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, ma
             probe.isDraw() ||
             (recentFens.get(fenCorePrefix(probe.fen())) || 0) >= 1
           );
+          if (!isRep && pvDepth > 1 && Array.isArray(c.pv) && c.pv.length > 1) {
+            for (let step = 1; step < Math.min(pvDepth, c.pv.length); step++) {
+              const pNext = parseUciMove(c.pv[step]);
+              if (!pNext) break;
+              const mNext = probe.move(pNext);
+              if (!mNext) break;
+              if (
+                probe.isThreefoldRepetition() ||
+                probe.isDraw() ||
+                (recentFens.get(fenCorePrefix(probe.fen())) || 0) >= 1
+              ) {
+                isRep = true;
+                break;
+              }
+            }
+          }
         }
       }
     } catch {
@@ -1024,7 +1077,7 @@ function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, ma
     } else if (c.scoreType === 'cp') {
       const cCp = c.cp ?? c.score ?? 0;
       const loss = bestCp - cCp;
-      if (loss <= Math.max(45, maxLossCp) && cCp >= -45) {
+      if (loss <= escapeLoss && cCp >= minFloor) {
         nonRepeating.push(c);
       }
     }
@@ -1033,6 +1086,101 @@ function filterAntiRepetitionCandidates(fen, candidates, { baseFen, uciMoves, ma
     return { candidates: nonRepeating, avoided: repeats.has(best) };
   }
   return { candidates, avoided: false };
+}
+
+function applyContemptFightingOrder(fen, candidates, { contemptLevel = 0, normStyle, cfg, rng = Math.random } = {}) {
+  if (contemptLevel < 1 || !Array.isArray(candidates) || candidates.length < 2) {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+  if (normStyle === 'drawless' || normStyle === 'loseless') {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+  const best = candidates[0];
+  if (!best || best.scoreType !== 'cp') {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+  const bestCp = best.cp ?? best.score ?? 0;
+  const drawZone = contemptLevel >= 2 ? 120 : 65;
+  if (Math.abs(bestCp) > drawZone) {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+
+  const windowCp = normStyle === 'pure'
+    ? (contemptLevel >= 2 ? 65 : 28)
+    : (contemptLevel >= 2 ? Math.max(115, (cfg.maxLossCp ?? 45) + 65) : Math.max(55, (cfg.maxLossCp ?? 35) + 25));
+  const pool = candidates.filter((c) => {
+    if (c.scoreType === 'mate' && c.mateIn < 0) return false;
+    if (c.scoreType !== 'cp') return false;
+    const cCp = c.cp ?? c.score ?? 0;
+    return (bestCp - cCp) <= windowCp;
+  });
+  if (pool.length < 2) {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+
+  let chessStart;
+  try {
+    chessStart = new Chess(fen);
+  } catch {
+    return { candidates, contemptPicked: false, reasonTag: null };
+  }
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const startQueens = countQueensOnBoard(chessStart);
+  const tensionStart = countMutualTension(chessStart);
+  const startOppDanger = kingZonePressure(chessStart, findKingSquareOnBoard(chessStart, oppColor), myColor);
+  const lossWeight = contemptLevel >= 2 ? 0.35 : 0.65;
+
+  const scored = pool.map((cand) => {
+    let score = 0;
+    const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+    const evalLossCp = Math.max(0, bestCp - (cand.cp ?? cand.score ?? 0));
+    const isSac = Boolean(cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter));
+    try {
+      const p = parseUciMove(cand.move);
+      if (p) {
+        const probe = new Chess(fen);
+        const mv = probe.move(p);
+        if (mv) {
+          if (normStyle !== 'endgameless' && !isSac) {
+            if (startQueens.both && isQueenTradeMove(fen, pv)) {
+              score -= contemptLevel >= 2 ? 55 : 38;
+            } else if (mv.captured && mv.captured !== 'p' && !probe.isCheck()) {
+              score -= contemptLevel >= 2 ? 26 : 16;
+            }
+          }
+          if (countNonPawnPiecesLocal(probe) <= 2 || isOppositeBishopsLocal(probe)) {
+            score -= 34;
+          }
+          if (isSac) score += 30;
+          if (probe.isCheck()) score += 14;
+          if (countMutualTension(probe) > tensionStart) score += 16;
+          const afterOppDanger = kingZonePressure(probe, findKingSquareOnBoard(probe, oppColor), myColor);
+          if (afterOppDanger > startOppDanger) score += 16;
+          const toRank = parseInt(mv.to[1], 10);
+          if (mv.piece === 'p' && (myColor === 'w' ? toRank >= 4 : toRank <= 5)) {
+            score += 10;
+          }
+        }
+      }
+    } catch { /* ignore */ }
+    score += (rng() - 0.5) * (contemptLevel * 8);
+    score -= evalLossCp * lossWeight;
+    return { cand, score };
+  });
+
+  const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  if (top && top.cand !== best && (top.score - bestEntry.score) >= 10) {
+    const rest = candidates.filter((c) => c !== top.cand);
+    return {
+      candidates: [top.cand, ...rest],
+      contemptPicked: true,
+      reasonTag: contemptLevel >= 2 ? 'Blutbad-Modus' : 'Kampf-Contempt'
+    };
+  }
+  return { candidates, contemptPicked: false, reasonTag: null };
 }
 
 /**
@@ -1049,6 +1197,7 @@ export function selectMoveByMode(
     baseFen = null,
     uciMoves = null,
     avoidRepetition = false,
+    contemptLevel = 0,
     customProfile = null
   } = {}
 ) {
@@ -1057,33 +1206,56 @@ export function selectMoveByMode(
   }
 
   const normStyle = normalizeModeId(style) || 'brilliant';
-  const cfg = getModeConfig(normStyle, customProfile);
+  const effContempt = Math.max(0, Math.min(2, parseInt(contemptLevel, 10) || 0));
+  const rawCfg = getModeConfig(normStyle, customProfile);
+  const cfg = (effContempt >= 2 && normStyle !== 'drawless' && normStyle !== 'loseless' && normStyle !== 'pure' && rawCfg.maxLossCp !== null)
+    ? { ...rawCfg, maxLossCp: rawCfg.maxLossCp + 45 }
+    : rawCfg;
   let candidates = result.candidates;
   let avoidedRepetition = false;
+  let contemptTag = null;
 
-  if (avoidRepetition && normStyle !== 'drawless' && normStyle !== 'loseless') {
+  if ((avoidRepetition || effContempt >= 1) && normStyle !== 'drawless' && normStyle !== 'loseless') {
     const filtered = filterAntiRepetitionCandidates(fen, candidates, {
       baseFen,
       uciMoves,
-      maxLossCp: Math.max(45, cfg.maxLossCp ?? 45)
+      maxLossCp: Math.max(45, cfg.maxLossCp ?? 45),
+      contemptLevel: effContempt
     });
     candidates = filtered.candidates;
     avoidedRepetition = filtered.avoided;
   }
+  if (effContempt >= 1 && normStyle !== 'drawless' && normStyle !== 'loseless') {
+    const fighting = applyContemptFightingOrder(fen, candidates, {
+      contemptLevel: effContempt,
+      normStyle,
+      cfg,
+      rng
+    });
+    if (fighting.contemptPicked) {
+      candidates = fighting.candidates;
+      contemptTag = fighting.reasonTag;
+    }
+  }
   const best = candidates[0];
   const withAntiDrawTag = (res) => {
-    if (!avoidedRepetition || !res) return res;
+    if ((!avoidedRepetition && !contemptTag) || !res) return res;
     const prevReasons = Array.isArray(res.modeReasons) ? res.modeReasons : [];
+    const extra = [];
+    if (avoidedRepetition && !prevReasons.includes('Anti-Remis')) extra.push('Anti-Remis');
+    if (contemptTag && !prevReasons.includes(contemptTag)) extra.push(contemptTag);
     return {
       ...res,
-      modeReasons: prevReasons.includes('Anti-Remis') ? prevReasons : ['Anti-Remis', ...prevReasons]
+      modeReasons: [...extra, ...prevReasons]
     };
   };
 
   if (normStyle === 'pure') {
-    const reason = avoidedRepetition
-      ? 'Reckless Max (Anti-Remis): vermeidet Zugwiederholung'
-      : 'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)';
+    const reason = contemptTag
+      ? `Reckless Max (${contemptTag}): sucht Kampf statt Remis`
+      : avoidedRepetition
+        ? 'Reckless Max (Anti-Remis): vermeidet Zugwiederholung'
+        : 'Reckless Max (100% reine Engine-Stärke, 0 cp Abweichung)';
     return withAntiDrawTag({
       ...buildModeResult(
         result,
@@ -1094,7 +1266,11 @@ export function selectMoveByMode(
           isBrilliant: false,
           isBrilliantSetup: false,
           plannedSacrifice: null,
-          modeReasons: avoidedRepetition ? ['Anti-Remis', '100% Raw Engine'] : ['100% Raw Engine']
+          modeReasons: [
+            ...(contemptTag ? [contemptTag] : []),
+            ...(avoidedRepetition ? ['Anti-Remis'] : []),
+            ...((!contemptTag && !avoidedRepetition) ? ['100% Raw Engine'] : [])
+          ]
         }
       ),
       pureMode: true

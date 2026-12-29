@@ -454,6 +454,10 @@ export function renderArenaPanel() {
   if (el.arenaSeriesTotal && el.arenaSeriesTotal.value !== String(a.seriesTotal)) el.arenaSeriesTotal.value = String(a.seriesTotal);
   if (el.arenaUseBook) el.arenaUseBook.checked = Boolean(a.useBook);
   if (el.arenaAntiDraw) el.arenaAntiDraw.checked = Boolean(a.antiDraw);
+  if (el.arenaContempt && el.arenaContempt.value !== String(a.contemptLevel ?? 1)) {
+    el.arenaContempt.value = String(a.contemptLevel ?? 1);
+  }
+  if (el.arenaAdjudicate) el.arenaAdjudicate.checked = Boolean(a.adjudicate);
 
   if (el.arenaScoreboard) {
     const aMeta = resolveModelMeta(a.baseWhiteModel || a.whiteModel);
@@ -542,9 +546,10 @@ async function startTournamentMatch(match, token, { isTiebreak = false } = {}) {
   a.blackModel = match.blackId;
   a.baseWhiteModel = match.whiteId;
   a.baseBlackModel = match.blackId;
+  a.adjudicationStreak = { side: null, plies: 0 };
   const pack = isTiebreak
-    ? 'unbalanced'
-    : (a.startPack === 'current' ? 'gambits' : a.startPack);
+    ? 'extreme_chaos'
+    : (a.startPack === 'current' ? 'tcec_battle' : a.startPack);
   const start = pickArenaStartPosition(pack, a.seriesPlayed);
   a.currentStartName = start.name;
   await cbs.startNewGame(start.fen, { preserveArena: true });
@@ -556,9 +561,12 @@ async function startTournamentMatch(match, token, { isTiebreak = false } = {}) {
   a.timerId = setTimeout(() => stepArenaMove(token), 900);
 }
 
-async function handleArenaGameEnded(token) {
+async function handleArenaGameEnded(token, override = null) {
   const a = state.arena;
-  const { result, reason } = getCurrentGameResult();
+  const baseRes = getCurrentGameResult();
+  const result = override?.adjudicatedResult || baseRes.result;
+  const reason = override?.adjudicatedReason || baseRes.reason;
+  a.adjudicationStreak = { side: null, plies: 0 };
   const wMeta = resolveModelMeta(a.whiteModel);
   const bMeta = resolveModelMeta(a.blackModel);
   await waitForLiveEvalDrain(state.gameId, 2500);
@@ -640,7 +648,7 @@ async function handleArenaGameEnded(token) {
     const tmp = a.whiteModel;
     a.whiteModel = a.blackModel;
     a.blackModel = tmp;
-    const nextPack = a.startPack === 'current' ? 'gambits' : a.startPack;
+    const nextPack = a.startPack === 'current' ? 'tcec_battle' : a.startPack;
     const start = pickArenaStartPosition(nextPack, Math.floor(a.seriesPlayed / 2));
     a.currentStartName = start.name;
     showToast(`${wMeta.label} vs. ${bMeta.label}: ${result} (${reason}) · ${statsTag} — Farbtausch!`);
@@ -669,6 +677,7 @@ async function stepArenaMove(token) {
   const activeMeta = resolveModelMeta(activeModel);
   const apiStyle = activeMeta.isCustom ? 'custom' : activeModel;
   const activeEnginePath = turn === 'w' ? (a.whiteEngine || '') : (a.blackEngine || '');
+  const effContempt = Number(a.contemptLevel) || 0;
   const fen = state.chess.fen();
   const uciMoves = state.moves.slice(0, state.viewPly).map((m) => m.uci);
   const ac = new AbortController();
@@ -684,12 +693,13 @@ async function stepArenaMove(token) {
         baseFen: state.baseFen,
         uciMoves,
         depth: a.depth,
-        multiPV: apiStyle === 'pure' ? 1 : (apiStyle === 'loseless' ? 20 : (apiStyle === 'dirtyless' ? 10 : 8)),
+        multiPV: apiStyle === 'pure' ? ((effContempt > 0 || a.antiDraw) ? 6 : 1) : (apiStyle === 'loseless' ? 20 : (apiStyle === 'dirtyless' ? 10 : 8)),
         style: apiStyle,
         pureMode: apiStyle === 'pure',
         ...(activeMeta.isCustom ? { customProfile: activeMeta.profile } : {}),
         ...(activeEnginePath ? { enginePath: activeEnginePath } : {}),
         avoidRepetition: Boolean(a.antiDraw),
+        contemptLevel: effContempt,
         useOpeningBook: Boolean(a.useBook) && !['pure', 'loseless', 'kingless', 'randomless', 'custom'].includes(apiStyle),
         elo: state.elo
       }),
@@ -719,6 +729,30 @@ async function stepArenaMove(token) {
     if (state.chess.isGameOver()) {
       await handleArenaGameEnded(token);
       return;
+    }
+    // TCEC-Gewinnentscheidung bei >= +6.0 (oder Matt > 4) über 6 aufeinanderfolgende Halbzüge
+    if (a.adjudicate && !data.result.isBook) {
+      const sw = data.result.scoreWhite;
+      const mw = data.result.mateWhite;
+      const hasBigCp = data.result.scoreType === 'cp' && Number.isFinite(sw) && Math.abs(sw) >= 600;
+      const hasLongMate = mw !== null && mw !== undefined && Math.abs(mw) > 4;
+      if (hasBigCp || hasLongMate) {
+        const winSide = (mw !== null && mw !== undefined ? mw > 0 : sw > 0) ? 'w' : 'b';
+        if (a.adjudicationStreak?.side === winSide) {
+          a.adjudicationStreak.plies += 1;
+        } else {
+          a.adjudicationStreak = { side: winSide, plies: 1 };
+        }
+        if (a.adjudicationStreak.plies >= 6) {
+          await handleArenaGameEnded(token, {
+            adjudicatedResult: winSide === 'w' ? '1-0' : '0-1',
+            adjudicatedReason: 'TCEC-Entscheidung (≥ +6.0)'
+          });
+          return;
+        }
+      } else {
+        a.adjudicationStreak = { side: null, plies: 0 };
+      }
     }
     renderArenaPanel();
     clearArenaTimer();
@@ -813,7 +847,7 @@ export function initArena(callbacks) {
     renderArenaPanel();
   });
   el.arenaStartPack?.addEventListener('change', () => {
-    state.arena.startPack = el.arenaStartPack.value || 'gambits';
+    state.arena.startPack = el.arenaStartPack.value || 'tcec_battle';
   });
   el.arenaSeriesTotal?.addEventListener('change', () => {
     state.arena.seriesTotal = Math.max(1, Math.min(20, parseInt(el.arenaSeriesTotal.value, 10) || 4));
@@ -831,6 +865,12 @@ export function initArena(callbacks) {
   el.arenaAntiDraw?.addEventListener('change', () => {
     state.arena.antiDraw = Boolean(el.arenaAntiDraw.checked);
   });
+  el.arenaContempt?.addEventListener('change', () => {
+    state.arena.contemptLevel = Math.max(0, Math.min(2, parseInt(el.arenaContempt.value, 10) || 0));
+  });
+  el.arenaAdjudicate?.addEventListener('change', () => {
+    state.arena.adjudicate = Boolean(el.arenaAdjudicate.checked);
+  });
   el.arenaWhiteEngine?.addEventListener('change', () => {
     state.arena.whiteEngine = el.arenaWhiteEngine.value || '';
   });
@@ -844,6 +884,7 @@ export function initArena(callbacks) {
     if (!a.paused) {
       a.inTournament = false;
       a.activeMatchId = null;
+      a.adjudicationStreak = { side: null, plies: 0 };
       a.baseWhiteModel = a.whiteModel;
       a.baseBlackModel = a.blackModel;
       a.seriesPlayed = 0;

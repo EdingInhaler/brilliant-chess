@@ -1,6 +1,6 @@
-# Brilliant Chess v6.2
+# Brilliant Chess v6.3
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **automatischer Hintergrund-Zugbewertung (`!!`, `!`, `?!`, `?`, `??`) für alle Züge**, **sofortiger Abschluss-Auswertung am Partieende (Overlay + Brillant-Statistiken)**, **20 eingebauten Modellen inkl. `Dirtyless`**, **5 Turnier-Modi (Schweizer System, Jeder gegen Jeden, K.O., King of the Hill & Gauntlet)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**), jetzt mit **Anti-Remis Kampf-Contempt (*Normal / Kampf / Blutbad*)**, **PV-Wiederholungs-Erkennung**, **TCEC-Kampfstellungen & Blutbad-Startpaketen**, **TCEC-Gewinnentscheidung**, **automatischer Hintergrund-Zugbewertung (`!!`, `!`, `?!`, `?`, `??`)**, **20 eingebauten Modellen inkl. `Dirtyless`**, **5 Turnier-Modi (Schweizer System, Liga, K.O., King of the Hill & Gauntlet)**, **Custom-Modell-Builder**, **Partien-Archiv & Elo-Leaderboard**, **Chess960**, **Drills**, **kommentiertem PGN-Export**, **3 Figuren-Stilen**, **Auto-Dame**, **Multi-Premove** und **GitHub-Pages-Projektseite (`docs/index.html`)**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,13 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v6.3 (Schluss mit 100%-Remis in der Arena)
+
+- **Kampf-Contempt (`contemptLevel = 0|1|2`):** Wählbar in der Arena (*Normal*, *⚔️ Kampf* als Standard, *🔥 Blutbad*). Vermeidet Damentausch, ruhige Figurenabtausche & tote Endspiele in der Remis-Zone und belohnt Spannung, Königsangriff, Opfer & Bauernhebel — auch für `Reckless Max` (MultiPV `6`).
+- **PV-Wiederholungs-Filter (`engine/modes.js`):** Erkennt bei `contemptLevel ≥ 1` auch Wiederholungen bis zu 4 Halbzüge voraus in der Hauptvariante (`cand.pv`) und weicht mit dynamischer Kampf-Toleranz aus.
+- **TCEC-Kampfstellungen & Blutbad-Startpakete (`public/js/arenaPresets.js`):** Neues Standard-Paket **`⚔️ TCEC Kampf`** (8 asymmetrische/scharfe Stellungen inkl. Muzio, Fried Liver, Traxler, Botwinnik, Drachen, Dame vs. 2 Türme, 3 Leichtfiguren vs. Dame, Qualitätsopfer) und **`🔥 Extrem-Opfer & Blutbad`** (6 maximale Chaos-Stellungen inkl. Halloween- & Cochrane-Gambit).
+- **TCEC-Gewinnentscheidung (`TCEC-Sieg`):** Beendet Arena-Partien bei ≥ `+6.0` Vorteil (oder Matt) über 6 Halbzüge in Folge automatisch als entscheidenden Sieg.
 
 ## Features in v6.2 (Auto-Live-Bewertung & Abschluss-Übersicht)
 

@@ -3470,6 +3470,87 @@ test('HTTP-Server v6.2: POST /api/classify-move (Buchzug, Brillant-Opfer, Cache,
   }
 });
 
+test('v6.3: Kampf-Contempt (contemptLevel=1/2) & PV-Anti-Remis meiden Damentausch, tote Endspiele & PV-Wiederholungen', () => {
+  // 1. PV-Wiederholungs-Erkennung: erster Zug (d2d4) ist neu, aber PV führt zurück in Startstellung
+  const pvRepeatHist = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+  const candsPv = [
+    makeCand('g1f3', ['g1f3', 'g8f6', 'f3g1', 'f6g8'], { cp: 15, pvIdx: 1, san: 'Nf3' }),
+    makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3', 'b8c6'], { cp: 0, pvIdx: 2, san: 'e4' })
+  ];
+  const pvAvoided = selectMoveByMode(
+    FENS.startpos,
+    { move: 'g1f3', candidates: candsPv },
+    { style: 'pure', baseFen: FENS.startpos, uciMoves: pvRepeatHist, avoidRepetition: true, contemptLevel: 1 }
+  );
+  assert.equal(pvAvoided.move, 'e2e4');
+  assert.ok(pvAvoided.modeReasons.includes('Anti-Remis'));
+
+  // 2. Damentausch-Vermeidung in der Remis-Zone (auch für pure innerhalb 28 cp!)
+  const qtFen = '4k3/8/4p3/3q4/3Q4/8/4P3/4K3 w - - 0 1';
+  const qtTrade = makeCand('d4d5', ['d4d5', 'e6d5'], { cp: 10, pvIdx: 1, san: 'Qxd5' });
+  const qtKeep = makeCand('d4a4', ['d4a4'], { cp: -5, pvIdx: 2, san: 'Qa4+' });
+  const fought = selectMoveByMode(
+    qtFen,
+    { move: 'd4d5', candidates: [qtTrade, qtKeep] },
+    { style: 'pure', contemptLevel: 1, rng: () => 0.5 }
+  );
+  assert.equal(fought.move, 'd4a4');
+  assert.ok(fought.modeReasons.includes('Kampf-Contempt'));
+
+  // 3. Blutbad-Modus (contemptLevel=2) taggt entsprechend
+  const blood = selectMoveByMode(
+    qtFen,
+    { move: 'd4d5', candidates: [qtTrade, qtKeep] },
+    { style: 'pure', contemptLevel: 2, rng: () => 0.5 }
+  );
+  assert.equal(blood.move, 'd4a4');
+  assert.ok(blood.modeReasons.includes('Blutbad-Modus'));
+
+  // 4. Drawless ignoriert Kampf-Contempt weiterhin (bevorzugt 0.00 Damentausch gegenüber -15 cp Schach)
+  const qtDrawTrade = makeCand('d4d5', ['d4d5', 'e6d5'], { cp: 0, pvIdx: 1, san: 'Qxd5' });
+  const qtDrawKeep = makeCand('d4a4', ['d4a4'], { cp: -15, pvIdx: 2, san: 'Qa4+' });
+  const drawRes = selectMoveByMode(
+    qtFen,
+    { move: 'd4d5', candidates: [qtDrawTrade, qtDrawKeep] },
+    { style: 'drawless', contemptLevel: 2, rng: () => 0.5 }
+  );
+  assert.equal(drawRes.move, 'd4d5');
+});
+
+test('HTTP-Server v6.3: POST /api/move mit contemptLevel=2 & pureMode MultiPV-Ausweichen', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const res = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen: FENS.startpos,
+        depth: 8,
+        multiPV: 1,
+        style: 'pure',
+        pureMode: true,
+        avoidRepetition: true,
+        contemptLevel: 2,
+        useOpeningBook: false
+      })
+    })).json();
+    assert.ok(res.result?.move);
+    assert.equal(res.result?.mode, 'pure');
+    assert.ok(res.result?.candidates?.length >= 2);
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
 // Optionaler Integrationstest mit echter nativer Reckless-Binary
 const nativeBinaryCandidate = resolveEnginePath();
 const isRunnableOnThisPlatform =

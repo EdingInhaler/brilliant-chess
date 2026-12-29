@@ -12,6 +12,32 @@ function fenFromMoves(sanMoves) {
 
 export const ARENA_START_PACKS = [
   { id: 'current', label: 'Aktuelle Stellung', positions: [] },
+  {
+    id: 'tcec_battle',
+    label: '⚔️ TCEC Kampf (Empfohlen)',
+    positions: [
+      { name: 'Muzio-Gambit (Opfer-Sturm)', fen: fenFromMoves(['e4', 'e5', 'f4', 'exf4', 'Nf3', 'g5', 'Bc4', 'g4', 'O-O', 'gxf3', 'Qxf3']) },
+      { name: 'Fried Liver (König auf f7)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'd5', 'exd5', 'Nxd5', 'Nxf7', 'Kxf7', 'Qf3+']) },
+      { name: 'Traxler-Gegenangriff (Doppel-Opfer)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'Bc5', 'Nxf7', 'Bxf2+', 'Kxf2', 'Nxe4+']) },
+      { name: 'Halbslawisch Botwinnik (Chaos)', fen: fenFromMoves(['d4', 'd5', 'c4', 'c6', 'Nf3', 'Nf6', 'Nc3', 'e6', 'Bg5', 'dxc4', 'e4', 'b5', 'e5', 'h6', 'Bh4', 'g5', 'Nxg5']) },
+      { name: 'Sizilianisch Drachen (Gegen-Rochaden)', fen: fenFromMoves(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'g6', 'Be3', 'Bg7', 'f3', 'O-O', 'Qd2', 'Nc6', 'O-O-O', 'Bd7', 'h4']) },
+      { name: 'Dame vs. 2 Türme (Asymmetrie)', fen: 'r3r1k1/pp2bppp/5n2/3p4/3P4/2PBPN2/PP3PPP/3Q2K1 w - - 0 1' },
+      { name: '3 Leichtfiguren vs. Dame (Schlacht)', fen: '4r1k1/pp3ppp/2p2q2/3p4/3P4/2PBBN2/PP3PPP/4R1K1 w - - 0 1' },
+      { name: 'Qualitätsopfer + Angriff', fen: '4rrk1/pp2qppp/2n1p3/3pP3/3PP3/2PBBN2/PP2QPPP/5RK1 w - - 0 1' }
+    ]
+  },
+  {
+    id: 'extreme_chaos',
+    label: '🔥 Extrem-Opfer & Blutbad',
+    positions: [
+      { name: 'Halloween-Gambit (Springer-Opfer!)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Nc3', 'Nf6', 'Nxe5', 'Nxe5', 'd4']) },
+      { name: 'Cochrane-Gambit (f7-Opfer!)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'd6', 'Nxf7', 'Kxf7', 'd4']) },
+      { name: 'Stafford-Gambit (Giftfalle)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nf6', 'Nxe5', 'Nc6', 'Nxc6', 'dxc6', 'd3', 'Bc5']) },
+      { name: 'Muzio-Gambit', fen: fenFromMoves(['e4', 'e5', 'f4', 'exf4', 'Nf3', 'g5', 'Bc4', 'g4', 'O-O', 'gxf3', 'Qxf3']) },
+      { name: 'Traxler-Chaos', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'Ng5', 'Bc5', 'Nxf7', 'Bxf2+', 'Kxf2', 'Nxe4+']) },
+      { name: 'Königsgambit Kieseritzky', fen: fenFromMoves(['e4', 'e5', 'f4', 'exf4', 'Nf3', 'g5', 'h4', 'g4', 'Ne5']) }
+    ]
+  },
   { id: 'standard', label: 'Grundstellung', positions: [{ name: 'Startstellung', fen: START_FEN }] },
   {
     id: 'gambits',

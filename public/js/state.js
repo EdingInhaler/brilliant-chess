@@ -6,7 +6,7 @@ export const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 export const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'];
 export const PIECE_VALS = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const STORAGE_KEY = 'brilliant-chess-v3-settings';
-export const SETTINGS_REV = 16;
+export const SETTINGS_REV = 17;
 export const GAME_STORAGE_KEY = 'brilliant-chess-v3-game';
 export const SAVED_BRILLIANTS_KEY = 'brilliant-chess-v3-saved';
 export const TRAINER_STREAK_KEY = 'brilliant-chess-v3-streak';
@@ -474,7 +474,10 @@ export const state = {
     delayMs: 500,
     useBook: true,
     antiDraw: true,
-    startPack: 'gambits',
+    contemptLevel: 1,
+    adjudicate: true,
+    adjudicationStreak: { side: null, plies: 0 },
+    startPack: 'tcec_battle',
     currentStartName: '',
     seriesTotal: 4,
     seriesPlayed: 0,
@@ -541,6 +544,8 @@ export const el = {
   arenaDelay: document.getElementById('arena-delay'),
   arenaUseBook: document.getElementById('arena-use-book'),
   arenaAntiDraw: document.getElementById('arena-anti-draw'),
+  arenaContempt: document.getElementById('arena-contempt'),
+  arenaAdjudicate: document.getElementById('arena-adjudicate'),
   arenaEnginesRow: document.getElementById('arena-engines-row'),
   arenaWhiteEngine: document.getElementById('arena-white-engine'),
   arenaBlackEngine: document.getElementById('arena-black-engine'),

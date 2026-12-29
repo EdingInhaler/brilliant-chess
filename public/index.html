@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v6.2 — Schachstudio &amp; Analyse-Labor</title>
+  <title>Brilliant Chess v6.3 — Schachstudio &amp; Analyse-Labor</title>
   <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -555,7 +555,9 @@
             <div class="field-inline">
               <label for="arena-start-pack" class="muted-meta">Start</label>
               <select id="arena-start-pack" class="select-compact" title="Startstellungen für die Arena">
-                <option value="gambits" selected>Scharfe Gambits</option>
+                <option value="tcec_battle" selected>⚔️ TCEC Kampf (Empfohlen)</option>
+                <option value="extreme_chaos">🔥 Extrem-Opfer &amp; Blutbad</option>
+                <option value="gambits">Scharfe Gambits</option>
                 <option value="unbalanced">Unbalanciert</option>
                 <option value="endgames">Endspiele</option>
                 <option value="chess960">Chess960 (Zufall)</option>
@@ -573,6 +575,20 @@
                 <option value="10">10 Partien</option>
               </select>
             </div>
+          </div>
+          <div class="arena-opts-row">
+            <div class="field-inline">
+              <label for="arena-contempt" class="muted-meta">Kampf</label>
+              <select id="arena-contempt" class="select-compact" title="Vermeidet Remis-Linien, Damentausch &amp; tote Endspiele">
+                <option value="0">Normal</option>
+                <option value="1" selected>⚔️ Kampf</option>
+                <option value="2">🔥 Blutbad</option>
+              </select>
+            </div>
+            <label class="hunt-toggle" for="arena-adjudicate" title="Beendet Partien bei ≥ +6.0 Vorteil über 6 Halbzüge sofort als Sieg (TCEC-Regel)">
+              <input id="arena-adjudicate" type="checkbox" checked />
+              <span>TCEC-Sieg</span>
+            </label>
           </div>
           <div class="arena-opts-row">
             <div class="field-inline">
