@@ -111,9 +111,11 @@ export function renderModePicker() {
   const meta = PLAY_MODE_META[activeStyle];
   if (Array.isArray(el.modePills)) {
     for (const btn of el.modePills) {
+      const m = PLAY_MODE_META[btn.dataset.style];
       const isMatch = btn.dataset.style === activeStyle;
       btn.classList.toggle('active', isMatch);
       btn.setAttribute('aria-pressed', String(isMatch));
+      if (m) btn.title = `${m.label} (${m.limitLabel}): ${m.description}`;
     }
   }
   if (el.modeDesc) {
@@ -131,6 +133,68 @@ export function renderModePicker() {
     el.btnArchitect.classList.toggle('active', isArch);
     el.btnArchitect.setAttribute('aria-pressed', String(isArch));
   }
+}
+
+export function renderModelsCatalog({ onSelectMode } = {}) {
+  if (!el.modelsModalBody) return;
+  const groups = [
+    { key: 'reckless', title: 'Reckless-Modelle' },
+    { key: 'fun', title: 'Fun- & Anti-Modelle' },
+    { key: 'classic', title: 'Klassische Stile' }
+  ];
+  const allModes = Object.values(PLAY_MODE_META);
+  const frag = document.createDocumentFragment();
+  const activeStyle = PLAY_MODE_META[state.style] ? state.style : 'brilliant';
+
+  for (const grp of groups) {
+    const list = allModes.filter((m) => m.group === grp.key);
+    if (list.length === 0) continue;
+
+    const section = document.createElement('div');
+    section.className = 'models-group';
+
+    const title = document.createElement('div');
+    title.className = 'models-group-title';
+    title.textContent = `${grp.title} (${list.length})`;
+    section.appendChild(title);
+
+    const grid = document.createElement('div');
+    grid.className = 'models-grid';
+    for (const m of list) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `model-card${m.id === activeStyle ? ' active' : ''}`;
+      card.style.setProperty('--mode-accent', m.accent);
+
+      const head = document.createElement('div');
+      head.className = 'model-card-head';
+
+      const name = document.createElement('strong');
+      name.className = 'model-card-name';
+      name.textContent = m.label;
+
+      const limit = document.createElement('span');
+      limit.className = 'chip model-card-limit';
+      limit.textContent = m.limitLabel;
+
+      head.append(name, limit);
+
+      const desc = document.createElement('p');
+      desc.className = 'model-card-desc';
+      desc.textContent = m.description;
+
+      card.append(head, desc);
+      if (typeof onSelectMode === 'function') {
+        card.addEventListener('click', () => onSelectMode(m.id));
+      }
+      grid.appendChild(card);
+    }
+    section.appendChild(grid);
+    frag.appendChild(section);
+  }
+
+  el.modelsModalBody.innerHTML = '';
+  el.modelsModalBody.appendChild(frag);
 }
 
 function formatCompactCount(num) {

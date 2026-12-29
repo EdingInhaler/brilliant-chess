@@ -6,6 +6,7 @@ export function initShortcuts({
   exitRetryMistake,
   exitShowMoves,
   closeSettingsModal,
+  closeModelsModal,
   clearSelection,
   renderBoard
 }) {
@@ -14,7 +15,9 @@ export function initShortcuts({
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
 
     if (e.key === 'Escape') {
-      if (el.settingsModal && !el.settingsModal.hidden) {
+      if (el.modelsModal && !el.modelsModal.hidden) {
+        closeModelsModal?.();
+      } else if (el.settingsModal && !el.settingsModal.hidden) {
         closeSettingsModal?.();
       } else if (el.promoModal && !el.promoModal.hidden) {
         el.promoModal.hidden = true;

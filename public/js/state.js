@@ -16,136 +16,155 @@ const MAX_CACHE_ENTRIES = 120;
 export const PLAY_MODE_META = {
   pure: {
     id: 'pure',
+    group: 'reckless',
     label: 'Reckless Max',
     accent: '#ff7a18',
     limitLabel: '0 cp · 100% Raw',
-    description: '100% reine Engine-Stärke (MultiPV 1, kein Opfer-Overhead, kein Abbruch, volle Hardware).'
+    description: '100% der objektiv stärkste Zug (MultiPV 1, ohne Buch, Opfer-Radar oder Zeitabkürzung, volle Hardware). Stärkstes Modell.'
   },
   trickieless: {
     id: 'trickieless',
+    group: 'reckless',
     label: 'Trickieless',
     accent: '#ff4d94',
     limitLabel: '≤ 28 cp',
-    description: 'Giftige, hinterhältige Taktik-Züge, Doppelangriffe & versteckte Fallen (≤ 28 cp).'
+    description: 'Giftige, hinterhältige Taktik: Königsgabeln, Doppelangriffe, stille Fallen & Only-Move-Druck (Live-Fallen-Probe, ≤ 28 cp).'
   },
   drawless: {
     id: 'drawless',
+    group: 'reckless',
     label: 'Drawless',
     accent: '#7c9cb0',
     limitLabel: 'Ziel 0.00',
-    description: 'Gleichgewichts-Meister: hält die Bewertung aktiv nahe 0.00 (Equal), vereinfacht & vermeidet Patzer.'
+    description: 'Hält die Bewertung aktiv nahe 0.00: steuert Zugwiederholungen, sofortiges Remis/Patt & tote Endspiele an; verteidigt zäh bei Nachteil.'
   },
   endgameless: {
     id: 'endgameless',
+    group: 'reckless',
     label: 'Endgameless',
     accent: '#4db6ac',
     limitLabel: '≤ 15 cp',
-    description: 'Endspiel-Techniker: forciert Damentausch, Freibauern & Königszentralisierung (≤ 15 cp).'
+    description: 'Endspiel-Techniker (Karpov-Stil): tauscht Damen ab, vereinfacht, bildet Freibauern & aktiviert früh den König (≤ 15 cp).'
   },
   gambitless: {
     id: 'gambitless',
+    group: 'reckless',
     label: 'Gambitless',
     accent: '#ff9800',
     limitLabel: '≤ 35 cp',
-    description: 'Romantischer Initiative-Gambler: sucht aktive Bauern- & Figurenopfer und Tempo-Druck (≤ 35 cp).'
+    description: 'Romantischer Initiative-Gambler: sucht aktive Bauern- & Figurenopfer, Tempo-Druck, Bauernhebel & offene Linien (≤ 35 cp).'
   },
   fortressless: {
     id: 'fortressless',
+    group: 'reckless',
     label: 'Fortressless',
     accent: '#90a4ae',
     limitLabel: '≤ 12 cp',
-    description: 'Unbezwingbare Festung & Prophylaxe: maximale Königssicherheit & solide Struktur (≤ 12 cp).'
+    description: 'Unbezwingbare Festung & Prophylaxe: rochiert sicher, entschärft Gegenspiel & vermeidet Strukturschwächen (≤ 12 cp).'
   },
   checkless: {
     id: 'checkless',
+    group: 'reckless',
     label: 'Checkless',
     accent: '#ff6e40',
     limitLabel: '≤ 60 cp',
-    description: 'Schach-Jäger: sucht Schachgebote, Doppelschachs & forcierende Züge (≤ 60 cp).'
+    description: 'Schach-Jäger: bevorzugt direkte Schachgebote, Doppelschachs, lange Schach-Serien & forcierende Schlagzüge (≤ 60 cp).'
   },
   pawnless: {
     id: 'pawnless',
+    group: 'reckless',
     label: 'Pawnless',
     accent: '#66bb6a',
     limitLabel: '≤ 35 cp',
-    description: 'Bauernsturm-Spezialist: treibt Freibauern, Vorstöße & Verwandlungen voran (≤ 35 cp).'
+    description: 'Bauernsturm-Spezialist: treibt Freibauern, Bauernstürme am Königsflügel, Zentrumsvorstöße & Umwandlungen voran (≤ 35 cp).'
   },
   tradeless: {
     id: 'tradeless',
+    group: 'reckless',
     label: 'Tradeless',
     accent: '#ab47bc',
     limitLabel: '≤ 30 cp',
-    description: 'Abtausch-Hasser: hält Damen & Figuren auf dem Brett und maximiert Spannung (≤ 30 cp).'
+    description: 'Abtausch-Hasser: weicht Damen- & Figurentauschen aus und hält maximale Brettspannung sowie ein komplexes Mittelspiel (≤ 30 cp).'
   },
   loseless: {
     id: 'loseless',
+    group: 'fun',
     label: 'Loseless',
     accent: '#e53935',
     limitLabel: 'Schlechtester Zug',
-    description: 'Anti-Chess / Worstfish: sucht aktiv den objektiv schlechtesten legalen Zug.'
+    description: 'Anti-Chess / Worstfish: sucht aktiv den objektiv schlechtesten legalen Zug (liebt -M1, Patzer & ungedeckte Figuren, ohne Buch).'
   },
   kingless: {
     id: 'kingless',
+    group: 'fun',
     label: 'Kingless',
     accent: '#ffd54f',
     limitLabel: 'Königsmarsch',
-    description: 'Bongcloud-Königsmarsch: schickt den eigenen König mutig vor ins Zentrum.'
+    description: 'Bongcloud-Königsmarsch: öffnet dem König den Weg & schickt ihn mutig vor ins Zentrum statt zu rochieren (ohne Buch, meidet -M1).'
   },
   randomless: {
     id: 'randomless',
+    group: 'fun',
     label: 'Randomless',
     accent: '#29b6f6',
     limitLabel: 'Zufall ≤ 120 cp',
-    description: 'Unberechenbar: spielt einen gewichteten Zufallszug aus den soliden Kandidaten (≤ 120 cp).'
+    description: 'Unberechenbar: gewichteter Zufallszug aus soliden Kandidaten (meidet -M1, nimmt M1 mit, ohne Buch & ohne Cache).'
   },
   brilliant: {
     id: 'brilliant',
+    group: 'classic',
     label: 'Brillant',
     accent: '#1baca6',
     limitLabel: '≤ 25 cp',
-    description: 'Maximiert echte !!-Opfer & Opfer-Aufbau bei ≤ 25 cp Verlust.'
+    description: 'Standard-Modus: sucht gezielt echte !!-Opfer & Opfer-Aufbauzüge inkl. Opfer-Radar & 2-Zug-Lookahead (≤ 25 cp).'
   },
   crazy: {
     id: 'crazy',
+    group: 'classic',
     label: 'Crazy / Chaos',
     accent: '#b366ff',
     limitLabel: '≤ 25 cp',
-    description: 'Sucht maximale taktische Schärfe, Spannung & Komplikationen (≤ 25 cp, keine Patzer).'
+    description: 'Maximale taktische Schärfe, Spannung, Komplikationen & scharfe Opfer bei sauberer Sicherheitsgrenze (≤ 25 cp).'
   },
   aggressive: {
     id: 'aggressive',
+    group: 'classic',
     label: 'Aggressiv',
     accent: '#ef5350',
     limitLabel: '≤ 18 cp',
-    description: 'Maximiert direkten Königsangriff, Batterien & Linienöffnung (≤ 18 cp).'
+    description: 'Direkter Königsangriff, Angriffsbatterien & Linienöffnung bei gewahrter eigener Königssicherheit (≤ 18 cp).'
   },
   architect: {
     id: 'architect',
+    group: 'classic',
     label: '10-Zug-Architekt',
     accent: '#26c2ba',
     limitLabel: '≤ 10 cp',
-    description: 'Plant 10–12 Züge auf zukünftige Opfer mit Null-Verlust-Garantie (≤ 10 cp).'
+    description: 'Plant 10–12 Züge voraus auf zukünftige Opfer mit extrem strenger Verlustgrenze & Roadmap-Vorschau (≤ 10 cp).'
   },
   trap: {
     id: 'trap',
+    group: 'classic',
     label: 'Taktik-Falle',
     accent: '#f7c631',
     limitLabel: '≤ 40 cp',
-    description: 'Erzwingende Schachs, taktische Fallen & scharfe Drohungen (≤ 40 cp).'
+    description: 'Erzwingende Schachs, Schlagzüge, Opfer & scharfe Drohungen, gegen die man schnell danebengreift (≤ 40 cp).'
   },
   gm: {
     id: 'gm',
+    group: 'classic',
     label: 'Präzise / GM',
     accent: '#81b64c',
     limitLabel: '≤ 10 cp',
-    description: 'Objektiv stärkster Großmeister-Zug; weicht nur bei gleichwertigen Opfern ab.'
+    description: 'Großmeister-Stil: objektiv stärkster #1-Zug (0 cp); weicht nur bei gleichwertigen !!-Opfern ab.'
   },
   human: {
     id: 'human',
+    group: 'classic',
     label: 'Mensch (Elo)',
     accent: '#5c8bb0',
     limitLabel: 'Elo',
-    description: 'Menschlicher Trainingspartner mit wählbarer Elo-Stärke (800–2600).'
+    description: 'Menschlicher Trainingspartner (800–2600 Elo) mit nativem UCI_Elo oder realistischem Softmax-/Tiefen-Fallback.'
   }
 };
 
@@ -663,6 +682,13 @@ export const el = {
   valDepth: document.getElementById('val-depth'),
   valMultiPV: document.getElementById('val-multipv'),
   valTolerance: document.getElementById('val-tolerance'),
+  btnOpenModels: document.getElementById('btn-open-models'),
+  btnArenaModels: document.getElementById('btn-arena-models'),
+  modelsModal: document.getElementById('models-modal'),
+  btnCloseModels: document.getElementById('btn-close-models'),
+  modelsModalBody: document.getElementById('models-modal-body'),
+  arenaWhiteDesc: document.getElementById('arena-white-desc'),
+  arenaBlackDesc: document.getElementById('arena-black-desc'),
   promoModal: document.getElementById('promotion-modal'),
   promoGrid: document.getElementById('promo-grid'),
   btnPromoCancel: document.getElementById('btn-promo-cancel'),

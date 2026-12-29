@@ -44,6 +44,7 @@ import {
   renderEvalBar,
   renderEvalChart,
   renderModePicker,
+  renderModelsCatalog,
   renderMoveHistory,
   renderMultiPV,
   renderPurePanel,
@@ -1783,6 +1784,27 @@ el.settingsModal?.addEventListener('click', (e) => {
   if (e.target === el.settingsModal) closeSettingsModal();
 });
 
+const closeModelsModal = () => {
+  if (!el.modelsModal) return;
+  el.modelsModal.hidden = true;
+};
+const openModelsModal = () => {
+  if (!el.modelsModal) return;
+  renderModelsCatalog({
+    onSelectMode: (id) => {
+      applyPlayStyle(id, { triggerSearch: true, toast: true });
+      closeModelsModal();
+    }
+  });
+  el.modelsModal.hidden = false;
+};
+el.btnOpenModels?.addEventListener('click', openModelsModal);
+el.btnArenaModels?.addEventListener('click', openModelsModal);
+el.btnCloseModels?.addEventListener('click', closeModelsModal);
+el.modelsModal?.addEventListener('click', (e) => {
+  if (e.target === el.modelsModal) closeModelsModal();
+});
+
 el.settingCompactArrows?.addEventListener('change', () => {
   state.compactArrows = Boolean(el.settingCompactArrows.checked);
   persistSettings();
@@ -1806,6 +1828,7 @@ initShortcuts({
   exitRetryMistake,
   exitShowMoves,
   closeSettingsModal,
+  closeModelsModal,
   clearSelection,
   renderBoard
 });

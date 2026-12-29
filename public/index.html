@@ -190,7 +190,10 @@
         <section class="panel mode-picker-panel" id="mode-picker-panel" aria-label="Spiel- und Analyse-Modus">
           <div class="panel-head">
             <span class="section-label">Spiel- &amp; Analyse-Modus</span>
-            <span id="mode-limit-chip" class="chip chip-mode-limit">≤ 25 cp</span>
+            <div class="inline-actions">
+              <button id="btn-open-models" class="btn btn-secondary btn-xs" type="button" title="Alle 19 Modelle &amp; Erklärungen anzeigen">ℹ Alle Modelle</button>
+              <span id="mode-limit-chip" class="chip chip-mode-limit">≤ 25 cp</span>
+            </div>
           </div>
           <div class="mode-group-label">Reckless-Modelle</div>
           <div id="mode-pills-reckless" class="mode-pills" role="group" aria-label="Reckless-Modelle">
@@ -503,7 +506,10 @@
         <section class="panel arena-panel" id="arena-controls" hidden aria-label="Modell-Arena">
           <div class="panel-head">
             <span class="section-label">⚔️ Modell-Arena</span>
-            <span class="chip">Live Match</span>
+            <div class="inline-actions">
+              <button id="btn-arena-models" class="btn btn-secondary btn-xs" type="button" title="Alle 19 Modelle &amp; Erklärungen anzeigen">ℹ Modelle</button>
+              <span class="chip">Live Match</span>
+            </div>
           </div>
           <div class="arena-match-row">
             <div class="arena-side">
@@ -515,6 +521,10 @@
               <label for="arena-black-model" class="muted-meta">Schwarz</label>
               <select id="arena-black-model" class="select-compact"></select>
             </div>
+          </div>
+          <div class="arena-desc-box" aria-live="polite">
+            <div class="arena-desc-line"><strong class="arena-side-tag">W</strong> <span id="arena-white-desc" class="muted-meta"></span></div>
+            <div class="arena-desc-line"><strong class="arena-side-tag">S</strong> <span id="arena-black-desc" class="muted-meta"></span></div>
           </div>
           <div class="arena-opts-row">
             <div class="field-inline">
@@ -715,6 +725,17 @@
         </div>
         <span id="hw-hint" class="muted-meta hw-hint"></span>
       </div>
+    </div>
+  </div>
+
+  <!-- Modell-Übersicht Modal (alle 19 Modelle) -->
+  <div id="models-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="models-modal-title">
+    <div class="modal-card modal-card-models">
+      <div class="modal-head">
+        <h2 id="models-modal-title">Alle 19 Modelle im Überblick</h2>
+        <button id="btn-close-models" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <div id="models-modal-body" class="models-modal-body"></div>
     </div>
   </div>
 

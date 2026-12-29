@@ -35,6 +35,16 @@ export function renderArenaPanel() {
   if (el.arenaBlackModel && el.arenaBlackModel.value !== a.blackModel) {
     el.arenaBlackModel.value = a.blackModel;
   }
+  const wMeta = PLAY_MODE_META[a.whiteModel];
+  const bMeta = PLAY_MODE_META[a.blackModel];
+  if (el.arenaWhiteModel && wMeta) el.arenaWhiteModel.title = `${wMeta.label} (${wMeta.limitLabel}): ${wMeta.description}`;
+  if (el.arenaBlackModel && bMeta) el.arenaBlackModel.title = `${bMeta.label} (${bMeta.limitLabel}): ${bMeta.description}`;
+  if (el.arenaWhiteDesc) {
+    el.arenaWhiteDesc.textContent = wMeta ? `${wMeta.label}: ${wMeta.description}` : '';
+  }
+  if (el.arenaBlackDesc) {
+    el.arenaBlackDesc.textContent = bMeta ? `${bMeta.label}: ${bMeta.description}` : '';
+  }
   if (el.arenaDepth && el.arenaDepth.value !== String(a.depth)) {
     el.arenaDepth.value = String(a.depth);
   }
