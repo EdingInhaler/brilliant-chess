@@ -8,6 +8,7 @@ import {
   isQueenTradeMove,
   kingZonePressure
 } from './setup.js';
+import { normalizeWeaknessProfile } from './weakness.js';
 
 function getEvalLossCp(best, cand) {
   if (best?.scoreType === 'cp' && cand?.scoreType === 'cp') {
@@ -1758,5 +1759,159 @@ export function evaluateQueenlessCandidate(fen, cand, best) {
   return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
 }
 
+/**
+ * Nemesis-Evaluator (#26): nutzt das persönliche Schwachstellen-Profil (0..100 Gewichte),
+ * um gezielt die verwundbarsten Taktik-, Eröffnungs- und Phasen-Bereiche des Spielers zu attackieren.
+ */
+export function evaluateNemesisCandidate(fen, cand, best, weaknessProfile = null) {
+  const prof = normalizeWeaknessProfile(weaknessProfile);
+  const w = prof.weights;
+  const empty = {
+    rawScore: 0,
+    netScore: 0,
+    evalLossCp: getEvalLossCp(best, cand),
+    reasons: [],
+    targetedDimension: prof.topWeakness?.key || 'kingAttack'
+  };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const parsedFirst = parseUciMove(cand.move);
+  if (!parsedFirst) return empty;
 
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(parsedFirst);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
 
+  const evalLossCp = getEvalLossCp(best, cand);
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const oppKingSq = findKingSquareOnBoard(chessAfter, oppColor);
+  const oppKingStart = findKingSquareOnBoard(chessStart, oppColor);
+  const isCheckmate = chessAfter.isCheckmate();
+  const isCheck = chessAfter.isCheck();
+  const plannedSac = getPlannedSac(cand);
+
+  // Gewichte 0..100 → Faktor 0..2.0
+  const fKing = (w.kingAttack ?? 65) / 50;
+  const fFork = (w.forks ?? 60) / 50;
+  const fPin = (w.pins ?? 55) / 50;
+  const fEnd = (w.endgame ?? 50) / 50;
+  const fQueen = (w.queenPress ?? 55) / 50;
+  const fChaos = (w.chaos ?? 60) / 50;
+
+  let rawScore = 0;
+  const dimHits = [];
+  const addHit = (dim, pts, reason) => {
+    if (pts <= 0) return;
+    rawScore += pts;
+    dimHits.push({ dim, pts, reason });
+  };
+
+  // 1. Königsangriff / Königssicherheit
+  let kingScore = 0;
+  const startOppDanger = kingZonePressure(chessStart, oppKingStart, myColor);
+  const afterOppDanger = kingZonePressure(chessAfter, oppKingSq, myColor);
+  if (isCheckmate) kingScore += 80;
+  else if (isCheck) kingScore += 18;
+  if (afterOppDanger > startOppDanger) {
+    kingScore += Math.min(28, (afterOppDanger - startOppDanger) * 14);
+  }
+  if (cand.isBrilliantCandidate) kingScore += 24;
+  else if (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter) kingScore += 16;
+  else if (plannedSac) kingScore += 12;
+  if (kingScore > 0) addHit('kingAttack', kingScore * fKing, 'Schwäche: Königssicherheit');
+
+  // 2. Gabeln & Springer-Taktik
+  let forkScore = 0;
+  if (moveObj.piece === 'n') {
+    forkScore += 10;
+    const toRank = parseInt(moveObj.to[1], 10);
+    if (CORE_CENTER.has(moveObj.to) || EXT_CENTER.has(moveObj.to)) forkScore += 8;
+    if (myColor === 'w' ? toRank >= 5 : toRank <= 4) forkScore += 8;
+    if (typeof chessAfter.attackers === 'function') {
+      let attackedValuable = 0;
+      for (const row of chessAfter.board()) {
+        for (const sq of row) {
+          if (!sq || sq.color !== oppColor) continue;
+          if (!['k', 'q', 'r', 'b', 'n'].includes(sq.type)) continue;
+          if (chessAfter.attackers(sq.square, myColor).includes(moveObj.to)) {
+            attackedValuable += sq.type === 'k' || sq.type === 'q' ? 1.5 : 1;
+          }
+        }
+      }
+      if (attackedValuable >= 2) forkScore += 24;
+      else if (attackedValuable >= 1) forkScore += 8;
+    }
+  }
+  if (forkScore > 0) addHit('forks', forkScore * fFork, 'Schwäche: Gabeln & Springer');
+
+  // 3. Fesselungen & Spieße
+  let pinScore = 0;
+  if (['b', 'r', 'q'].includes(moveObj.piece)) {
+    const pinInfo = detectPinOrXrayOnKingOrQueen(chessAfter, moveObj.to, myColor);
+    if (pinInfo?.isPin) pinScore += 28;
+    else if (pinInfo?.isXray) pinScore += 18;
+    if (isCheck && ['b', 'r'].includes(moveObj.piece)) pinScore += 8;
+  }
+  if (pinScore > 0) addHit('pins', pinScore * fPin, 'Schwäche: Fesselungen');
+
+  // 4. Endspiel-Zermürbung
+  let endScore = 0;
+  const startQueens = countQueensOnBoard(chessStart);
+  const queenTrade = isQueenTradeMove(fen, pv);
+  if (startQueens.both && queenTrade) endScore += 28;
+  const startPassed = countPassedPawns(chessStart, myColor);
+  const afterPassed = countPassedPawns(chessAfter, myColor);
+  if (afterPassed.total > startPassed.total) endScore += 18;
+  else if (afterPassed.advanced > startPassed.advanced) endScore += 12;
+  if (moveObj.captured && moveObj.captured !== 'p' && best.scoreType === 'cp' && (best.cp ?? best.score ?? 0) >= 20) {
+    endScore += 10;
+  }
+  if (endScore > 0) addHit('endgame', endScore * fEnd, 'Schwäche: Endspiel-Zermürbung');
+
+  // 5. Damen-Druck
+  let queenScore = 0;
+  if (moveObj.piece === 'q') {
+    queenScore += 12;
+    const toRank = parseInt(moveObj.to[1], 10);
+    if (myColor === 'w' ? toRank >= 5 : toRank <= 4) queenScore += 10;
+    if (isCheck) queenScore += 16;
+    if (moveObj.captured) queenScore += 10;
+    if (afterOppDanger > startOppDanger) queenScore += 10;
+  }
+  if (queenScore > 0) addHit('queenPress', queenScore * fQueen, 'Schwäche: Damen-Druck');
+
+  // 6. Taktik-Chaos & maximale Spannung
+  let chaosScore = 0;
+  const tensionStart = countMutualTension(chessStart);
+  const tensionAfter = countMutualTension(chessAfter);
+  if (tensionAfter > tensionStart) chaosScore += Math.min(24, (tensionAfter - tensionStart) * 12);
+  if (startQueens.both && !queenTrade) chaosScore += 6;
+  if (cand.sacrifice?.isSacrifice) chaosScore += 10;
+  if (chaosScore > 0) addHit('chaos', chaosScore * fChaos, 'Schwäche: Taktik-Chaos');
+
+  dimHits.sort((a, b) => b.pts - a.pts);
+  const reasons = [];
+  for (const h of dimHits) {
+    if (!reasons.includes(h.reason)) reasons.push(h.reason);
+    if (reasons.length >= 3) break;
+  }
+  const targetedDimension = dimHits[0]?.dim || prof.topWeakness?.key || 'kingAttack';
+  const netScore = Math.round((rawScore - evalLossCp * 0.65) * 10) / 10;
+
+  return {
+    rawScore: Math.round(rawScore * 10) / 10,
+    netScore,
+    evalLossCp,
+    reasons,
+    targetedDimension
+  };
+}

@@ -1,9 +1,11 @@
 import {
   CUSTOM_MODELS_KEY,
+  DAILY_CHALLENGE_KEY,
   PLAY_MODE_META,
   SAVED_BRILLIANTS_KEY,
   TRAINER_SOLVED_KEY,
   TRAINER_STREAK_KEY,
+  WEAKNESS_PROFILE_KEY,
   el,
   loadJsonStorage,
   saveJsonStorage,
@@ -45,6 +47,7 @@ export function saveGameToArchive(entry) {
     whiteBrilliants: Math.max(0, wBril),
     blackBrilliants: Math.max(0, bBril),
     counts: entry.counts || null,
+    mistakes: Array.isArray(entry.mistakes) ? entry.mistakes.slice(0, 8) : [],
     accuracyW: Number.isFinite(entry.accuracyW) ? entry.accuracyW : null,
     accuracyB: Number.isFinite(entry.accuracyB) ? entry.accuracyB : null,
     baseFen: entry.baseFen,
@@ -252,7 +255,7 @@ export function addPersonalBrilliantsDelta(delta = 0) {
 export function exportAllUserData() {
   return {
     app: 'brilliant-chess',
-    version: '7.0.0',
+    version: '9.0.0',
     exportedAt: new Date().toISOString(),
     archive: loadArchive(),
     arenaStats: loadArenaStats(),
@@ -261,7 +264,9 @@ export function exportAllUserData() {
     customModels: Array.isArray(state.customModels) ? state.customModels : [],
     savedBrilliants: Array.isArray(state.savedBrilliants) ? state.savedBrilliants : [],
     trainerStreak: Number(state.trainerStreak) || 0,
-    trainerSolvedIds: Array.isArray(state.trainerSolvedIds) ? state.trainerSolvedIds : []
+    trainerSolvedIds: Array.isArray(state.trainerSolvedIds) ? state.trainerSolvedIds : [],
+    weaknessProfile: state.weaknessProfile || null,
+    dailyChallenge: state.dailyChallenge || null
   };
 }
 
@@ -300,6 +305,14 @@ export function importAllUserData(payload) {
   if (Array.isArray(payload.trainerSolvedIds)) {
     state.trainerSolvedIds = [...new Set(payload.trainerSolvedIds.map(String))];
     saveJsonStorage(TRAINER_SOLVED_KEY, state.trainerSolvedIds);
+  }
+  if (payload.weaknessProfile && typeof payload.weaknessProfile === 'object') {
+    state.weaknessProfile = payload.weaknessProfile;
+    saveJsonStorage(WEAKNESS_PROFILE_KEY, state.weaknessProfile);
+  }
+  if (payload.dailyChallenge && typeof payload.dailyChallenge === 'object') {
+    state.dailyChallenge = payload.dailyChallenge;
+    saveJsonStorage(DAILY_CHALLENGE_KEY, state.dailyChallenge);
   }
   return imported;
 }

@@ -61,7 +61,9 @@ function normalizeParticipants(rawList) {
     list.push({
       id,
       label: (typeof item === 'object' && item?.label) ? String(item.label) : id,
-      accent: (typeof item === 'object' && item?.accent) ? String(item.accent) : '#81b64c'
+      accent: (typeof item === 'object' && item?.accent) ? String(item.accent) : '#81b64c',
+      enginePath: (typeof item === 'object' && typeof item?.enginePath === 'string' && item.enginePath.trim()) ? item.enginePath.trim() : null,
+      modelId: (typeof item === 'object' && typeof item?.modelId === 'string' && item.modelId.trim()) ? item.modelId.trim() : id
     });
   }
   return list;
@@ -81,6 +83,8 @@ function makePlayerRecord(p, seed) {
     id: p.id,
     label: p.label,
     accent: p.accent,
+    enginePath: p.enginePath || null,
+    modelId: p.modelId || p.id,
     seed,
     points: 0,
     wins: 0,
@@ -815,6 +819,8 @@ export function getTournamentStandings(t) {
       : 1500;
     return {
       ...p,
+      enginePath: p.enginePath || null,
+      modelId: p.modelId || p.id,
       buchholz: buchholz.get(id) || 0,
       sonnebornBerger: sb.get(id) || 0,
       scorePct,

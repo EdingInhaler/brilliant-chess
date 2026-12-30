@@ -125,6 +125,7 @@ export function startAnalysisStream({ force = false, skipThreatPreFetch = false 
   if (s.style && s.style !== 'human') qs.set('style', s.style);
   if (s.pureMode) qs.set('pureMode', 'true');
   if (s.customProfile) qs.set('customProfile', JSON.stringify(s.customProfile));
+  if (s.weaknessProfile) qs.set('weaknessProfile', JSON.stringify(s.weaknessProfile));
   if (uciMoves.length > 0) qs.set('moves', uciMoves.join(','));
 
   state.streaming = true;
@@ -424,7 +425,9 @@ export async function fetchBookMoves() {
   }
   const fen = state.chess.fen();
   const style = state.style || 'brilliant';
-  const cacheKey = `${fen}|${style}`;
+  const weaknessProfile = style === 'nemesis' && state.weaknessProfile ? state.weaknessProfile : null;
+  const wpKey = weaknessProfile ? `|${(weaknessProfile.weakOpenings || []).join(',')}` : '';
+  const cacheKey = `${fen}|${style}${wpKey}`;
   if (_bookCache.has(cacheKey)) {
     state.bookMoves = _bookCache.get(cacheKey);
     cbs.renderBookExplorer?.();
@@ -432,6 +435,7 @@ export async function fetchBookMoves() {
   }
   try {
     const qs = new URLSearchParams({ fen, style });
+    if (weaknessProfile) qs.set('weaknessProfile', JSON.stringify(weaknessProfile));
     const res = await fetch(`/api/book?${qs.toString()}`);
     if (!res.ok) throw new Error('Book fetch failed');
     const data = await res.json();

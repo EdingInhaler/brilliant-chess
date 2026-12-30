@@ -153,9 +153,13 @@ async function fetchGames() {
       showToast(msg);
       return;
     }
-    const count = Array.isArray(data.games) ? data.games.length : 0;
+    const gamesList = Array.isArray(data.games) ? data.games : [];
+    const count = gamesList.length;
+    state.lastImportedGames = gamesList;
+    state.lastImportedUsername = data.username || username;
+    if (el.btnScanImportedWeakness) el.btnScanImportedWeakness.hidden = count === 0;
     setStatus(`${count} ${count === 1 ? 'Partie' : 'Partien'} für „${data.username}“ geladen.`);
-    renderGamesList(data.games || []);
+    renderGamesList(gamesList);
   } catch (err) {
     setStatus(`Netzwerkfehler: ${err.message}`, true);
   } finally {

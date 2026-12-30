@@ -12,8 +12,10 @@ export function initShortcuts({
   closeTournamentModal,
   closeCommandPalette,
   closeShortcutsModal,
+  closeWeaknessModal,
   openShortcutsModal,
   openTournamentModal,
+  toggleBlindfold,
   clearSelection,
   renderBoard
 }) {
@@ -26,6 +28,8 @@ export function initShortcuts({
         closeCommandPalette?.();
       } else if (el.shortcutsModal && !el.shortcutsModal.hidden) {
         closeShortcutsModal?.();
+      } else if (el.weaknessModal && !el.weaknessModal.hidden) {
+        closeWeaknessModal?.();
       } else if (el.tournamentModal && !el.tournamentModal.hidden) {
         closeTournamentModal?.();
       } else if (el.archiveModal && !el.archiveModal.hidden) {
@@ -61,6 +65,7 @@ export function initShortcuts({
 
     if (e.key === '?') { e.preventDefault(); openShortcutsModal?.(); }
     else if (e.key.toLowerCase() === 't' && state.mode === 'arena') { e.preventDefault(); openTournamentModal?.('auto'); }
+    else if (e.key.toLowerCase() === 'b' && state.mode === 'play') { e.preventDefault(); toggleBlindfold?.(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); jumpToPly(state.viewPly - 1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); jumpToPly(state.viewPly + 1); }
     else if (e.key === 'Home') { e.preventDefault(); jumpToPly(0); }

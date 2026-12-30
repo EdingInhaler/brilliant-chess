@@ -1,6 +1,6 @@
-# Brilliant Chess v8.0
+# Brilliant Chess v9.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**) — jetzt als **Grandmaster & New Models Edition** mit **25 eingebauten KI-Modellen** (5 brandneue Spezial-Modelle: **`Knightless`**, **`Bishopless`**, **`Speedless`**, **`Centerless`**, **`Queenless`**), **Quick-Matchup-Chips in der Arena**, **neuem Klassiker-Startpaket**, **+8 Eröffnungs-/Gambit-Linien**, **20 verifizierten Brillant-Puzzles (inkl. Légals Matt)**, **↗ Lichess-Analyse-Link**, **Command Palette (`Strg+K`)**, **6-Board-Turnieren**, **Kreuztabelle, Podium & Highlights**, **Archiv 2.0** und **Engine-Benchmark**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**) — jetzt als **Nemesis, Multi-Engine & Live-Modes Edition** mit **26 eingebauten KI-Modellen** (neu: **`Nemesis`** gegen deine persönlichen Schwachstellen!), **Schwachstellen- & Eröffnungs-Scanner**, **Engine-vs-Engine-Turnieren**, **Engine-Manager**, **Blindschach**, **Hand & Brain**, **Figuren-Vorgabe (Handicap)**, **Daily Challenge (`📅 Tages-Rätsel`)**, **Command Palette (`Strg+K`)**, **6-Board-Turnieren**, **Archiv 2.0** und **Engine-Benchmark**.
 
 ## Installation & Updates über GitHub
 
@@ -16,6 +16,24 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v9.0 (Nemesis, Multi-Engine & Live-Modes Edition)
+
+- **Persönlicher Schwachstellen- & Eröffnungs-Scanner (`engine/weakness.js`, `public/js/weaknessUi.js`):**
+  - Analysiert lokale Archiv-Partien und frisch geladene Chess.com/Lichess-Partien (inkl. **`🎯 Schwächen scannen`**-Button direkt im Online-Import).
+  - Berechnet 6 gewichtete Schwachstellen-Dimensionen (*Königssicherheit*, *Gabeln & Springer*, *Fesselungen*, *Endspiel*, *Damen-Druck*, *Taktik-Chaos*), beste/schwächste ECO-Eröffnungen, Phasen-Fehler (`Eröffnung/Mittelspiel/Endspiel`) sowie Coaching-Tipps.
+  - **1-Klick-Trainer-Export (`+ Als Trainer-Puzzles`):** Wandelt deine gespeicherten Patzer/Fehler aus dem Archiv direkt in persönliche Brillant-Trainer-Aufgaben um.
+- **Neues KI-Modell #26 — `Nemesis` (`≤ 35 cp · Anti-Du`, `engine/recklessModels.js`, `engine/modes.js`, `engine/book.js`):**
+  - Nutzt dein Schwachstellen-Profil (oder manuell gesetzte Slider), steuert im Eröffnungsbuch gezielt deine schwächsten ECO-Varianten an (`8×` Gewicht) und bevorzugt auf dem Brett genau die Taktik-, Angriffs- oder Endspiel-Motive, gegen die du am anfälligsten bist.
+- **Engine-vs-Engine-Turniere & Engine-Manager (`engine/tournament.js`, `server.js`, `public/js/arena.js`):**
+  - Echte Multi-Engine-Turniere über alle 5 Formate & parallele Bretter (jeder Teilnehmer speichert `enginePath` + `modelId`), inkl. Schnellauswahl **`🤖 Engine-vs-Engine`** ab 2 installierten Engines.
+  - **Engine-Manager** unter `⚙ Parameter`: zeigt alle lokal erkannten Engines mit Aktiv-Status & Wechsel-Button, **`🔄 Neu scannen`** (`POST /api/engines/rescan`) und offizielle Download-Links für *Reckless*, *Stockfish* & *Berserk* (`GET /api/engines`).
+- **Live-Schach-Modi & Varianten (`engine/handicap.js`, `public/app.js`, `public/js/trainer.js`):**
+  - **Blindschach (`🙈 Blind` / Taste `B`):** Versteckt Figuren auf dem Brett und beim Ziehen; optional **`👁 Kurz zeigen`** (1,8 Sek.).
+  - **Hand & Brain (`🧠 Hand & Brain`):** Engine ruft die zu ziehende Figurart auf und hebt passende Figuren hervor — du entscheidest das Zielfeld.
+  - **Figuren-Vorgabe / Handicap:** *Ohne f-Bauer*, *Ohne Springer*, *Ohne Turm*, *Ohne 2 Springer*, *Ohne Dame* oder *Zufalls-Vorgabe* (mit automatischer Rochaderecht-Bereinigung).
+  - **Daily Challenge (`📅 Tages-Rätsel`):** Deterministisches tägliches Brillant-Rätsel mit täglicher Lösungs-Serie (`localStorage` + Backup-Export).
+- **API & Health:** Neue Endpoints `GET /api/engines` und `POST /api/engines/rescan`, `weaknessProfile`-Unterstützung in `/api/move`, `/api/analyze-stream` & `/api/book`, sowie `GET /api/health` Version **`9.0.0`**.
 
 ## Features in v8.0 (Grandmaster & New Models Edition)
 

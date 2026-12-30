@@ -28,6 +28,7 @@ import {
   evaluateKinglessCandidate,
   evaluateKnightlessCandidate,
   evaluateLoselessCandidate,
+  evaluateNemesisCandidate,
   evaluatePawnlessCandidate,
   evaluateQueenlessCandidate,
   evaluateSpeedlessCandidate,
@@ -49,6 +50,7 @@ export {
   evaluateKinglessCandidate,
   evaluateKnightlessCandidate,
   evaluateLoselessCandidate,
+  evaluateNemesisCandidate,
   evaluatePawnlessCandidate,
   evaluateQueenlessCandidate,
   evaluateSpeedlessCandidate,
@@ -472,6 +474,24 @@ export const PLAY_MODES = {
     architectMode: false,
     description: 'Erzwingende Schachs, taktische Fallen & scharfe Drohungen (≤ 40 cp).'
   },
+  nemesis: {
+    id: 'nemesis',
+    group: 'reckless',
+    label: 'Nemesis',
+    shortLabel: 'Nemesis',
+    badge: '🎯 Nemesis',
+    accent: '#ff1744',
+    limitLabel: '≤ 35 cp · Anti-Du',
+    maxLossCp: 35,
+    maxWinDropPct: 3.5,
+    minEvalCp: -90,
+    minMultiPV: 8,
+    sacrificeProbe: true,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Analysiert dein persönliches Schwachstellen-Profil und steuert gezielt deine schwächsten Eröffnungen und Taktik-Lücken an (≤ 35 cp).'
+  },
   gm: {
     id: 'gm',
     group: 'classic',
@@ -534,6 +554,7 @@ export function normalizeModeId(raw) {
   if (['speed', 'fast', 'blitz', 'tempo', 'matehunter', 'sprint'].includes(lower)) return 'speedless';
   if (['center', 'centre', 'zentrum', 'classical', 'steinitz'].includes(lower)) return 'centerless';
   if (['queen', 'queens', 'dame', 'damen', 'queenrush'].includes(lower)) return 'queenless';
+  if (['nemesis', 'weakness', 'weaknessless', 'counter', 'hunter', 'rival', 'schwachstelle', 'anti', 'antidu'].includes(lower)) return 'nemesis';
   if (lower === 'custom') return 'custom';
   if (lower === 'tal' || lower === 'precise' || Object.prototype.hasOwnProperty.call(PLAY_MODES, lower)) {
     return lower;
@@ -1331,7 +1352,8 @@ export function selectMoveByMode(
     uciMoves = null,
     avoidRepetition = false,
     contemptLevel = 0,
-    customProfile = null
+    customProfile = null,
+    weaknessProfile = null
   } = {}
 ) {
   if (!result || !Array.isArray(result.candidates) || result.candidates.length === 0) {
@@ -1410,6 +1432,37 @@ export function selectMoveByMode(
       ),
       pureMode: true
     };
+  }
+
+  if (normStyle === 'nemesis') {
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: 50
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateNemesisCandidate(fen, c, best, weaknessProfile) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= 8
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `Nemesis (${lossTag}): ${topReasons || 'Nutzt dein Schwachstellen-Profil'}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons.length ? picked.eval.reasons : ['Anti-Du Zielsetzung']
+      }
+    );
   }
 
   if (normStyle === 'custom') {

@@ -60,9 +60,21 @@ const DUBIOUS_GAMBIT_ECOS = new Set(['C33', 'C21', 'A52', 'B21', 'D08', 'C40']);
 const WILD_ECOS = new Set(['C33', 'C21', 'A52', 'B21', 'C51', 'C57', 'D44', 'D08', 'C40']);
 const ATTACK_ECOS = new Set(['B76', 'B89', 'B90', 'B96', 'C51', 'C57', 'C18', 'C13', 'E76', 'E97', 'D44']);
 
-function computeStyleBookWeight(e, style) {
+function computeStyleBookWeight(e, style, weaknessProfile = null) {
   let w = e.weight;
-  if (style === 'trickieless') {
+  if (style === 'nemesis') {
+    const weakOpenings = Array.isArray(weaknessProfile?.weakOpenings)
+      ? weaknessProfile.weakOpenings.map((code) => String(code || '').toUpperCase())
+      : [];
+    const eco = String(e.eco || '').toUpperCase();
+    if (eco && weakOpenings.includes(eco)) {
+      w *= 8;
+    } else if (e.sharp) {
+      const wk = weaknessProfile?.weights || {};
+      const highSharp = (Number(wk.kingAttack) || 65) >= 60 || (Number(wk.chaos) || 60) >= 60;
+      if (highSharp) w *= 2.5;
+    }
+  } else if (style === 'trickieless') {
     if (e.sharp) w *= 3.5;
     if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.4);
   } else if (style === 'dirtyless') {
@@ -129,12 +141,12 @@ function computeStyleBookWeight(e, style) {
 /**
  * Listet alle gewichteten Eröffnungsbuch-Züge für die gegebene FEN sortiert nach Gewicht auf.
  */
-export function listBookMoves(fen, { style = 'brilliant', bookPath = null } = {}) {
+export function listBookMoves(fen, { style = 'brilliant', bookPath = null, weaknessProfile = null } = {}) {
   const map = getBuiltBookIndex().get(fenCorePrefix(fen));
   const combined = new Map();
   if (map) {
     for (const [uci, entry] of map.entries()) {
-      combined.set(uci, { ...entry, effWeight: computeStyleBookWeight(entry, style) });
+      combined.set(uci, { ...entry, effWeight: computeStyleBookWeight(entry, style, weaknessProfile) });
     }
   }
   const custom = probeCustomBook(fen, { bookPath, rng: () => 0 });
@@ -165,14 +177,14 @@ export function listBookMoves(fen, { style = 'brilliant', bookPath = null } = {}
 /**
  * Wählt einen gewichteten Buchzug für die gegebene FEN (bevorzugt optionales book.json, sonst eingebautes Repertoire).
  */
-export function pickBookMove(fen, { style = 'tal', rng = Math.random, bookPath = null } = {}) {
+export function pickBookMove(fen, { style = 'tal', rng = Math.random, bookPath = null, weaknessProfile = null } = {}) {
   const custom = probeCustomBook(fen, { bookPath, rng });
   if (custom) return custom;
 
   const map = getBuiltBookIndex().get(fenCorePrefix(fen));
   if (!map || map.size === 0) return null;
 
-  const entries = [...map.values()].map((e) => ({ ...e, effWeight: computeStyleBookWeight(e, style) }));
+  const entries = [...map.values()].map((e) => ({ ...e, effWeight: computeStyleBookWeight(e, style, weaknessProfile) }));
 
   const total = entries.reduce((sum, e) => sum + e.effWeight, 0) || 1;
   let r = Math.max(0, Math.min(0.999999, rng())) * total;

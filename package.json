@@ -1,6 +1,6 @@
 {
   "name": "brilliant-chess",
-  "version": "8.0.0",
+  "version": "9.0.0",
   "main": "brilliantEngine.js",
   "scripts": {
     "start": "node server.js",

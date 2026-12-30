@@ -1,6 +1,9 @@
 import { Chess } from '/vendor/chess.js';
 import { playSound } from '/sounds.js';
+import { BRILLIANT_PUZZLES } from '/puzzles.js';
+import { getDailyChallengeIndex, getTodayDateKey } from '/handicap.js';
 import {
+  DAILY_CHALLENGE_KEY,
   TRAINER_SOLVED_KEY,
   TRAINER_STREAK_KEY,
   el,
@@ -15,6 +18,66 @@ let cbs = { renderAll: () => {}, stopStream: () => {} };
 
 export function setTrainerCallbacks(callbacks) {
   cbs = { ...cbs, ...callbacks };
+}
+
+function getYesterdayDateKey() {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return getTodayDateKey(d);
+}
+
+function getDailyPuzzleInfo() {
+  const today = getTodayDateKey();
+  const idx = getDailyChallengeIndex(today, BRILLIANT_PUZZLES.length);
+  return { today, idx, puzzle: BRILLIANT_PUZZLES[idx] || null };
+}
+
+function markDailySolvedIfMatches(puzzleId) {
+  const { today, puzzle } = getDailyPuzzleInfo();
+  if (!puzzle || puzzleId !== puzzle.id) return;
+  const dc = state.dailyChallenge && typeof state.dailyChallenge === 'object'
+    ? state.dailyChallenge
+    : { lastSolvedDate: null, streak: 0, solvedDates: [] };
+  if (dc.lastSolvedDate !== today) {
+    const yesterday = getYesterdayDateKey();
+    const nextStreak = dc.lastSolvedDate === yesterday ? (Number(dc.streak) || 0) + 1 : 1;
+    const solvedDates = Array.isArray(dc.solvedDates) ? [...dc.solvedDates] : [];
+    if (!solvedDates.includes(today)) solvedDates.push(today);
+    state.dailyChallenge = {
+      lastSolvedDate: today,
+      streak: nextStreak,
+      solvedDates: solvedDates.slice(-60)
+    };
+    saveJsonStorage(DAILY_CHALLENGE_KEY, state.dailyChallenge);
+  }
+  renderDailyChallengeBadge();
+}
+
+export function renderDailyChallengeBadge() {
+  if (!el.dailyChallengeStatus) return;
+  const { today } = getDailyPuzzleInfo();
+  const dc = state.dailyChallenge && typeof state.dailyChallenge === 'object' ? state.dailyChallenge : {};
+  const solvedToday = dc.lastSolvedDate === today;
+  const streak = Math.max(0, Number(dc.streak) || 0);
+  el.dailyChallengeStatus.textContent = solvedToday
+    ? `Heute gelöst ✓ · Serie: ${streak}`
+    : `Heute offen · Serie: ${streak}`;
+  el.dailyChallengeStatus.classList.toggle('is-solved', solvedToday);
+}
+
+export function loadDailyChallenge() {
+  const { idx } = getDailyPuzzleInfo();
+  state.trainerCategory = 'brilliant';
+  state.trainerIsDaily = true;
+  if (Array.isArray(el.trainerCatBtns)) {
+    el.trainerCatBtns.forEach((btn) => {
+      const active = btn.dataset.cat === 'brilliant';
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  loadTrainerPuzzle(idx);
+  renderDailyChallengeBadge();
 }
 
 export function loadTrainerPuzzle(idx) {
@@ -46,6 +109,8 @@ export function loadTrainerPuzzle(idx) {
   state.displayedEval = null;
 
   el.trainerFeedback.className = 'trainer-feedback';
+  const { puzzle: dailyPuz } = getDailyPuzzleInfo();
+  const isDaily = Boolean(dailyPuz && p.id === dailyPuz.id && state.trainerCategory === 'brilliant');
   if (state.trainerCategory === 'endgame') {
     el.trainerFeedback.textContent = p.goal || 'Spiele dieses Endspiel sauber gegen Reckless Max zu Ende!';
     if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = false;
@@ -53,9 +118,12 @@ export function loadTrainerPuzzle(idx) {
     el.trainerFeedback.textContent = 'Spiele den stärksten Theorie-Zug dieser Eröffnung!';
     if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = true;
   } else {
-    el.trainerFeedback.textContent = 'Finde das brillante Opfer für die Seite am Zug!';
+    el.trainerFeedback.textContent = isDaily
+      ? '📅 Tages-Rätsel: Finde den brillanten Zug für die Seite am Zug!'
+      : 'Finde das brillante Opfer für die Seite am Zug!';
     if (el.btnTrainerPlayEndgame) el.btnTrainerPlayEndgame.hidden = true;
   }
+  renderDailyChallengeBadge();
   cbs.renderAll();
 }
 
@@ -85,6 +153,7 @@ export function handleTrainerMove(moved) {
           state.trainerSolvedIds.push(puzzle.id);
           saveJsonStorage(TRAINER_SOLVED_KEY, state.trainerSolvedIds);
         }
+        markDailySolvedIfMatches(puzzle.id);
       }
       el.trainerFeedback.textContent = isMateAlternative && uci !== expected
         ? `Stark! Alternativer Mattzug gefunden — „${puzzle.title}“ gelöst!`
@@ -123,6 +192,7 @@ export function handleTrainerMove(moved) {
               state.trainerSolvedIds.push(puzzle.id);
               saveJsonStorage(TRAINER_SOLVED_KEY, state.trainerSolvedIds);
             }
+            markDailySolvedIfMatches(puzzle.id);
           }
           el.trainerFeedback.textContent = `Glückwunsch! „${puzzle.title}“ gelöst!`;
         }

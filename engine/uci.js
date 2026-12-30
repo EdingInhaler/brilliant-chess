@@ -591,7 +591,8 @@ export class BrilliantEngine {
     const avoidRepetition = Boolean(options.avoidRepetition);
     const contemptLevel = Math.max(0, Math.min(2, parseInt(options.contemptLevel, 10) || 0));
     const customProfile = options.customProfile && typeof options.customProfile === 'object' ? options.customProfile : null;
-    const noCache = Boolean(options.noCache || isRandomless || avoidRepetition || contemptLevel > 0 || customProfile);
+    const weaknessProfile = options.weaknessProfile && typeof options.weaknessProfile === 'object' ? options.weaknessProfile : null;
+    const noCache = Boolean(options.noCache || isRandomless || avoidRepetition || contemptLevel > 0 || customProfile || weaknessProfile);
     const baseFen = options.baseFen || null;
     const uciMoves = Array.isArray(options.uciMoves) ? options.uciMoves : null;
     const preempt = Boolean(options.preempt);
@@ -818,6 +819,7 @@ export class BrilliantEngine {
             avoidRepetition,
             contemptLevel,
             customProfile,
+            weaknessProfile,
             ...(typeof options.rng === 'function' ? { rng: options.rng } : {})
           });
         }

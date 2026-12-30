@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v8.0 — Schachstudio &amp; Analyse-Labor (25 Modelle)</title>
-  <meta name="description" content="Lokales Schachstudio mit 25 KI-Modellen, Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
+  <title>Brilliant Chess v9.0 — Schachstudio &amp; Analyse-Labor (26 Modelle)</title>
+  <meta name="description" content="Lokales Schachstudio mit 26 KI-Modellen inkl. Nemesis, Schwachstellen-Scanner, Engine-vs-Engine-Turnieren, Blindschach, Hand &amp; Brain, Handicap, Daily Challenge und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -17,7 +17,7 @@
       <div class="brand">
         <span class="brand-badge" aria-hidden="true">!!</span>
         <h1>Brilliant Chess</h1>
-        <span class="chip version-chip mono" title="Version 8.0 — 25 Modelle">v8.0</span>
+        <span class="chip version-chip mono" title="Version 9.0 — 26 Modelle">v9.0</span>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Modus wählen">
@@ -46,6 +46,10 @@
           <option value="walnut">Braun (Klassik)</option>
           <option value="slate">Dunkel-Schiefer</option>
         </select>
+
+        <button id="btn-open-weakness" class="btn btn-secondary btn-xs btn-icon" type="button" title="Schwachstellen-Scanner &amp; Nemesis-Profil">
+          🎯 Schwächen
+        </button>
 
         <button id="btn-open-archive" class="btn btn-secondary btn-xs btn-icon" type="button" title="Partien-Archiv &amp; Arena-Tabelle">
           📚 Archiv
@@ -131,6 +135,10 @@
         <div class="board-meta-row">
           <div id="captured-bottom" class="captured-strip" aria-label="Geschlagene Figuren unten"></div>
           <div id="clock-bottom" class="chess-clock mono" hidden>03:00</div>
+        </div>
+
+        <div id="brain-banner" class="brain-banner" hidden role="status" aria-live="polite">
+          <span id="brain-piece-text">🧠 Brain wählt deine Figur…</span>
         </div>
 
         <div class="board-toolbar">
@@ -304,6 +312,23 @@
             </div>
             <button id="btn-engine-move" class="btn btn-accent btn-sm" type="button" title="Leertaste">1 Zug ziehen</button>
           </div>
+          <div class="live-modes-row">
+            <button id="btn-blindfold" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="Figuren ausblenden (B)">🙈 Blind</button>
+            <button id="btn-blindfold-peek" class="btn btn-secondary btn-xs" type="button" hidden title="Figuren kurz für 1,8 Sek. einblenden">👁 Kurz zeigen</button>
+            <button id="btn-hand-brain" class="btn btn-secondary btn-xs btn-toggle" type="button" aria-pressed="false" title="Engine nennt die Figurart, du wählst das Zielfeld">🧠 Hand &amp; Brain</button>
+            <div class="field-inline">
+              <label for="select-handicap" class="sr-only">Figuren-Vorgabe</label>
+              <select id="select-handicap" class="select-compact" title="Figuren-Vorgabe / Handicap">
+                <option value="none">Standard (kein Handicap)</option>
+                <option value="no_f_pawn">Ohne f-Bauer</option>
+                <option value="no_knight_b">Ohne Springer</option>
+                <option value="no_rook_a">Ohne Turm</option>
+                <option value="no_both_knights">Ohne 2 Springer</option>
+                <option value="no_queen">Ohne Dame</option>
+                <option value="random">Zufalls-Vorgabe</option>
+              </select>
+            </div>
+          </div>
         </section>
 
         <!-- Analyse-Labor-Steuerung (Chess.com-Style Bericht & Selbst-Analyse) -->
@@ -368,6 +393,7 @@
               <label for="import-username" class="sr-only">Benutzername</label>
               <input id="import-username" class="text-input" type="text" placeholder="Benutzername…" autocomplete="off" spellcheck="false" />
               <button id="btn-fetch-games" class="btn btn-accent btn-xs" type="button">Partien laden</button>
+              <button id="btn-scan-imported-weakness" class="btn btn-secondary btn-xs" type="button" hidden title="Geladene Partien sofort auf Schwachstellen scannen">🎯 Schwächen scannen</button>
             </div>
             <span id="import-status" class="muted-meta">Öffentliche Partien von Chess.com oder Lichess direkt laden.</span>
             <div id="imported-games-list" class="imported-games-list"></div>
@@ -687,6 +713,10 @@
             </div>
             <span id="trainer-streak" class="chip chip-streak">Streak: 0</span>
           </div>
+          <div class="daily-challenge-row">
+            <button id="btn-daily-challenge" class="btn btn-secondary btn-xs" type="button">📅 Tages-Rätsel</button>
+            <span id="daily-challenge-status" class="daily-challenge-status mono">Heute offen · Serie: 0</span>
+          </div>
           <div class="analyze-subtabs" role="tablist" aria-label="Trainingskategorie">
             <button type="button" class="subtab-btn trainer-cat-btn active" data-cat="brilliant" aria-pressed="true">!! Brillant</button>
             <button type="button" class="subtab-btn trainer-cat-btn" data-cat="endgame" aria-pressed="false">♟ Endspiele</button>
@@ -881,6 +911,16 @@
           <button id="btn-run-benchmark" class="btn btn-secondary btn-xs" type="button">⚡ Engine-Benchmark (T12)</button>
           <span id="bench-result" class="muted-meta mono"></span>
         </div>
+        <div class="engine-manager-box">
+          <div class="engine-manager-head">
+            <span class="section-label">🤖 Engine-Manager &amp; Downloads</span>
+            <button id="btn-rescan-engines" class="btn btn-secondary btn-xs" type="button">🔄 Neu scannen</button>
+          </div>
+          <div id="engine-manager-list" class="engine-manager-list">
+            <div class="muted-meta">Lade installierte Engines…</div>
+          </div>
+          <div id="engine-download-list" class="engine-dl-grid"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -995,14 +1035,15 @@
         <p id="tourn-format-desc" class="tourn-format-desc muted-meta">Gleiche Punktzahl trifft aufeinander — keine Rückmatches, fairer Farbausgleich &amp; Buchholz-/Sonneborn-Berger-Feinwertung.</p>
         <div class="tourn-presets" role="group" aria-label="Schnellauswahl Teilnehmer">
           <span class="muted-meta">Auswahl:</span>
-          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="newv8">✨ Neu v8.0</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="engines">🤖 Engine-vs-Engine</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="newv8">✨ Neu v8/v9</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="allstars">⭐ All-Stars (12)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top12">Top 12 (6 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top8">Top 8 (4 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top6">Top 6 Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="reckless">Alle Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="fun">Chaos &amp; Fun</button>
-          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="all">Alle 25</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="all">Alle 26</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="clear">Leeren</button>
         </div>
         <div id="tourn-roster-grid" class="tourn-roster-grid"></div>
@@ -1017,14 +1058,50 @@
     </div>
   </div>
 
-  <!-- Modell-Übersicht Modal (alle 25 Modelle) -->
+  <!-- Modell-Übersicht Modal (alle 26 Modelle) -->
   <div id="models-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="models-modal-title">
     <div class="modal-card modal-card-models">
       <div class="modal-head">
-        <h2 id="models-modal-title">Alle 25 Modelle im Überblick</h2>
+        <h2 id="models-modal-title">Alle 26 Modelle im Überblick</h2>
         <button id="btn-close-models" class="btn btn-secondary btn-xs" type="button">Schließen</button>
       </div>
       <div id="models-modal-body" class="models-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Schwachstellen-Scanner & Nemesis-Profil Modal (v9.0) -->
+  <div id="weakness-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="weakness-modal-title">
+    <div class="modal-card modal-card-models">
+      <div class="modal-head">
+        <h2 id="weakness-modal-title">🎯 Schwachstellen-Scanner &amp; Nemesis-Profil</h2>
+        <button id="btn-close-weakness" class="btn btn-secondary btn-xs" type="button">Schließen</button>
+      </div>
+      <div class="weakness-body">
+        <div class="weakness-toolbar">
+          <label for="weakness-username" class="sr-only">Benutzername für Scanner</label>
+          <input id="weakness-username" class="text-input" type="text" placeholder="Chess.com/Lichess Benutzername (optional)" autocomplete="off" spellcheck="false" />
+          <button id="btn-scan-archive-weakness" class="btn btn-accent btn-xs" type="button">🔎 Archiv scannen</button>
+          <button id="btn-scan-online-weakness" class="btn btn-secondary btn-xs" type="button">🌐 Online-Import scannen</button>
+          <button id="btn-reset-weakness" class="btn btn-secondary btn-xs" type="button">Reset</button>
+        </div>
+        <div id="weakness-summary" class="weakness-summary-grid"></div>
+        <div>
+          <span class="section-label">Taktik- &amp; Phasen-Schwächen (Slider passen Nemesis direkt an)</span>
+          <div id="weakness-bars" class="weakness-bars"></div>
+        </div>
+        <div>
+          <span class="section-label">Eröffnungs-Bilanz (🎯 = Ziel für Nemesis)</span>
+          <div id="weakness-openings" class="weakness-openings"></div>
+        </div>
+        <div>
+          <span class="section-label">Coaching-Tipps</span>
+          <ul id="weakness-tips" class="weakness-tips"></ul>
+        </div>
+        <div class="weakness-cta-row">
+          <button id="btn-export-weakness-puzzles" class="btn btn-secondary btn-xs" type="button">+ Als Trainer-Puzzles</button>
+          <button id="btn-play-nemesis" class="btn btn-accent btn-xs" type="button">⚔️ Gegen Nemesis spielen</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1044,7 +1121,7 @@
         <h2 id="command-modal-title">🔍 Schnellsuche &amp; Befehle</h2>
         <button id="btn-close-command" class="btn btn-secondary btn-xs" type="button">Esc</button>
       </div>
-      <input id="cmd-input" class="text-input cmd-input" type="text" placeholder="Modell, Modus oder Aktion suchen… (z. B. Dirtyless, Arena, Benchmark)" autocomplete="off" spellcheck="false" />
+      <input id="cmd-input" class="text-input cmd-input" type="text" placeholder="Modell, Modus oder Aktion suchen… (z. B. Nemesis, Arena, Blindschach)" autocomplete="off" spellcheck="false" />
       <div id="cmd-list" class="cmd-list" role="listbox" aria-label="Befehle"></div>
     </div>
   </div>
@@ -1063,6 +1140,7 @@
         <div class="shortcut-row"><kbd>Pos1</kbd> / <kbd>Ende</kbd><span>Start / Ende der Partie</span></div>
         <div class="shortcut-row"><kbd>Leertaste</kbd><span>Engine zieht 1 Zug</span></div>
         <div class="shortcut-row"><kbd>E</kbd><span>Engine spielt umschalten</span></div>
+        <div class="shortcut-row"><kbd>B</kbd><span>Blindschach ein / aus (Spielen)</span></div>
         <div class="shortcut-row"><kbd>R</kbd><span>Reckless Max-Analyse</span></div>
         <div class="shortcut-row"><kbd>P</kbd><span>Live-Analyse pausieren</span></div>
         <div class="shortcut-row"><kbd>A</kbd><span>Zugpfeile ein / aus</span></div>

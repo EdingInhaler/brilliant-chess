@@ -54,6 +54,7 @@ export {
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
   evaluateLoselessCandidate,
+  evaluateNemesisCandidate,
   evaluatePawnlessCandidate,
   evaluateTradelessCandidate,
   evaluateTrickielessCandidate,
@@ -79,6 +80,20 @@ export { listBookMoves, pickBookMove } from './engine/book.js';
 export { decodePolyglotMove, probeCustomBook } from './engine/polyglot.js';
 export { fetchOnlineGames } from './engine/gameImport.js';
 export { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
+export {
+  DEFAULT_WEAKNESS_PROFILE,
+  WEAKNESS_DIMENSIONS,
+  analyzeGamesForWeaknesses,
+  extractWeaknessPuzzles,
+  normalizeWeaknessProfile,
+  parsePgnSanMoves
+} from './engine/weakness.js';
+export {
+  HANDICAP_PRESETS,
+  buildHandicapFen,
+  getDailyChallengeIndex,
+  getTodayDateKey
+} from './engine/handicap.js';
 export {
   TOURNAMENT_FORMATS,
   buildTournamentCrosstable,

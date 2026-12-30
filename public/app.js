@@ -2,6 +2,7 @@ import { Chess } from '/vendor/chess.js';
 import { pieceDataUri, pieceNameDe, setPieceSet } from '/pieces.js';
 import { playSound, setMuted, unlockAudio } from '/sounds.js';
 import { generateChess960Fen } from '/chess960.js';
+import { buildHandicapFen } from '/handicap.js';
 import { buildAnnotatedPgn, downloadPgnFile } from './js/pgnExport.js';
 import {
   addArenaBrilliantsDelta,
@@ -32,6 +33,7 @@ import {
   el,
   formatSanDe,
   formatWhiteScore,
+  getAllPuzzles,
   getCurrentPuzzle,
   isHumanTurn,
   loadJsonStorage,
@@ -92,7 +94,19 @@ import { closeCommandPalette, initCommandPalette, openCommandPalette } from './j
 import { initShortcuts } from './js/shortcuts.js';
 import { handleEditorSquareClick, initEditor, setEditorCallbacks } from './js/editor.js';
 import { closeOnlineImport, initOnlineImport } from './js/onlineImport.js';
-import { handleTrainerMove, loadTrainerPuzzle, setTrainerCallbacks } from './js/trainer.js';
+import {
+  handleTrainerMove,
+  loadDailyChallenge,
+  loadTrainerPuzzle,
+  renderDailyChallengeBadge,
+  setTrainerCallbacks
+} from './js/trainer.js';
+import {
+  closeWeaknessModal,
+  initWeaknessUi,
+  openWeaknessModal,
+  scanWeaknesses
+} from './js/weaknessUi.js';
 import {
   fetchBookMoves,
   fetchStatus,
@@ -105,6 +119,234 @@ import {
 } from './js/engineClient.js';
 
 const isAnalysisView = () => state.mode === 'analyze' || state.mode === 'pure';
+
+let blindfoldPeekTimer = null;
+let brainReqToken = 0;
+
+function getPlayStartFen() {
+  if (state.mode === 'play' && state.handicap && state.handicap !== 'none') {
+    const engineSide = state.engineAutoPlay ? (state.playerColor === 'w' ? 'b' : 'w') : 'b';
+    return buildHandicapFen(state.handicap, engineSide);
+  }
+  return { id: 'none', label: 'Standard', side: 'b', fen: START_FEN, removedSquares: [] };
+}
+
+function toggleBlindfold() {
+  state.blindfold = !state.blindfold;
+  state.blindfoldPeeking = false;
+  clearTimeout(blindfoldPeekTimer);
+  if (el.btnBlindfold) {
+    el.btnBlindfold.classList.toggle('active', state.blindfold);
+    el.btnBlindfold.setAttribute('aria-pressed', String(state.blindfold));
+  }
+  if (el.btnBlindfoldPeek) el.btnBlindfoldPeek.hidden = !state.blindfold;
+  renderBoard();
+  showToast(state.blindfold ? '🙈 Blindschach aktiv (B zum Beenden)' : '👁 Blindschach beendet');
+}
+
+function renderBrainBanner() {
+  if (!el.brainBanner || !el.brainPieceText) return;
+  const visible = state.mode === 'play' && state.handAndBrain && !state.chess.isGameOver();
+  el.brainBanner.hidden = !visible;
+  if (!visible) return;
+  if (state.brainLoading) {
+    el.brainPieceText.textContent = '🧠 Brain denkt nach…';
+  } else if (state.brainPiece && isHumanTurn()) {
+    el.brainPieceText.textContent = `🧠 Brain ruft auf: ${pieceNameDe(state.brainPiece)} ziehen!`;
+  } else if (!isHumanTurn()) {
+    el.brainPieceText.textContent = '🧠 Engine zieht…';
+  } else {
+    el.brainPieceText.textContent = '🧠 Brain wählt deine Figur…';
+  }
+}
+
+function resetBrainState() {
+  brainReqToken += 1;
+  state.brainPiece = null;
+  state.brainFen = null;
+  state.brainLoading = false;
+  renderBrainBanner();
+}
+
+async function refreshBrainCall() {
+  if (state.mode !== 'play' || !state.handAndBrain || !isHumanTurn() || state.chess.isGameOver() || state.busy) {
+    renderBrainBanner();
+    return;
+  }
+  const fen = state.chess.fen();
+  if (state.brainFen === fen && state.brainPiece) {
+    renderBrainBanner();
+    return;
+  }
+  const legalTypes = new Set(state.chess.moves({ verbose: true }).map((m) => m.piece));
+  if (legalTypes.size === 0) return;
+
+  if (state.analysis?.from) {
+    const p = state.chess.get(state.analysis.from);
+    if (p && p.color === state.chess.turn() && legalTypes.has(p.type)) {
+      state.brainPiece = p.type;
+      state.brainFen = fen;
+      state.brainLoading = false;
+      renderBrainBanner();
+      renderBoard();
+      return;
+    }
+  }
+
+  const tok = ++brainReqToken;
+  state.brainLoading = true;
+  renderBrainBanner();
+  try {
+    const res = await fetch('/api/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen,
+        depth: 12,
+        multiPV: 1,
+        style: 'pure',
+        pureMode: true,
+        useOpeningBook: false,
+        preempt: true
+      })
+    });
+    const data = await res.json();
+    if (tok !== brainReqToken || state.chess.fen() !== fen || !state.handAndBrain || state.mode !== 'play') return;
+    const mvFrom = data?.result?.from || data?.result?.move?.slice(0, 2);
+    const piece = mvFrom ? state.chess.get(mvFrom) : null;
+    const chosen = piece && piece.color === state.chess.turn() && legalTypes.has(piece.type)
+      ? piece.type
+      : [...legalTypes][0];
+    state.brainPiece = chosen;
+    state.brainFen = fen;
+  } catch {
+    if (tok !== brainReqToken || state.chess.fen() !== fen || !state.handAndBrain || state.mode !== 'play') return;
+    state.brainPiece = [...legalTypes][0];
+    state.brainFen = fen;
+  } finally {
+    if (tok === brainReqToken) {
+      state.brainLoading = false;
+      renderBrainBanner();
+      renderBoard();
+    }
+  }
+}
+
+function extractArchiveMistakes(moves, reviewByPly) {
+  if (!reviewByPly || typeof reviewByPly.entries !== 'function') return [];
+  const out = [];
+  for (const [ply, rev] of reviewByPly.entries()) {
+    const cls = rev?.classification;
+    if (!cls || !['blunder', 'miss', 'mistake'].includes(cls.type)) continue;
+    const mv = Array.isArray(moves) ? moves[ply - 1] : null;
+    const fenBefore = mv?.fenBefore || '';
+    const bestMove = cls.bestMove || rev?.bestAnalysis?.bestMove || rev?.bestAnalysis?.move || '';
+    if (!fenBefore || !bestMove) continue;
+    out.push({
+      ply,
+      fenBefore,
+      bestMove,
+      playedSan: mv?.san || rev?.san || '?',
+      bestSan: cls.bestSan || bestMove,
+      classification: cls.type,
+      cpLoss: Math.max(0, Math.round(Number(cls.cpLoss ?? (Number(cls.winLoss) || 0) * 10)))
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+async function loadEngineManager() {
+  if (!el.engineManagerList && !el.engineDownloadList) return;
+  try {
+    const res = await fetch('/api/engines');
+    const data = await res.json();
+    if (!res.ok || !data.ok) return;
+    if (Array.isArray(data.availableEngines)) {
+      state.availableEngines = data.availableEngines;
+      populateArenaEngineSelects();
+      refreshTournamentRoster();
+    }
+    if (el.engineManagerList) {
+      el.engineManagerList.innerHTML = '';
+      const list = Array.isArray(data.availableEngines) ? data.availableEngines : [];
+      if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'muted-meta';
+        empty.textContent = `Keine lokale Engine im Ordner ${data.engineDir || '.'} gefunden.`;
+        el.engineManagerList.appendChild(empty);
+      } else {
+        for (const eng of list) {
+          const isActive = eng.path === data.activeEngine;
+          const row = document.createElement('div');
+          row.className = `engine-mgr-item${isActive ? ' is-active' : ''}`;
+          const left = document.createElement('span');
+          left.textContent = `${isActive ? '✓ ' : ''}${eng.name}`;
+          left.title = eng.path;
+          row.appendChild(left);
+          if (isActive) {
+            const chip = document.createElement('span');
+            chip.className = 'chip chip-verified';
+            chip.textContent = 'Aktiv';
+            row.appendChild(chip);
+          } else {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-secondary btn-xs';
+            btn.textContent = 'Aktivieren';
+            btn.addEventListener('click', async () => {
+              btn.disabled = true;
+              try {
+                const r = await fetch('/api/config', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ enginePath: eng.path })
+                });
+                const d = await r.json();
+                if (!r.ok || !d.ok) throw new Error(d.error || 'Wechsel fehlgeschlagen');
+                showToast(`Engine gewechselt: ${eng.name}`);
+                await fetchStatus();
+                await loadEngineManager();
+              } catch (err) {
+                showToast(err.message);
+                btn.disabled = false;
+              }
+            });
+            row.appendChild(btn);
+          }
+          el.engineManagerList.appendChild(row);
+        }
+      }
+    }
+    if (el.engineDownloadList) {
+      el.engineDownloadList.innerHTML = '';
+      for (const item of data.catalog || []) {
+        const card = document.createElement('div');
+        card.className = 'engine-dl-card';
+        const top = document.createElement('strong');
+        top.textContent = `${item.name} · ${item.badge}`;
+        const desc = document.createElement('span');
+        desc.className = 'muted-meta';
+        desc.textContent = item.description;
+        const link = document.createElement('a');
+        link.href = item.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '↗ Offizieller Download';
+        card.append(top, desc, link);
+        if (item.releasesUrl) {
+          const relLink = document.createElement('a');
+          relLink.href = item.releasesUrl;
+          relLink.target = '_blank';
+          relLink.rel = 'noopener noreferrer';
+          relLink.textContent = '↗ GitHub Releases';
+          card.appendChild(relLink);
+        }
+        el.engineDownloadList.appendChild(card);
+      }
+    }
+  } catch { /* ignore */ }
+}
 
 function renderAll(animateMove = null) {
   renderBoard(animateMove);
@@ -575,6 +817,7 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
         accuracyW: summary.whiteAccuracy,
         accuracyB: summary.blackAccuracy,
         counts: summary.counts,
+        mistakes: extractArchiveMistakes(state.moves, state.reviewByPly),
         baseFen: state.baseFen,
         moves: [...state.moves]
       });
@@ -595,6 +838,7 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
         });
       }
     }
+    resetBrainState();
     return true;
   }
 
@@ -604,6 +848,8 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
   if (state.mode === 'arena') {
     return true;
   }
+
+  resetBrainState();
 
   if (fromEngine && state.mode === 'play' && isHumanTurn()) {
     const queue = Array.isArray(state.premoveQueue) && state.premoveQueue.length > 0
@@ -651,8 +897,9 @@ function executeMoveObject(moveSpec, { fromEngine = false, brilliantFlag = false
           requestEngineMove();
         }, 320);
       }
-    } else if (state.showHintArrows) {
-      startAnalysisStream();
+    } else {
+      if (state.handAndBrain && isHumanTurn()) refreshBrainCall();
+      if (state.showHintArrows) startAnalysisStream();
     }
   } else if (isAnalysisView()) {
     startAnalysisStream();
@@ -672,7 +919,8 @@ function syncLiveSummaryToArchiveAndStats(summary) {
       blackBrilliants: bBril,
       accuracyW: summary.whiteAccuracy,
       accuracyB: summary.blackAccuracy,
-      counts: summary.counts
+      counts: summary.counts,
+      mistakes: extractArchiveMistakes(state.moves, state.reviewByPly)
     });
   }
   if (state.lastArchivedSource === 'play' && state.engineAutoPlay) {
@@ -859,6 +1107,7 @@ async function startNewGame(fen = START_FEN, { resetEval = true, preserveArena =
   if (!preserveArena) stopArena();
   stopAnalysisStream();
   resetLiveEval();
+  resetBrainState();
   stopClock();
   state.premove = null;
   state.premoveQueue = [];
@@ -923,8 +1172,9 @@ async function startNewGame(fen = START_FEN, { resetEval = true, preserveArena =
       if (state.mode === 'play') {
         if (state.engineAutoPlay && state.chess.turn() !== state.playerColor) {
           requestEngineMove();
-        } else if (state.showHintArrows) {
-          startAnalysisStream();
+        } else {
+          if (state.handAndBrain && isHumanTurn()) refreshBrainCall();
+          if (state.showHintArrows) startAnalysisStream();
         }
       } else if (isAnalysisView()) {
         startAnalysisStream();
@@ -944,6 +1194,7 @@ function setMode(mode) {
     el.btnBoardEditor.classList.remove('active');
   }
   state.mode = mode;
+  resetBrainState();
   el.tabPlay.classList.toggle('active', mode === 'play');
   el.tabPlay.setAttribute('aria-selected', String(mode === 'play'));
   el.tabAnalyze.classList.toggle('active', mode === 'analyze');
@@ -1205,6 +1456,12 @@ el.board.addEventListener('pointerdown', (e) => {
 
   const piece = state.chess.get(sq);
   if (piece && piece.color === state.chess.turn()) {
+    if (state.mode === 'play' && state.handAndBrain && state.brainPiece && !state.brainLoading && piece.type !== state.brainPiece) {
+      showToast(`🧠 Brain fordert: ${pieceNameDe(state.brainPiece)} ziehen!`);
+      clearSelection();
+      renderBoard();
+      return;
+    }
     state.selectedSquare = sq;
     state.legalTargets = state.chess.moves({ square: sq, verbose: true });
     state.drag = { from: sq, code: `${piece.color}${piece.type}`, startX: e.clientX, startY: e.clientY, active: false, ghost: null };
@@ -1546,7 +1803,7 @@ if (el.btnPauseAnalysis) {
 
 el.btnNewGame.addEventListener('click', () => {
   if (state.mode === 'trainer') loadTrainerPuzzle(state.trainerIdx);
-  else startNewGame(START_FEN);
+  else startNewGame(getPlayStartFen().fen);
 });
 
 el.btnUndo.addEventListener('click', () => {
@@ -1560,10 +1817,12 @@ el.btnUndo.addEventListener('click', () => {
   state.reviewByPly.clear();
   state.analysis = null;
   state.threatMove = null;
+  resetBrainState();
   clearSelection();
   stopAnalysisStream();
   renderAll();
   persistGameState();
+  if (state.mode === 'play' && state.handAndBrain && isHumanTurn()) refreshBrainCall();
   if (isAnalysisView() || (state.mode === 'play' && state.showHintArrows && isHumanTurn())) startAnalysisStream();
 });
 
@@ -2196,6 +2455,7 @@ el.btnPromoCancel.addEventListener('click', () => {
 const openSettingsModal = () => {
   if (!el.settingsModal) return;
   el.settingsModal.hidden = false;
+  loadEngineManager();
 };
 const closeSettingsModal = () => {
   if (!el.settingsModal) return;
@@ -2656,6 +2916,73 @@ el.shortcutsModal?.addEventListener('click', (e) => {
   if (e.target === el.shortcutsModal) closeShortcutsModal();
 });
 
+// v9.0: Live-Modi, Daily Challenge & Engine-Manager Event-Bindings
+el.btnBlindfold?.addEventListener('click', toggleBlindfold);
+el.btnBlindfoldPeek?.addEventListener('click', () => {
+  if (!state.blindfold) return;
+  state.blindfoldPeeking = true;
+  renderBoard();
+  clearTimeout(blindfoldPeekTimer);
+  blindfoldPeekTimer = setTimeout(() => {
+    state.blindfoldPeeking = false;
+    renderBoard();
+  }, 1800);
+});
+el.btnHandBrain?.addEventListener('click', () => {
+  state.handAndBrain = !state.handAndBrain;
+  el.btnHandBrain.classList.toggle('active', state.handAndBrain);
+  el.btnHandBrain.setAttribute('aria-pressed', String(state.handAndBrain));
+  resetBrainState();
+  if (state.handAndBrain) {
+    showToast('🧠 Hand & Brain aktiv — Engine nennt die Figurart!');
+    refreshBrainCall();
+  } else {
+    showToast('Hand & Brain beendet');
+  }
+  renderBoard();
+});
+el.selectHandicap?.addEventListener('change', () => {
+  state.handicap = el.selectHandicap.value || 'none';
+  if (state.mode === 'play') {
+    const info = getPlayStartFen();
+    startNewGame(info.fen);
+    showToast(info.id === 'none' ? 'Standard-Startstellung geladen' : `Handicap aktiv: ${info.label}`);
+  }
+});
+el.btnDailyChallenge?.addEventListener('click', () => loadDailyChallenge());
+el.btnRescanEngines?.addEventListener('click', async () => {
+  el.btnRescanEngines.disabled = true;
+  try {
+    const res = await fetch('/api/engines/rescan', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Rescan fehlgeschlagen');
+    state.availableEngines = Array.isArray(data.availableEngines) ? data.availableEngines : [];
+    if (el.selectEngine) {
+      if (state.availableEngines.length > 1) {
+        el.selectEngine.innerHTML = '';
+        for (const eng of state.availableEngines) {
+          const opt = document.createElement('option');
+          opt.value = eng.path;
+          opt.textContent = eng.name;
+          if (eng.path === data.activeEngine) opt.selected = true;
+          el.selectEngine.appendChild(opt);
+        }
+        el.selectEngine.hidden = false;
+      } else {
+        el.selectEngine.hidden = true;
+      }
+    }
+    populateArenaEngineSelects();
+    refreshTournamentRoster();
+    await loadEngineManager();
+    showToast(`🔄 ${data.count} lokale Engine${data.count === 1 ? '' : 's'} gefunden`);
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    el.btnRescanEngines.disabled = false;
+  }
+});
+
 // Command Palette (Strg+K)
 el.btnOpenCommand?.addEventListener('click', openCommandPalette);
 initCommandPalette({
@@ -2666,14 +2993,20 @@ initCommandPalette({
       { id: 'mode-pure', group: 'Modus', label: '⚡ Reckless Max', sub: '100% Raw-Analyse (MultiPV 1)', accent: '#ff7a18', shortcut: 'R', run: () => setMode('pure') },
       { id: 'mode-arena', group: 'Modus', label: '⚔️ Arena', sub: 'Modell vs. Modell & Turniere', accent: '#ff4d94', run: () => setMode('arena') },
       { id: 'mode-trainer', group: 'Modus', label: 'Brillant-Trainer', sub: '!!-Aufgaben, Endspiele & Eröffnungen', accent: '#1baca6', run: () => setMode('trainer') },
-      { id: 'act-new', group: 'Aktion', label: 'Neues Spiel', sub: 'Startstellung laden', accent: '#81b64c', run: () => startNewGame(START_FEN) },
+      { id: 'act-weakness', group: 'v9.0', label: '🎯 Schwächen-Scanner öffnen', sub: 'Persönliche Schwachstellen & Eröffnungen analysieren', accent: '#ff1744', run: openWeaknessModal },
+      { id: 'act-nemesis-play', group: 'v9.0', label: '⚔️ Gegen Nemesis spielen', sub: 'KI spielt gezielt gegen deine Schwachstellen', accent: '#ff1744', run: () => { setMode('play'); state.engineAutoPlay = true; applyPlayStyle('nemesis', { triggerSearch: false, toast: false }); startNewGame(getPlayStartFen().fen); showToast('🎯 Du spielst jetzt gegen Nemesis!'); } },
+      { id: 'act-blindfold', group: 'v9.0', label: '🙈 Blindschach umschalten', sub: 'Figuren im Spielmodus aus-/einblenden', accent: '#b366ff', shortcut: 'B', run: () => { setMode('play'); toggleBlindfold(); } },
+      { id: 'act-hand-brain', group: 'v9.0', label: '🧠 Hand & Brain umschalten', sub: 'Engine nennt die Figurart, du ziehst', accent: '#b366ff', run: () => { setMode('play'); el.btnHandBrain?.click(); } },
+      { id: 'act-daily', group: 'v9.0', label: '📅 Tages-Rätsel starten', sub: 'Heutiges deterministisches Rätsel & Serie', accent: '#ffd54f', run: () => { setMode('trainer'); loadDailyChallenge(); } },
+      { id: 'act-engines', group: 'v9.0', label: '🤖 Engine-Manager öffnen', sub: 'Lokale Engines scannen, wechseln & Downloads', accent: '#4fc3f7', run: openSettingsModal },
+      { id: 'act-new', group: 'Aktion', label: 'Neues Spiel', sub: 'Startstellung laden', accent: '#81b64c', run: () => startNewGame(getPlayStartFen().fen) },
       { id: 'act-960', group: 'Aktion', label: '🎲 Chess960', sub: 'Zufällige Fischer-Random-Stellung', accent: '#b366ff', run: () => el.btnChess960?.click() },
       { id: 'act-review', group: 'Aktion', label: 'Partie auswerten', sub: 'Chess.com-Style Game Review starten', accent: '#1baca6', run: () => { setMode('analyze'); runGameReview(); } },
       { id: 'act-tourn', group: 'Aktion', label: '🏆 Turnier-Manager', sub: 'Schweizer System, Liga, K.O., KOTH, Gauntlet', accent: '#ffd54f', shortcut: 'T', run: () => { setMode('arena'); openTournamentModal('auto'); } },
       { id: 'act-archive', group: 'Aktion', label: '📚 Archiv & Statistiken', sub: 'Partien, Arena-Tabelle, Turniere & Backup', accent: '#5c8bb0', run: () => openArchiveModal('games') },
       { id: 'act-custom', group: 'Aktion', label: '🛠 Eigenes Modell bauen', sub: 'Eigene Gewichte & Vorlagen', accent: '#ec407a', run: openCustomModelModal },
-      { id: 'act-bench', group: 'Aktion', label: '⚡ Engine-Benchmark', sub: '3 Stellungen auf Tiefe 12 testen', accent: '#ff7a18', run: () => { if (el.settingsModal) el.settingsModal.hidden = false; el.btnRunBenchmark?.click(); } },
-      { id: 'act-settings', group: 'Aktion', label: '⚙ Parameter', sub: 'Tiefe, MultiPV, Threads, Hash & Syzygy', accent: '#90a4ae', run: () => { if (el.settingsModal) el.settingsModal.hidden = false; } },
+      { id: 'act-bench', group: 'Aktion', label: '⚡ Engine-Benchmark', sub: '3 Stellungen auf Tiefe 12 testen', accent: '#ff7a18', run: () => { openSettingsModal(); el.btnRunBenchmark?.click(); } },
+      { id: 'act-settings', group: 'Aktion', label: '⚙ Parameter', sub: 'Tiefe, MultiPV, Threads, Hash & Syzygy', accent: '#90a4ae', run: openSettingsModal },
       { id: 'act-shortcuts', group: 'Aktion', label: '⌨ Tastenkürzel', sub: 'Alle Shortcuts anzeigen', accent: '#90a4ae', shortcut: '?', run: openShortcutsModal },
       { id: 'act-flip', group: 'Aktion', label: 'Brett drehen', sub: 'Perspektive wechseln', accent: '#81b64c', shortcut: 'F', run: () => el.btnFlip?.click() },
       { id: 'act-autoplay', group: 'Aktion', label: 'Auto-Replay', sub: 'Aktuelle Partie automatisch abspielen', accent: '#26c2ba', run: toggleAutoplay }
@@ -2736,8 +3069,10 @@ initShortcuts({
   closeTournamentModal,
   closeCommandPalette,
   closeShortcutsModal,
+  closeWeaknessModal,
   openShortcutsModal,
   openTournamentModal,
+  toggleBlindfold,
   clearSelection,
   renderBoard
 });
@@ -2747,6 +3082,20 @@ restoreSettings();
 restoreGameState();
 renderCustomModelPillsAndList();
 initEditor();
+initWeaknessUi({
+  onPlayNemesis: () => {
+    setMode('play');
+    state.engineAutoPlay = true;
+    applyPlayStyle('nemesis', { triggerSearch: false, toast: false });
+    startNewGame(getPlayStartFen().fen);
+    showToast('🎯 Du spielst jetzt gegen Nemesis!');
+  },
+  onOpenTrainer: () => {
+    setMode('trainer');
+    state.trainerCategory = 'brilliant';
+    loadTrainerPuzzle(getAllPuzzles().length - 1);
+  }
+});
 initArena({
   executeMoveObject,
   renderAll,
@@ -2781,6 +3130,7 @@ initOnlineImport({
 });
 buildBoardDomOnce();
 renderAll();
+renderDailyChallengeBadge();
 fetchStatus().then(() => {
   fetchBookMoves();
   if (state.mode === 'play' && state.showHintArrows && isHumanTurn()) startAnalysisStream();

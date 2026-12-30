@@ -78,6 +78,11 @@ export function renderBoard(animateMove = null) {
   const hintSquare = puzzle && !state.trainerSolved && state.trainerHintLevel >= 1
     ? puzzle.hintPieceSquare
     : null;
+  const brainActive = !inEditor && state.mode === 'play' && state.handAndBrain && state.brainPiece && !state.brainLoading && isHumanTurn();
+  if (el.board) {
+    el.board.classList.toggle('is-blindfold', Boolean(state.blindfold));
+    el.board.classList.toggle('is-peeking', Boolean(state.blindfoldPeeking));
+  }
 
   let idx = 0;
   for (let rIdx = 0; rIdx < 8; rIdx++) {
@@ -138,6 +143,10 @@ export function renderBoard(animateMove = null) {
           pieceType = piece.type;
           code = `${pieceColor}${pieceType}`;
         }
+      }
+
+      if (brainActive && pieceColor === state.chess.turn() && pieceType === state.brainPiece) {
+        cellEl.classList.add('is-brain-piece');
       }
 
       const cachedKey = code ? `${getPieceSet()}:${code}` : '';
@@ -549,6 +558,9 @@ export function createDragGhost(code, clientX, clientY) {
   ghost.style.height = `${sqSize * 0.96}px`;
   ghost.style.left = `${clientX}px`;
   ghost.style.top = `${clientY}px`;
+  if (state.blindfold && !state.blindfoldPeeking) {
+    ghost.style.opacity = '0';
+  }
   document.body.appendChild(ghost);
   return ghost;
 }

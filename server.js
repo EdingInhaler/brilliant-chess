@@ -34,6 +34,33 @@ const OPENINGS_JS = path.join(__dirname, 'openings.js');
 const PUZZLES_JS = path.join(__dirname, 'puzzles.js');
 const CHESS960_JS = path.join(__dirname, 'engine', 'chess960.js');
 const TOURNAMENT_JS = path.join(__dirname, 'engine', 'tournament.js');
+const HANDICAP_JS = path.join(__dirname, 'engine', 'handicap.js');
+const WEAKNESS_JS = path.join(__dirname, 'engine', 'weakness.js');
+
+const ENGINE_DOWNLOAD_CATALOG = [
+  {
+    id: 'reckless',
+    name: 'Reckless',
+    badge: 'Empfohlen',
+    url: 'https://github.com/Spaghet/Reckless/releases',
+    description: 'Extrem starke taktische Open-Source-Engine (NNUE). Binary in den Projektordner legen und „Neu scannen“ klicken.'
+  },
+  {
+    id: 'stockfish',
+    name: 'Stockfish',
+    badge: 'Weltmeister',
+    url: 'https://stockfishchess.org/download/',
+    releasesUrl: 'https://github.com/official-stockfish/Stockfish/releases',
+    description: 'Die stärkste klassische Open-Source-Engine. Perfekt für Engine-vs-Engine-Turniere gegen Reckless.'
+  },
+  {
+    id: 'berserk',
+    name: 'Berserk',
+    badge: 'Aggressiv',
+    url: 'https://github.com/jhonnold/berserk/releases',
+    description: 'Sehr kampfstarke UCI-Engine für abwechslungsreiche Multi-Engine-Turniere.'
+  }
+];
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -569,6 +596,19 @@ export function createAppServer(options = {}) {
         searchOpts.brilliantLookahead = false;
         searchOpts.architectMode = false;
         searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV);
+      } else if (normStyle === 'nemesis') {
+        let parsedWeakness = null;
+        if (src.weaknessProfile && typeof src.weaknessProfile === 'object') {
+          parsedWeakness = src.weaknessProfile;
+        } else if (typeof src.weaknessProfile === 'string' && src.weaknessProfile.trim()) {
+          try { parsedWeakness = JSON.parse(src.weaknessProfile); } catch { parsedWeakness = null; }
+        }
+        if (parsedWeakness) searchOpts.weaknessProfile = parsedWeakness;
+        searchOpts.brilliantHunt = true;
+        searchOpts.sacrificeProbe = true;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
       } else if (normStyle === 'custom') {
         let parsedCustom = null;
         if (src.customProfile && typeof src.customProfile === 'object') {
@@ -631,10 +671,17 @@ export function createAppServer(options = {}) {
     const elo = clampInt(body.elo, 800, 2600, 1600);
     const reqArchitect = !isPureMove && (body.architectMode === true || body.architectMode === 'true' || style === 'architect');
 
+    let reqWeaknessProfile = null;
+    if (body.weaknessProfile && typeof body.weaknessProfile === 'object') {
+      reqWeaknessProfile = body.weaknessProfile;
+    } else if (typeof body.weaknessProfile === 'string' && body.weaknessProfile.trim()) {
+      try { reqWeaknessProfile = JSON.parse(body.weaknessProfile); } catch { reqWeaknessProfile = null; }
+    }
+
     // Optionales eingebautes / lokales Eröffnungsbuch für sofortige, abwechslungsreiche Partien
     const skipBookForStyle = isPureMove || style === 'loseless' || style === 'kingless' || style === 'randomless' || style === 'custom';
     if (isMove && body.useOpeningBook === true && !skipBookForStyle) {
-      const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style });
+      const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style, weaknessProfile: reqWeaknessProfile });
       if (book) {
         const modeCfg = getModeConfig(reqArchitect ? 'architect' : style);
         return sendJson(res, 200, {
@@ -732,6 +779,11 @@ export function createAppServer(options = {}) {
           searchOpts.sacrificeProbe = false;
           searchOpts.brilliantLookahead = false;
           searchOpts.multiPV = Math.max(searchOpts.multiPV, 20);
+        } else if (style === 'nemesis') {
+          searchOpts.brilliantHunt = true;
+          searchOpts.sacrificeProbe = true;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
         } else if (style === 'custom') {
           searchOpts.sacrificeProbe = false;
           searchOpts.brilliantLookahead = false;
@@ -786,7 +838,8 @@ export function createAppServer(options = {}) {
           uciMoves: searchOpts.uciMoves,
           avoidRepetition: Boolean(searchOpts.avoidRepetition),
           contemptLevel: searchOpts.contemptLevel || 0,
-          customProfile: searchOpts.customProfile || null
+          customProfile: searchOpts.customProfile || null,
+          weaknessProfile: searchOpts.weaknessProfile || reqWeaknessProfile || null
         });
       }
       if (
@@ -797,7 +850,7 @@ export function createAppServer(options = {}) {
         !body.enginePath &&
         !searchOpts.avoidRepetition &&
         !(searchOpts.contemptLevel > 0) &&
-        !['loseless', 'randomless', 'custom'].includes(style) &&
+        !['loseless', 'randomless', 'custom', 'nemesis'].includes(style) &&
         result &&
         !result.isBook &&
         result.pv?.length >= 2
@@ -926,7 +979,7 @@ export function createAppServer(options = {}) {
           engineName: eng.engineName,
           supportsMultiPV: eng.supportsMultiPV
         });
-        if (!options.enginePath && !searchOpts.infinite && options.enablePrefetch !== false && finalResult?.pv?.length >= 1) {
+        if (!options.enginePath && !searchOpts.infinite && options.enablePrefetch !== false && !['nemesis', 'custom', 'randomless', 'loseless'].includes(searchOpts.style) && finalResult?.pv?.length >= 1) {
           try {
             const pChess = new Chess(fen);
             const mv = finalResult.pv[0];
@@ -1307,10 +1360,33 @@ export function createAppServer(options = {}) {
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, {
         ok: true,
-        version: '8.0.0',
+        version: '9.0.0',
         ready: engine.ready,
         engineName: engine.engineName,
         maxParallelBoards
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/engines') {
+      const availableEngines = discoverLocalEngines(__dirname);
+      return sendJson(res, 200, {
+        ok: true,
+        activeEngine: engine.enginePath,
+        activeEngineName: engine.engineName,
+        availableEngines,
+        engineDir: __dirname,
+        catalog: ENGINE_DOWNLOAD_CATALOG
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/engines/rescan') {
+      const availableEngines = discoverLocalEngines(__dirname);
+      return sendJson(res, 200, {
+        ok: true,
+        count: availableEngines.length,
+        activeEngine: engine.enginePath,
+        activeEngineName: engine.engineName,
+        availableEngines
       });
     }
 
@@ -1410,7 +1486,12 @@ export function createAppServer(options = {}) {
       const rawMoves = (reqUrl.searchParams.get('moves') || '').trim();
       const sanMoves = rawMoves ? rawMoves.split(/[,\s]+/).filter(Boolean) : [];
       const opening = sanMoves.length > 0 ? detectOpening(sanMoves) : null;
-      const moves = listBookMoves(fen, { style });
+      let weaknessProfile = null;
+      const wpRaw = reqUrl.searchParams.get('weaknessProfile');
+      if (wpRaw && wpRaw.trim()) {
+        try { weaknessProfile = JSON.parse(wpRaw); } catch { weaknessProfile = null; }
+      }
+      const moves = listBookMoves(fen, { style, weaknessProfile });
       return sendJson(res, 200, { fen, style, opening, moves });
     }
 
@@ -1531,6 +1612,12 @@ export function createAppServer(options = {}) {
     if (pathname === '/tournament.js') {
       return serveFile(req, res, TOURNAMENT_JS);
     }
+    if (pathname === '/handicap.js') {
+      return serveFile(req, res, HANDICAP_JS);
+    }
+    if (pathname === '/weakness.js') {
+      return serveFile(req, res, WEAKNESS_JS);
+    }
 
     const safePath = pathname === '/' ? '/index.html' : pathname;
     const resolved = path.normalize(path.join(PUBLIC_DIR, safePath));
@@ -1574,7 +1661,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v8.0 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v9.0 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

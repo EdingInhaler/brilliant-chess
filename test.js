@@ -40,6 +40,15 @@ import {
   pickBookMove,
   pickMoveForStyle,
   PLAY_MODES,
+  HANDICAP_PRESETS,
+  analyzeGamesForWeaknesses,
+  buildHandicapFen,
+  evaluateNemesisCandidate,
+  extractWeaknessPuzzles,
+  getDailyChallengeIndex,
+  getTodayDateKey,
+  normalizeWeaknessProfile,
+  parsePgnSanMoves,
   resolveEnginePath,
   selectBrilliantOrBest,
   selectMoveByMode,
@@ -2028,7 +2037,7 @@ test('HTTP-Server v3.5: sacrificeProbe, brilliantLookahead, multiPV bis 20, sear
 });
 
 test('v3.6: Modus-Metadaten, Aliase und Stil-Differenzierung (crazy, aggressive, brilliant, gm, precise)', () => {
-  assert.equal(listPlayModes().length, 25);
+  assert.equal(listPlayModes().length, 26);
   assert.ok(PLAY_MODES.pure && PLAY_MODES.brilliant && PLAY_MODES.crazy && PLAY_MODES.aggressive);
   assert.equal(normalizeModeId('chaos'), 'crazy');
   assert.equal(normalizeModeId('tal'), 'tal');
@@ -2203,7 +2212,7 @@ test('HTTP-Server v3.6: playModes in /api/status, Modus-Felder, Cache-Trennung &
     // 1. /api/status liefert playModes (8 Einträge inkl. pure)
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(Array.isArray(status.playModes));
-    assert.equal(status.playModes.length, 25);
+    assert.equal(status.playModes.length, 26);
 
     // 2. SSE-Analyse liefert Modus-Metadaten & trennt Cache pro Modus
     const seenModes = new Set();
@@ -2357,7 +2366,7 @@ test('HTTP-Server v3.7: /api/status (maxHardware, supportsClearHash), /api/clear
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(status.maxHardware?.threads >= 1);
     assert.ok(status.maxHardware?.hash >= 256);
-    assert.equal(status.playModes.length, 25);
+    assert.equal(status.playModes.length, 26);
 
     // 2. SSE mit pureMode=true liefert 100% Raw-Ergebnis + MultiPV 1 + Telemetrie
     const sseText = await (await fetch(
@@ -2668,7 +2677,7 @@ test('HTTP-Server v3.9: /api/status (13 playModes), /api/analyze-stream & /api/m
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 25);
+    assert.equal(status.playModes.length, 26);
     for (const id of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
       assert.ok(status.playModes.some((m) => m.id === id), `playModes fehlt ${id}`);
     }
@@ -2935,7 +2944,7 @@ test('HTTP-Server v5.0: GET /api/book & paralleles POST /api/review (workers=2, 
 test('v5.1: Neue Modelle (loseless, kingless, checkless, pawnless, tradeless, randomless)', () => {
   const newIds = ['loseless', 'kingless', 'checkless', 'pawnless', 'tradeless', 'randomless'];
   const modes = listPlayModes();
-  assert.equal(modes.length, 25);
+  assert.equal(modes.length, 26);
   for (const id of newIds) {
     assert.ok(modes.some((m) => m.id === id), `Modus ${id} fehlt in listPlayModes()`);
   }
@@ -3030,7 +3039,7 @@ test('HTTP-Server v5.1: POST /api/move & SSE mit Loseless (ohne Buch, schlechtes
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 25);
+    assert.equal(status.playModes.length, 26);
 
     // Loseless überspringt Eröffnungsbuch und wählt schlechteren Zug als #1
     const loseRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3383,7 +3392,7 @@ test('HTTP-Server v6.1: GET /tournament.js, /api/status (20 playModes), POST /ap
     assert.match(await tRes.text(), /export function createTournament/);
 
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 25);
+    assert.equal(status.playModes.length, 26);
     assert.ok(status.playModes.some((m) => m.id === 'dirtyless'));
 
     const moveRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3778,7 +3787,7 @@ test('v7.0: Alle 20 Modi + Custom erhalten einheitlich Anti-Remis/Kampf-Contempt
     makeCand('d2d4', ['d2d4', 'd7d5', 'c2c4', 'e7e6'], { cp: 12, pvIdx: 3, san: 'd4' })
   ];
   const allModes = [...Object.keys(PLAY_MODES), 'custom'];
-  assert.equal(Object.keys(PLAY_MODES).length, 25);
+  assert.equal(Object.keys(PLAY_MODES).length, 26);
   for (const style of allModes) {
     const picked = selectMoveByMode(
       FENS.startpos,
@@ -3866,7 +3875,7 @@ test('HTTP-Server v7.0: GET /api/health, POST /api/benchmark & paralleler 6-Slot
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '8.0.0');
+    assert.equal(health.version, '9.0.0');
     assert.ok(health.maxParallelBoards >= 4 && health.maxParallelBoards <= 6);
 
     const benchRes = await fetch(`${baseUrl}/api/benchmark`, {
@@ -4054,10 +4063,10 @@ test('HTTP-Server v8.0: /api/health (8.0.0), /api/status (25 playModes) & POST /
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
-    assert.equal(health.version, '8.0.0');
+    assert.equal(health.version, '9.0.0');
 
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 25);
+    assert.equal(status.playModes.length, 26);
 
     const newIds = ['knightless', 'bishopless', 'speedless', 'centerless', 'queenless'];
     for (const style of newIds) {
@@ -4077,6 +4086,250 @@ test('HTTP-Server v8.0: /api/health (8.0.0), /api/status (25 playModes) & POST /
       assert.ok(data.result?.move, `Kein Zug für ${style}`);
       assert.equal(data.result?.mode, style);
     }
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v9.0: Nemesis (#26), Aliase, Weakness-Targeting & Buch-Auswahl auf schwache ECOs', () => {
+  assert.ok(PLAY_MODES.nemesis, 'PLAY_MODES.nemesis fehlt');
+  assert.equal(PLAY_MODES.nemesis.group, 'reckless');
+  assert.equal(PLAY_MODES.nemesis.label, 'Nemesis');
+  for (const alias of ['nemesis', 'weakness', 'weaknessless', 'counter', 'hunter', 'rival', 'schwachstelle', 'anti', 'antidu']) {
+    assert.equal(normalizeModeId(alias), 'nemesis', `Alias ${alias} nicht gemappt`);
+  }
+
+  // Testprofil 1: Königssicherheit extrem schwach
+  const kingWeakProfile = normalizeWeaknessProfile({
+    weights: { kingAttack: 100, forks: 0, pins: 0, endgame: 0, queenPress: 0, chaos: 0 },
+    weakOpenings: ['B01']
+  });
+  // Testprofil 2: Endspiel extrem schwach
+  const endWeakProfile = normalizeWeaknessProfile({
+    weights: { kingAttack: 0, forks: 0, pins: 0, endgame: 100, queenPress: 0, chaos: 0 },
+    weakOpenings: ['C50']
+  });
+
+  // Stellung mit Damentausch vs. Königsangriff-Kandidat
+  const testFen = 'r1bq1rk1/ppp2ppp/2n5/3p4/3P4/3B1N2/PPP2PPP/R1BQ1RK1 w - - 0 10';
+  const candAttack = { move: 'd3h7', san: 'Bxh7+', pv: ['d3h7', 'g8h7'], scoreType: 'cp', cp: 60, isBrilliantCandidate: true, sacrifice: { isSacrifice: true } };
+  const candQuiet = { move: 'c2c3', san: 'c3', pv: ['c2c3'], scoreType: 'cp', cp: 70 };
+  const kingEv = evaluateNemesisCandidate(testFen, candAttack, candQuiet, kingWeakProfile);
+  assert.ok(kingEv.rawScore > 40, `Erwartete hohen Königssicherheits-Score, bekam ${kingEv.rawScore}`);
+  assert.equal(kingEv.targetedDimension, 'kingAttack');
+  assert.ok(kingEv.reasons.some((r) => r.includes('Königssicherheit')));
+
+  const endFen = '4k3/pp3ppp/8/3q4/3Q4/8/PP3PPP/4K3 w - - 0 1';
+  const qTradeCand = { move: 'd4d5', san: 'Qxd5', pv: ['d4d5'], scoreType: 'cp', cp: 80 };
+  const qKeepCand = { move: 'd4e3', san: 'Qe3+', pv: ['d4e3', 'e8d7'], scoreType: 'cp', cp: 85 };
+  const endEv = evaluateNemesisCandidate(endFen, qTradeCand, qKeepCand, endWeakProfile);
+  assert.ok(endEv.rawScore > 0, `Erwartete Endspiel-Score > 0, bekam ${endEv.rawScore}`);
+
+  // selectMoveByMode wählt mit Nemesis einen validen Kandidaten + deutsche modeReasons
+  const mockResult = {
+    move: candQuiet.move,
+    san: candQuiet.san,
+    depth: 12,
+    candidates: [candQuiet, candAttack]
+  };
+  const picked = selectMoveByMode(testFen, mockResult, { style: 'nemesis', weaknessProfile: kingWeakProfile });
+  assert.equal(picked.mode, 'nemesis');
+  assert.equal(picked.move, 'd3h7');
+  assert.ok(picked.reason.includes('Nemesis'));
+  assert.ok(Array.isArray(picked.modeReasons) && picked.modeReasons.length > 0);
+
+  // Buch-Targeting: schwache ECO wird stark bevorzugt
+  const bookNormal = listBookMoves('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', { style: 'nemesis' });
+  const targetEco = bookNormal.find((m) => m.eco === 'B01');
+  if (targetEco) {
+    const bookTargeted = listBookMoves('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', {
+      style: 'nemesis',
+      weaknessProfile: { weakOpenings: ['B01'], weights: { kingAttack: 20, chaos: 20 } }
+    });
+    const boosted = bookTargeted.find((m) => m.eco === 'B01');
+    assert.ok(boosted && boosted.weight > targetEco.weight * 4, 'B01 sollte durch Nemesis stark geboostet werden');
+    const pickedBook = pickBookMove('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', {
+      style: 'nemesis',
+      weaknessProfile: { weakOpenings: ['B01'], weights: { kingAttack: 20, chaos: 20 } },
+      rng: () => 0.01
+    });
+    assert.ok(pickedBook && pickedBook.isBook);
+  }
+});
+
+test('v9.0: Schwachstellen-Scanner (analyzeGamesForWeaknesses) & Puzzle-Extraktion', () => {
+  const parsed = parsePgnSanMoves('[Event "Test"]\n[ECO "B01"]\n[White "Alice"]\n[Black "Bob"]\n[Result "0-1"]\n\n1. e4 d5 {kommentar} 2. exd5 (2. e5 c5) Qxd5 3. Nc3 Qa5 0-1');
+  assert.equal(parsed.headers.ECO, 'B01');
+  assert.deepEqual(parsed.moves.slice(0, 4), ['e4', 'd5', 'exd5', 'Qxd5']);
+
+  const games = [
+    {
+      id: 'p1',
+      source: 'play',
+      whiteLabel: 'Du',
+      blackLabel: 'Reckless Max',
+      whiteModel: null,
+      blackModel: 'pure',
+      result: '0-1',
+      reason: 'Schachmatt',
+      plyCount: 28,
+      eco: 'B01',
+      opening: 'Skandinavische Verteidigung',
+      counts: { blunder: 2, mistake: 1, miss: 0 },
+      moves: ['e4', 'd5', 'exd5', 'Qxd5', 'Qh5', 'Qxa2', 'Nf3', 'Qxb1+', 'Ke2', 'Qxc1+', 'Ke1', 'Qxf1#'],
+      mistakes: [
+        { ply: 12, fenBefore: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1', bestMove: 'd2d4', playedSan: 'h3', bestSan: 'd4', classification: 'blunder', cpLoss: 320 },
+        { ply: 12, fenBefore: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1', bestMove: 'd2d4', playedSan: 'h3', bestSan: 'd4', classification: 'blunder', cpLoss: 320 }
+      ]
+    },
+    {
+      id: 'p2',
+      source: 'play',
+      whiteLabel: 'Du',
+      blackLabel: 'Brillant',
+      whiteModel: null,
+      blackModel: 'brilliant',
+      result: '1-0',
+      plyCount: 70,
+      eco: 'C50',
+      opening: 'Italienische Partie',
+      counts: { blunder: 0, mistake: 0, miss: 0 },
+      moves: ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Bc5']
+    },
+    {
+      id: 'arena-skip',
+      source: 'arena',
+      whiteLabel: 'Pure',
+      blackLabel: 'Crazy',
+      whiteModel: 'pure',
+      blackModel: 'crazy',
+      result: '1-0',
+      plyCount: 20,
+      eco: 'D00',
+      moves: ['d4', 'd5']
+    }
+  ];
+
+  const report = analyzeGamesForWeaknesses(games, {
+    detectOpeningFn: (sanList) => (sanList[1] === 'd5' ? { eco: 'B01', name: 'Skandinavisch' } : { eco: 'C50', name: 'Italienisch' })
+  });
+  assert.equal(report.gamesAnalyzed, 2, 'Arena-Partie sollte ignoriert werden');
+  assert.equal(report.wins, 1);
+  assert.equal(report.losses, 1);
+  assert.equal(report.winRatePct, 50);
+  assert.ok(report.weakOpenings.includes('B01'));
+  assert.ok(report.bestOpenings.some((o) => o.eco === 'C50'));
+  assert.ok(report.weights.kingAttack >= 50);
+  for (const val of Object.values(report.weights)) {
+    assert.ok(val >= 0 && val <= 100);
+  }
+  assert.ok(report.tips.length >= 1);
+
+  const puzzles = extractWeaknessPuzzles(games);
+  assert.equal(puzzles.length, 1, 'Doppelte FEN sollte dedupliziert werden');
+  assert.equal(puzzles[0].pvUci[0], 'd2d4');
+  assert.equal(puzzles[0].source, 'weakness');
+});
+
+test('v9.0: Figuren-Vorgabe (buildHandicapFen + Rochade-Bereinigung) & Daily-Challenge-Determinismus', () => {
+  for (const id of Object.keys(HANDICAP_PRESETS)) {
+    for (const side of ['w', 'b']) {
+      const h = buildHandicapFen(id, side, () => 0.4);
+      const c = new Chess(h.fen);
+      assert.ok(c.moves().length > 0, `Ungültige Handicap-FEN für ${id}/${side}`);
+    }
+  }
+  const noRookBlack = buildHandicapFen('no_rook_a', 'b');
+  assert.ok(!noRookBlack.fen.split(' ')[2].includes('q'), 'q-Rochaderecht muss entfernt werden');
+  assert.ok(noRookBlack.fen.split(' ')[2].includes('k'), 'k-Rochaderecht bleibt erhalten');
+
+  const noRookWhite = buildHandicapFen('no_rook_a', 'w');
+  assert.ok(!noRookWhite.fen.split(' ')[2].includes('Q'), 'Q-Rochaderecht muss entfernt werden');
+  assert.ok(noRookWhite.fen.split(' ')[2].includes('K'), 'K-Rochaderecht bleibt erhalten');
+
+  const noFPawn = buildHandicapFen('no_f_pawn', 'b');
+  const chF = new Chess(noFPawn.fen);
+  assert.equal(chF.get('f7'), undefined);
+
+  const todayKey = getTodayDateKey(new Date('2026-12-30T12:00:00Z'));
+  assert.match(todayKey, /^\d{4}-\d{2}-\d{2}$/);
+  const idxA = getDailyChallengeIndex('2026-12-30', 20);
+  const idxB = getDailyChallengeIndex('2026-12-30', 20);
+  const idxOther = getDailyChallengeIndex('2026-12-31', 20);
+  assert.equal(idxA, idxB);
+  assert.ok(idxA >= 0 && idxA < 20);
+  assert.ok(idxOther >= 0 && idxOther < 20);
+  assert.notEqual(getDailyChallengeIndex('2026-01-01', 1000), getDailyChallengeIndex('2026-01-02', 1000));
+});
+
+test('v9.0: Multi-Engine-Turnier (enginePath + modelId) & HTTP /api/engines, /api/engines/rescan, /api/move (nemesis)', async () => {
+  const t = createTournament({
+    format: 'swiss',
+    rounds: 2,
+    participants: [
+      { id: 'eng::/bin/reckless::pure', label: 'Reckless (Max)', accent: '#ff7a18', enginePath: '/bin/reckless', modelId: 'pure' },
+      { id: 'eng::/bin/stockfish::pure', label: 'Stockfish (Max)', accent: '#4fc3f7', enginePath: '/bin/stockfish', modelId: 'pure' },
+      { id: 'eng::/bin/reckless::brilliant', label: 'Reckless (Brillant)', accent: '#1baca6', enginePath: '/bin/reckless', modelId: 'brilliant' },
+      { id: 'eng::/bin/stockfish::brilliant', label: 'Stockfish (Brillant)', accent: '#26c6da', enginePath: '/bin/stockfish', modelId: 'brilliant' }
+    ]
+  });
+  const standings = getTournamentStandings(t);
+  assert.equal(standings.length, 4);
+  const sf = standings.find((s) => s.id === 'eng::/bin/stockfish::pure');
+  assert.equal(sf.enginePath, '/bin/stockfish');
+  assert.equal(sf.modelId, 'pure');
+
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
+    assert.equal(health.version, '9.0.0');
+
+    const engRes = await fetch(`${baseUrl}/api/engines`);
+    assert.equal(engRes.status, 200);
+    const engData = await engRes.json();
+    assert.equal(engData.ok, true);
+    assert.ok(Array.isArray(engData.availableEngines));
+    assert.ok(Array.isArray(engData.catalog) && engData.catalog.length >= 2);
+
+    const rescanRes = await fetch(`${baseUrl}/api/engines/rescan`, { method: 'POST' });
+    assert.equal(rescanRes.status, 200);
+    const rescanData = await rescanRes.json();
+    assert.equal(rescanData.ok, true);
+    assert.ok(Array.isArray(rescanData.availableEngines));
+
+    for (const staticMod of ['/handicap.js', '/weakness.js']) {
+      const mRes = await fetch(`${baseUrl}${staticMod}`);
+      assert.equal(mRes.status, 200, `${staticMod} sollte ausgeliefert werden`);
+    }
+
+    const moveRes = await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen: FENS.greekGiftDeclined,
+        depth: 8,
+        multiPV: 6,
+        style: 'nemesis',
+        weaknessProfile: {
+          weights: { kingAttack: 95, forks: 40, pins: 30, endgame: 20, queenPress: 50, chaos: 60 },
+          weakOpenings: ['B01']
+        },
+        useOpeningBook: false
+      })
+    });
+    assert.equal(moveRes.status, 200);
+    const moveData = await moveRes.json();
+    assert.ok(moveData.result?.move);
+    assert.equal(moveData.result?.mode, 'nemesis');
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

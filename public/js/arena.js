@@ -68,6 +68,28 @@ function clearArenaTimer() {
 }
 
 export function resolveModelMeta(id) {
+  if (typeof id === 'string' && id.startsWith('eng::')) {
+    const rest = id.slice(5);
+    const sep = rest.lastIndexOf('::');
+    const enginePath = sep >= 0 ? rest.slice(0, sep) : rest;
+    const modelId = sep >= 0 ? (rest.slice(sep + 2) || 'pure') : 'pure';
+    const base = PLAY_MODE_META[modelId] || PLAY_MODE_META.pure;
+    const engEntry = (state.availableEngines || []).find((e) => e.path === enginePath);
+    const fallbackName = enginePath.split(/[\\/]/).pop() || 'Engine';
+    const engName = engEntry?.name || fallbackName;
+    const modeTag = base.id === 'pure' ? 'Max' : base.label;
+    return {
+      id,
+      isEngineEntrant: true,
+      enginePath,
+      modelId: base.id,
+      group: 'engine',
+      label: `${engName} (${modeTag})`,
+      limitLabel: base.limitLabel,
+      accent: /stockfish/i.test(engName) ? '#4fc3f7' : (/reckless/i.test(engName) ? '#ff7a18' : '#ffab00'),
+      description: `Lokale UCI-Engine ${engName} im Modus ${base.label}.`
+    };
+  }
   if (typeof id === 'string' && id.startsWith('custom:')) {
     const cid = id.slice(7);
     const prof = (state.customModels || []).find((m) => m.id === cid);
@@ -104,7 +126,34 @@ function getAllSelectableModels() {
     group: 'custom',
     isCustom: true
   }));
-  return [...builtIn, ...custom];
+  const engines = Array.isArray(state.availableEngines) && state.availableEngines.length >= 2
+    ? state.availableEngines.flatMap((eng) => {
+        const accent = /stockfish/i.test(eng.name) ? '#4fc3f7' : (/reckless/i.test(eng.name) ? '#ff7a18' : '#ffab00');
+        return [
+          {
+            id: `eng::${eng.path}::pure`,
+            label: `🤖 ${eng.name} (Max)`,
+            limitLabel: '0 cp · Engine',
+            accent,
+            group: 'engine',
+            enginePath: eng.path,
+            modelId: 'pure',
+            isEngineEntrant: true
+          },
+          {
+            id: `eng::${eng.path}::brilliant`,
+            label: `🤖 ${eng.name} (Brillant)`,
+            limitLabel: '≤ 35 cp · Engine',
+            accent,
+            group: 'engine',
+            enginePath: eng.path,
+            modelId: 'brilliant',
+            isEngineEntrant: true
+          }
+        ];
+      })
+    : [];
+  return [...engines, ...builtIn, ...custom];
 }
 
 export function populateArenaModelSelects() {
@@ -1163,8 +1212,10 @@ async function stepArenaMove(token) {
   const turn = state.chess.turn();
   const activeModel = turn === 'w' ? a.whiteModel : a.blackModel;
   const activeMeta = resolveModelMeta(activeModel);
-  const apiStyle = activeMeta.isCustom ? 'custom' : activeModel;
-  const activeEnginePath = turn === 'w' ? (a.whiteEngine || '') : (a.blackEngine || '');
+  const apiStyle = activeMeta.isCustom ? 'custom' : (activeMeta.isEngineEntrant ? (activeMeta.modelId || 'pure') : activeModel);
+  const activeEnginePath = activeMeta.isEngineEntrant
+    ? activeMeta.enginePath
+    : (turn === 'w' ? (a.whiteEngine || '') : (a.blackEngine || ''));
   const effContempt = Number(a.contemptLevel) || 0;
   const fen = state.chess.fen();
   const uciMoves = state.moves.slice(0, state.viewPly).map((m) => m.uci);
@@ -1185,6 +1236,7 @@ async function stepArenaMove(token) {
         style: apiStyle,
         pureMode: apiStyle === 'pure',
         ...(activeMeta.isCustom ? { customProfile: activeMeta.profile } : {}),
+        ...(apiStyle === 'nemesis' && state.weaknessProfile ? { weaknessProfile: state.weaknessProfile } : {}),
         ...(activeEnginePath ? { enginePath: activeEnginePath } : {}),
         avoidRepetition: Boolean(a.antiDraw),
         contemptLevel: effContempt,
@@ -1795,8 +1847,10 @@ async function stepSlotMove(slot, token) {
   const turn = slot.chess.turn();
   const activeModel = turn === 'w' ? slot.whiteModel : slot.blackModel;
   const activeMeta = resolveModelMeta(activeModel);
-  const apiStyle = activeMeta.isCustom ? 'custom' : activeModel;
-  const activeEnginePath = turn === 'w' ? (a.whiteEngine || '') : (a.blackEngine || '');
+  const apiStyle = activeMeta.isCustom ? 'custom' : (activeMeta.isEngineEntrant ? (activeMeta.modelId || 'pure') : activeModel);
+  const activeEnginePath = activeMeta.isEngineEntrant
+    ? activeMeta.enginePath
+    : (turn === 'w' ? (a.whiteEngine || '') : (a.blackEngine || ''));
   const effContempt = Number(a.contemptLevel) || 0;
   const fen = slot.chess.fen();
   const uciMoves = slot.moves.map((m) => m.uci);
@@ -1816,6 +1870,7 @@ async function stepSlotMove(slot, token) {
         style: apiStyle,
         pureMode: apiStyle === 'pure',
         ...(activeMeta.isCustom ? { customProfile: activeMeta.profile } : {}),
+        ...(apiStyle === 'nemesis' && state.weaknessProfile ? { weaknessProfile: state.weaknessProfile } : {}),
         ...(activeEnginePath ? { enginePath: activeEnginePath } : {}),
         avoidRepetition: Boolean(a.antiDraw),
         contemptLevel: effContempt,
@@ -2052,7 +2107,13 @@ async function startConfiguredTournament() {
   const cfg = getTournamentConfig();
   const participants = (cfg.participants || []).map((id) => {
     const m = resolveModelMeta(id);
-    return { id, label: m.label, accent: m.accent || '#81b64c' };
+    return {
+      id,
+      label: m.label,
+      accent: m.accent || '#81b64c',
+      enginePath: m.enginePath || null,
+      modelId: m.modelId || m.id
+    };
   });
   let tournament;
   try {
@@ -2135,11 +2196,24 @@ async function startConfiguredTournament() {
 function applyRosterPreset(preset) {
   const cfg = getTournamentConfig();
   const all = getAllSelectableModels();
-  if (preset === 'newv8') {
-    cfg.participants = ['pure', 'knightless', 'bishopless', 'speedless', 'centerless', 'queenless'].filter((id) => all.some((m) => m.id === id));
+  if (preset === 'engines') {
+    const engines = Array.isArray(state.availableEngines) ? state.availableEngines : [];
+    if (engines.length < 2) {
+      showToast('Mind. 2 lokale Engines nötig — lade z. B. Stockfish unter ⚙ Parameter → Engine-Manager herunter.');
+      return;
+    }
+    const ids = engines.map((e) => `eng::${e.path}::pure`);
+    if (engines.length === 2) {
+      ids.push(...engines.map((e) => `eng::${e.path}::brilliant`));
+    }
+    cfg.participants = ids;
+    cfg.parallelBoards = Math.min(Math.max(1, Math.floor(ids.length / 2)), getMaxParallelBoards());
+    showToast(`🤖 Engine-vs-Engine: ${ids.length} Teilnehmer gewählt`);
+  } else if (preset === 'newv8') {
+    cfg.participants = ['pure', 'nemesis', 'knightless', 'bishopless', 'speedless', 'centerless', 'queenless'].filter((id) => all.some((m) => m.id === id));
     cfg.parallelBoards = Math.min(3, getMaxParallelBoards());
   } else if (preset === 'allstars') {
-    cfg.participants = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'speedless', 'knightless', 'bishopless', 'centerless', 'aggressive', 'crazy', 'brilliant', 'endgameless'].filter((id) => all.some((m) => m.id === id));
+    cfg.participants = ['pure', 'nemesis', 'dirtyless', 'trickieless', 'gambitless', 'speedless', 'knightless', 'bishopless', 'centerless', 'aggressive', 'crazy', 'brilliant'].filter((id) => all.some((m) => m.id === id));
     cfg.parallelBoards = Math.min(6, getMaxParallelBoards());
   } else if (preset === 'top12') {
     cfg.participants = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive', 'crazy', 'brilliant', 'endgameless', 'fortressless', 'pawnless', 'tradeless'].filter((id) => all.some((m) => m.id === id));
@@ -2153,7 +2227,7 @@ function applyRosterPreset(preset) {
   } else if (preset === 'fun') {
     cfg.participants = all.filter((m) => m.group === 'fun' || m.id === 'dirtyless').map((m) => m.id);
   } else if (preset === 'all') {
-    cfg.participants = all.map((m) => m.id);
+    cfg.participants = all.filter((m) => !m.isEngineEntrant).map((m) => m.id);
   } else if (preset === 'clear') {
     cfg.participants = [];
   }

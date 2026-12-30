@@ -14,6 +14,8 @@ export const TRAINER_SOLVED_KEY = 'brilliant-chess-v7-trainer-solved';
 export const IMPORT_STORAGE_KEY = 'brilliant-chess-v3-import';
 export const CUSTOM_MODELS_KEY = 'brilliant-chess-v6-custom-models';
 export const ARENA_SETTINGS_KEY = 'brilliant-chess-v7-arena-settings';
+export const WEAKNESS_PROFILE_KEY = 'brilliant-chess-v9-weakness';
+export const DAILY_CHALLENGE_KEY = 'brilliant-chess-v9-daily';
 const MAX_CACHE_ENTRIES = 120;
 
 export const PLAY_MODE_META = {
@@ -200,6 +202,14 @@ export const PLAY_MODE_META = {
     accent: '#f7c631',
     limitLabel: '≤ 40 cp',
     description: 'Erzwingende Schachs, Schlagzüge, Opfer & scharfe Drohungen, gegen die man schnell danebengreift (≤ 40 cp).'
+  },
+  nemesis: {
+    id: 'nemesis',
+    group: 'reckless',
+    label: 'Nemesis',
+    accent: '#ff1744',
+    limitLabel: '≤ 35 cp · Anti-Du',
+    description: 'Analysiert dein persönliches Schwachstellen-Profil und steuert gezielt deine schwächsten Eröffnungen, Phasen & Taktik-Lücken an (≤ 35 cp).'
   },
   gm: {
     id: 'gm',
@@ -473,6 +483,19 @@ export const state = {
   trainerSolvedIds: loadJsonStorage(TRAINER_SOLVED_KEY, []),
   trainerIdx: 0,
   trainerStreak: Number(loadJsonStorage(TRAINER_STREAK_KEY, 0)) || 0,
+  trainerIsDaily: false,
+  dailyChallenge: loadJsonStorage(DAILY_CHALLENGE_KEY, { lastSolvedDate: null, streak: 0, solvedDates: [] }),
+  // Schwachstellen-Scanner & Live-Modi (v9.0)
+  weaknessProfile: loadJsonStorage(WEAKNESS_PROFILE_KEY, null),
+  lastImportedGames: [],
+  lastImportedUsername: '',
+  blindfold: false,
+  blindfoldPeeking: false,
+  handAndBrain: false,
+  brainPiece: null,
+  brainLoading: false,
+  brainFen: null,
+  handicap: 'none',
   trainerStep: 0,
   trainerSolved: false,
   trainerHintLevel: 0,
@@ -885,6 +908,32 @@ export const el = {
   shortcutsModal: document.getElementById('shortcuts-modal'),
   btnCloseShortcuts: document.getElementById('btn-close-shortcuts'),
   btnOpenLichess: document.getElementById('btn-open-lichess'),
+  // v9.0 Refs
+  btnOpenWeakness: document.getElementById('btn-open-weakness'),
+  btnBlindfold: document.getElementById('btn-blindfold'),
+  btnBlindfoldPeek: document.getElementById('btn-blindfold-peek'),
+  btnHandBrain: document.getElementById('btn-hand-brain'),
+  selectHandicap: document.getElementById('select-handicap'),
+  brainBanner: document.getElementById('brain-banner'),
+  brainPieceText: document.getElementById('brain-piece-text'),
+  btnScanImportedWeakness: document.getElementById('btn-scan-imported-weakness'),
+  btnDailyChallenge: document.getElementById('btn-daily-challenge'),
+  dailyChallengeStatus: document.getElementById('daily-challenge-status'),
+  engineManagerList: document.getElementById('engine-manager-list'),
+  btnRescanEngines: document.getElementById('btn-rescan-engines'),
+  engineDownloadList: document.getElementById('engine-download-list'),
+  weaknessModal: document.getElementById('weakness-modal'),
+  btnCloseWeakness: document.getElementById('btn-close-weakness'),
+  weaknessUsername: document.getElementById('weakness-username'),
+  btnScanArchiveWeakness: document.getElementById('btn-scan-archive-weakness'),
+  btnScanOnlineWeakness: document.getElementById('btn-scan-online-weakness'),
+  btnResetWeakness: document.getElementById('btn-reset-weakness'),
+  weaknessSummary: document.getElementById('weakness-summary'),
+  weaknessBars: document.getElementById('weakness-bars'),
+  weaknessOpenings: document.getElementById('weakness-openings'),
+  weaknessTips: document.getElementById('weakness-tips'),
+  btnPlayNemesis: document.getElementById('btn-play-nemesis'),
+  btnExportWeaknessPuzzles: document.getElementById('btn-export-weakness-puzzles'),
   toast: document.getElementById('toast')
 };
 
@@ -965,6 +1014,7 @@ export function getSearchSettings() {
   }
   const probeEnabled = Boolean(el.settingSacrificeProbe?.checked ?? true);
   const customProfile = state.style === 'custom' ? getActiveCustomProfile() : null;
+  const weaknessProfile = state.style === 'nemesis' && state.weaknessProfile ? state.weaknessProfile : null;
   return {
     depth: parseInt(el.settingDepth.value, 10) || 20,
     multiPV: parseInt(el.settingMultiPV.value, 10) || 6,
@@ -981,12 +1031,18 @@ export function getSearchSettings() {
     pureMode: false,
     style: state.style,
     ...(customProfile ? { customProfile } : {}),
+    ...(weaknessProfile ? { weaknessProfile } : {}),
     elo: state.elo
   };
 }
 
 export function makeAnalysisCacheKey(fen, s) {
-  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}|${s.architectMode ? 1 : 0}|${s.sacrificeProbe ? 1 : 0}|${s.style || 'brilliant'}|${s.pureMode ? 1 : 0}`;
+  let wpHash = '';
+  if (s.style === 'nemesis' && s.weaknessProfile?.weights) {
+    const w = s.weaknessProfile.weights;
+    wpHash = `|wp:${w.kingAttack ?? 0},${w.forks ?? 0},${w.pins ?? 0},${w.endgame ?? 0},${w.queenPress ?? 0},${w.chaos ?? 0}`;
+  }
+  return `${fen}|${s.multiPV}|${s.brilliantToleranceCp}|${s.brilliantHunt ? 1 : 0}|${s.deepVerify ? 1 : 0}|${s.architectMode ? 1 : 0}|${s.sacrificeProbe ? 1 : 0}|${s.style || 'brilliant'}|${s.pureMode ? 1 : 0}${wpHash}`;
 }
 
 export function getCachedAnalysis(key, minDepth = 0) {
