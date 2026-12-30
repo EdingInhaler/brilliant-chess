@@ -3882,7 +3882,7 @@ test('HTTP-Server v7.0: GET /api/health, POST /api/benchmark & paralleler 6-Slot
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '10.0.0');
+    assert.equal(health.version, '10.0.1');
     assert.ok(health.maxParallelBoards >= 4 && health.maxParallelBoards <= 6);
 
     const benchRes = await fetch(`${baseUrl}/api/benchmark`, {
@@ -4070,7 +4070,7 @@ test('HTTP-Server v8.0: /api/health (8.0.0), /api/status (25 playModes) & POST /
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
-    assert.equal(health.version, '10.0.0');
+    assert.equal(health.version, '10.0.1');
 
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.equal(status.playModes.length, 38);
@@ -4298,7 +4298,7 @@ test('v9.0: Multi-Engine-Turnier (enginePath + modelId) & HTTP /api/engines, /ap
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
-    assert.equal(health.version, '10.0.0');
+    assert.equal(health.version, '10.0.1');
 
     const engRes = await fetch(`${baseUrl}/api/engines`);
     assert.equal(engRes.status, 200);
@@ -4602,7 +4602,7 @@ test('v10.0: HTTP /api/health (10.0.0), /api/status (38), /api/engines (18), ins
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
-    assert.equal(health.version, '10.0.0');
+    assert.equal(health.version, '10.0.1');
 
     const statusBefore = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.equal(statusBefore.playModes.length, 38);

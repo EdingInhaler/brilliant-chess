@@ -1254,6 +1254,10 @@ async function stepArenaMove(token) {
       return;
     }
     state.analysis = data.result;
+    if (data.result.nativeFallbackWarning && a.warnedNativeFallback !== data.result.nativeFallbackWarning) {
+      a.warnedNativeFallback = data.result.nativeFallbackWarning;
+      showToast(`⚠ ${data.result.nativeFallbackWarning}`);
+    }
     if (!data.result.isBook) {
       state.displayedEval = {
         scoreType: data.result.scoreType,

@@ -1556,7 +1556,7 @@ export function createAppServer(options = {}) {
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, {
         ok: true,
-        version: '10.0.0',
+        version: '10.0.1',
         ready: engine.ready,
         engineName: engine.engineName,
         maxParallelBoards
@@ -1932,7 +1932,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v10.0 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v10.0.1 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

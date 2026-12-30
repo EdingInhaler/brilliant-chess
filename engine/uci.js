@@ -34,6 +34,7 @@ function createUciProcess(enginePath, engineArgs = []) {
   const MAX_STDERR_LINES = 30;
   let closed = false;
   let exitInfo = null;
+  let lastSpawnError = null;
   let activeWait = null;
   const pendingLines = [];
 
@@ -110,6 +111,7 @@ function createUciProcess(enginePath, engineArgs = []) {
     closed = true;
     const tail = getStderrTail();
     const message = tail ? `${err.message} (stderr: ${tail})` : err.message;
+    lastSpawnError = message;
     rejectActive(new Error(`UCI-Engine-Fehler: ${message}`));
   });
 
@@ -136,7 +138,9 @@ function createUciProcess(enginePath, engineArgs = []) {
   const waitFor = (predicate, { collect = () => {}, timeoutMs = 30000, onTimeout = null } = {}) => {
     if (closed) {
       const tail = getStderrTail();
-      const suffix = exitInfo ? ` (code=${exitInfo.code ?? 'null'}, signal=${exitInfo.signal ?? 'null'})` : '';
+      const suffix = exitInfo
+        ? ` (code=${exitInfo.code ?? 'null'}, signal=${exitInfo.signal ?? 'null'})`
+        : (lastSpawnError ? ` (${lastSpawnError})` : '');
       return Promise.reject(
         new Error(`UCI-Engine ist nicht aktiv${suffix}${tail ? ` – stderr: ${tail}` : ''}`)
       );

@@ -20,5 +20,8 @@ echo Pruefe Abhaengigkeiten...
 call npm install
 
 echo.
-echo Update abgeschlossen! Starte Brilliant Chess danach mit start.bat.
+echo Aktueller Stand:
+git log -1 --oneline
+echo.
+echo Update abgeschlossen! Starte Brilliant Chess danach mit start.bat (alter Server wird automatisch beendet).
 pause
