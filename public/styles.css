@@ -3449,4 +3449,30 @@ input[type='range'] { width: 100%; accent-color: var(--accent-green); cursor: po
   color: var(--text-secondary);
 }
 
+/* v8.0: Grandmaster & New Models Edition */
+.version-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(27, 172, 166, 0.16);
+  border: 1px solid rgba(27, 172, 166, 0.45);
+  color: #5eead4;
+  letter-spacing: 0.02em;
+}
+
+.arena-quick-matchups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.arena-qm-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  padding: 3px 6px;
+}
+
+
 

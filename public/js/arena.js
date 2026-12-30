@@ -2135,7 +2135,13 @@ async function startConfiguredTournament() {
 function applyRosterPreset(preset) {
   const cfg = getTournamentConfig();
   const all = getAllSelectableModels();
-  if (preset === 'top12') {
+  if (preset === 'newv8') {
+    cfg.participants = ['pure', 'knightless', 'bishopless', 'speedless', 'centerless', 'queenless'].filter((id) => all.some((m) => m.id === id));
+    cfg.parallelBoards = Math.min(3, getMaxParallelBoards());
+  } else if (preset === 'allstars') {
+    cfg.participants = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'speedless', 'knightless', 'bishopless', 'centerless', 'aggressive', 'crazy', 'brilliant', 'endgameless'].filter((id) => all.some((m) => m.id === id));
+    cfg.parallelBoards = Math.min(6, getMaxParallelBoards());
+  } else if (preset === 'top12') {
     cfg.participants = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive', 'crazy', 'brilliant', 'endgameless', 'fortressless', 'pawnless', 'tradeless'].filter((id) => all.some((m) => m.id === id));
     cfg.parallelBoards = Math.min(6, getMaxParallelBoards());
   } else if (preset === 'top8') {
@@ -2355,6 +2361,21 @@ export function initArena(callbacks) {
 
   document.querySelectorAll('.tourn-preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => applyRosterPreset(btn.dataset.preset));
+  });
+
+  document.querySelectorAll('.arena-qm-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const w = btn.dataset.qmW;
+      const b = btn.dataset.qmB;
+      if (!w || !b || state.arena.running) return;
+      state.arena.whiteModel = w;
+      state.arena.blackModel = b;
+      state.arena.baseWhiteModel = w;
+      state.arena.baseBlackModel = b;
+      persistArenaSettings();
+      renderArenaPanel();
+      showToast(`Duell geladen: ${resolveModelMeta(w).label} vs. ${resolveModelMeta(b).label}`);
+    });
   });
 
   el.btnTournLaunch?.addEventListener('click', () => {

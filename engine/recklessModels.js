@@ -1378,4 +1378,385 @@ export function evaluateDirtylessCandidate(fen, cand, best) {
   return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
 }
 
+// ---------- v8.0: 5 Neue Spezial-Modelle ----------
+
+const CORE_CENTER = new Set(['d4', 'e4', 'd5', 'e5']);
+const EXT_CENTER = new Set(['c3', 'd3', 'e3', 'f3', 'c4', 'f4', 'c5', 'f5', 'c6', 'd6', 'e6', 'f6']);
+
+function countPiecesOfType(chess, color, type) {
+  let n = 0;
+  for (const row of chess.board()) {
+    for (const sq of row) {
+      if (sq && sq.color === color && sq.type === type) n += 1;
+    }
+  }
+  return n;
+}
+
+function isOutpostSquare(chess, sq, color) {
+  const file = sq.charCodeAt(0) - 97;
+  const rank = parseInt(sq[1], 10);
+  const deepEnough = color === 'w' ? rank >= 4 && rank <= 6 : rank <= 5 && rank >= 3;
+  if (!deepEnough) return false;
+  const oppColor = color === 'w' ? 'b' : 'w';
+  for (const row of chess.board()) {
+    for (const p of row) {
+      if (!p || p.type !== 'p' || p.color !== oppColor) continue;
+      const pf = p.square.charCodeAt(0) - 97;
+      const pr = parseInt(p.square[1], 10);
+      if (Math.abs(pf - file) !== 1) continue;
+      if (color === 'w' ? pr > rank : pr < rank) return false;
+    }
+  }
+  return true;
+}
+
+function countCenterControl(chess, color) {
+  if (typeof chess.attackers !== 'function') return 0;
+  let score = 0;
+  for (const sq of CORE_CENTER) {
+    const attackers = chess.attackers(sq, color).length;
+    const occ = chess.get(sq);
+    score += attackers * 2;
+    if (occ && occ.color === color) score += occ.type === 'p' ? 4 : 2;
+  }
+  for (const sq of EXT_CENTER) {
+    score += chess.attackers(sq, color).length * 0.5;
+  }
+  return score;
+}
+
+function countMinorDeveloped(chess, color) {
+  const homeRank = color === 'w' ? '1' : '8';
+  let dev = 0;
+  for (const f of ['b', 'c', 'f', 'g']) {
+    const p = chess.get(`${f}${homeRank}`);
+    if (!p || p.color !== color || (p.type !== 'n' && p.type !== 'b')) dev += 1;
+  }
+  return dev;
+}
+
+function hasPawnOnNeighborFiles(chess, sq, color) {
+  const f = sq.charCodeAt(0) - 97;
+  const r = parseInt(sq[1], 10);
+  const supportRank = color === 'w' ? r - 1 : r + 1;
+  if (supportRank < 1 || supportRank > 8) return false;
+  for (const df of [-1, 1]) {
+    const nf = f + df;
+    if (nf < 0 || nf > 7) continue;
+    const p = chess.get(`${String.fromCharCode(97 + nf)}${supportRank}`);
+    if (p && p.color === color && p.type === 'p') return true;
+  }
+  return false;
+}
+
+/**
+ * Knightless (v8.0): Springer-Künstler — liebt Vorposten, Springer-Akrobatik, Gabeln & das Springerpaar.
+ */
+export function evaluateKnightlessCandidate(fen, cand, best) {
+  const evalLossCp = getEvalLossCp(best, cand);
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+  const spec = parseUciMove(pv[0]);
+  if (!spec) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  let chessBefore;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessBefore = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(spec);
+  } catch {
+    return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+  }
+  if (!moveObj) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  const myColor = moveObj.color;
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  let rawScore = 0;
+  const reasons = [];
+
+  const knightsBefore = countPiecesOfType(chessBefore, myColor, 'n');
+  const knightsAfter = countPiecesOfType(chessAfter, myColor, 'n');
+  if (moveObj.piece === 'n') {
+    rawScore += 22;
+    reasons.push('Springer-Kunst');
+    if (isOutpostSquare(chessAfter, moveObj.to, myColor)) {
+      rawScore += 24;
+      reasons.push('Springer-Vorposten!');
+    } else if (CORE_CENTER.has(moveObj.to)) {
+      rawScore += 14;
+      reasons.push('Springer ins Zentrum');
+    }
+    const targets = countAttackedEnemyPieces(chessAfter, myColor);
+    if (targets.total >= 2 || (chessAfter.isCheck() && targets.total >= 1)) {
+      rawScore += 20;
+      reasons.push('Springer-Gabeldruck');
+    }
+  }
+  if (moveObj.captured === 'b' && moveObj.piece !== 'b') {
+    rawScore += 16;
+    reasons.push('Läufer gegen Springer');
+  }
+  if (moveObj.promotion === 'n') {
+    rawScore += 32;
+    reasons.push('Springer-Umwandlung!');
+  }
+  if (knightsBefore >= 2 && knightsAfter < knightsBefore && moveObj.captured !== 'b') {
+    rawScore -= 20;
+  }
+  if (moveObj.piece === 'p' && hasPawnOnNeighborFiles(chessAfter, moveObj.to, myColor)) {
+    rawScore += 6;
+    reasons.push('Geschlossene Struktur');
+  }
+  const oppKnightsAfter = countPiecesOfType(chessAfter, oppColor, 'n');
+  if (knightsAfter > oppKnightsAfter) rawScore += 6;
+
+  const netScore = Math.round((rawScore - evalLossCp * 0.7) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Bishopless (v8.0): Läuferpaar-Meister — bewahrt das Läuferpaar, öffnet Diagonalen & liebt Fianchetto.
+ */
+export function evaluateBishoplessCandidate(fen, cand, best) {
+  const evalLossCp = getEvalLossCp(best, cand);
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+  const spec = parseUciMove(pv[0]);
+  if (!spec) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  let chessBefore;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessBefore = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(spec);
+  } catch {
+    return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+  }
+  if (!moveObj) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  const myColor = moveObj.color;
+  let rawScore = 0;
+  const reasons = [];
+
+  const bishopsBefore = countPiecesOfType(chessBefore, myColor, 'b');
+  const bishopsAfter = countPiecesOfType(chessAfter, myColor, 'b');
+  const oppBishopsBefore = countPiecesOfType(chessBefore, myColor === 'w' ? 'b' : 'w', 'b');
+  const oppBishopsAfter = countPiecesOfType(chessAfter, myColor === 'w' ? 'b' : 'w', 'b');
+
+  if (moveObj.piece === 'b') {
+    rawScore += 18;
+    reasons.push('Läufer-Aktivität');
+    if (['b2', 'g2', 'b7', 'g7'].includes(moveObj.to)) {
+      rawScore += 18;
+      reasons.push('Fianchetto-Diagonale');
+    } else if (CORE_CENTER.has(moveObj.to) || EXT_CENTER.has(moveObj.to)) {
+      rawScore += 10;
+      reasons.push('Lange Diagonale');
+    }
+  }
+  if (moveObj.captured === 'n' && bishopsAfter >= 2) {
+    rawScore += 14;
+    reasons.push('Läuferpaar gesichert');
+  }
+  if (oppBishopsBefore >= 2 && oppBishopsAfter < 2) {
+    rawScore += 18;
+    reasons.push('Gegner-Läuferpaar zerstört');
+  }
+  if (bishopsBefore >= 2 && bishopsAfter < 2) {
+    rawScore -= 24;
+  }
+  if (moveObj.piece === 'p' && moveObj.captured) {
+    rawScore += 12;
+    reasons.push('Linien & Diagonalen öffnen');
+  }
+  if (moveObj.promotion === 'b') {
+    rawScore += 20;
+    reasons.push('Läufer-Unterverwandlung');
+  }
+  if (bishopsAfter >= 2) {
+    rawScore += 8;
+  }
+
+  const netScore = Math.round((rawScore - evalLossCp * 0.75) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Speedless (v8.0): Blitz-Mattjäger — maximiert Tempo, Entwicklung, schnelle Rochade & Matt-Geschwindigkeit.
+ */
+export function evaluateSpeedlessCandidate(fen, cand, best) {
+  const evalLossCp = getEvalLossCp(best, cand);
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+  const spec = parseUciMove(pv[0]);
+  if (!spec) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  let chessBefore;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessBefore = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(spec);
+  } catch {
+    return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+  }
+  if (!moveObj) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  const myColor = moveObj.color;
+  let rawScore = 0;
+  const reasons = [];
+
+  if (cand?.scoreType === 'mate' && cand.mateIn > 0) {
+    rawScore += Math.max(20, 120 - cand.mateIn * 12);
+    reasons.push(`Schnellmatt M${cand.mateIn}!`);
+  }
+  if (chessAfter.isCheck()) {
+    rawScore += 22;
+    reasons.push('Forcierendes Schach');
+  }
+  if (moveObj.flags && (moveObj.flags.includes('k') || moveObj.flags.includes('q'))) {
+    rawScore += 24;
+    reasons.push('Blitz-Rochade!');
+  }
+  const devGain = countMinorDeveloped(chessAfter, myColor) - countMinorDeveloped(chessBefore, myColor);
+  if (devGain > 0) {
+    rawScore += 20 * devGain;
+    reasons.push('Entwicklungs-Tempo');
+  }
+  if (moveObj.captured) {
+    rawScore += 12;
+    reasons.push('Tempo-Schlag');
+  }
+  if (moveObj.piece === 'r' && ['d', 'e', 'f'].includes(moveObj.to[0])) {
+    rawScore += 10;
+    reasons.push('Turm auf offener Linie');
+  }
+  // Kurze, präzise Schlagkraft & Königsdruck
+  const oppKingSq = findKingSquareOnBoard(chessAfter, myColor === 'w' ? 'b' : 'w');
+  if (oppKingSq && kingZonePressure(chessAfter, myColor, oppKingSq) > kingZonePressure(chessBefore, myColor, oppKingSq)) {
+    rawScore += 14;
+    reasons.push('Sofortiger Königssturm');
+  }
+
+  const netScore = Math.round((rawScore - evalLossCp * 0.75) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Centerless (v8.0): Zentrums-Diktator — beherrscht d4/e4/d5/e5, Bauernketten & zentrale Harmonie.
+ */
+export function evaluateCenterlessCandidate(fen, cand, best) {
+  const evalLossCp = getEvalLossCp(best, cand);
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+  const spec = parseUciMove(pv[0]);
+  if (!spec) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  let chessBefore;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessBefore = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(spec);
+  } catch {
+    return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+  }
+  if (!moveObj) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  const myColor = moveObj.color;
+  let rawScore = 0;
+  const reasons = [];
+
+  const ctrlGain = countCenterControl(chessAfter, myColor) - countCenterControl(chessBefore, myColor);
+  if (ctrlGain > 0) {
+    rawScore += Math.min(36, ctrlGain * 6);
+    reasons.push('Zentrums-Kontrolle');
+  }
+  if (CORE_CENTER.has(moveObj.to)) {
+    rawScore += moveObj.piece === 'p' ? 24 : 18;
+    reasons.push(moveObj.piece === 'p' ? 'Zentrumsbauer!' : 'Zentrale Besetzung');
+  } else if (EXT_CENTER.has(moveObj.to)) {
+    rawScore += 8;
+    reasons.push('Erweitertes Zentrum');
+  }
+  if (moveObj.piece === 'p' && hasPawnOnNeighborFiles(chessAfter, moveObj.to, myColor)) {
+    rawScore += 14;
+    reasons.push('Stabile Bauernkette');
+  }
+  if (moveObj.piece === 'r' && ['d', 'e'].includes(moveObj.to[0])) {
+    rawScore += 12;
+    reasons.push('Zentraler Turm');
+  }
+  const doubledGain = countDoubledPawns(chessAfter, myColor) - countDoubledPawns(chessBefore, myColor);
+  if (doubledGain > 0) rawScore -= 12 * doubledGain;
+
+  const netScore = Math.round((rawScore - evalLossCp * 0.8) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
+}
+
+/**
+ * Queenless (v8.0): Damen-Jäger — aktiviert die Dame früh, jagt die gegnerische Dame & dominiert im Zentrum.
+ */
+export function evaluateQueenlessCandidate(fen, cand, best) {
+  const evalLossCp = getEvalLossCp(best, cand);
+  const pv = Array.isArray(cand?.pv) && cand.pv.length > 0 ? cand.pv : (cand?.move ? [cand.move] : []);
+  const spec = parseUciMove(pv[0]);
+  if (!spec) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  let chessBefore;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessBefore = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(spec);
+  } catch {
+    return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+  }
+  if (!moveObj) return { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+
+  const myColor = moveObj.color;
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  let rawScore = 0;
+  const reasons = [];
+
+  if (moveObj.piece === 'q') {
+    rawScore += 28;
+    reasons.push('Damen-Action!');
+    if (CORE_CENTER.has(moveObj.to) || EXT_CENTER.has(moveObj.to)) {
+      rawScore += 14;
+      reasons.push('Zentrale Dame');
+    }
+    if (chessAfter.isCheck()) {
+      rawScore += 18;
+      reasons.push('Damen-Schach!');
+    }
+    if (moveObj.captured) {
+      rawScore += 14;
+      reasons.push('Damen-Beute');
+    }
+  }
+  const oppQueens = findPieceSquares(chessAfter, oppColor, 'q');
+  if (oppQueens.length > 0 && typeof chessAfter.attackers === 'function') {
+    if (oppQueens.some((qSq) => chessAfter.attackers(qSq, myColor).includes(moveObj.to))) {
+      rawScore += 24;
+      reasons.push('Damen-Jagd!');
+    }
+  }
+  if (isQueenTradeMove(fen, pv)) {
+    rawScore -= 30;
+  }
+  if (moveObj.promotion === 'q') {
+    rawScore += 20;
+    reasons.push('Neue Dame!');
+  }
+
+  const netScore = Math.round((rawScore - evalLossCp * 0.6) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons };
+}
+
+
 

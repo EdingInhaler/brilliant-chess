@@ -1,6 +1,6 @@
-# Brilliant Chess v7.0
+# Brilliant Chess v8.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**) — jetzt als **Ultimate Studio Edition** mit **Command Palette (`Strg+K`)**, **6-Board-Turnieren (bis zu 12 Modelle gleichzeitig auf 8+ Kernen)**, **Turnier-Kreuztabelle, Podium & Highlights**, **Turnier-PGN-Export**, **Archiv 2.0 (Turnier-Historie, Head-to-Head, Ø Genauigkeit & JSON-Backup/Import)**, **Auto-Replay**, **Engine-Benchmark (`GET /api/health`, `POST /api/benchmark`)**, **Custom-Modell-Vorlagen & Bearbeiten** sowie **Tastenkürzel-Hilfe (`?`)**.
+Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**) — jetzt als **Grandmaster & New Models Edition** mit **25 eingebauten KI-Modellen** (5 brandneue Spezial-Modelle: **`Knightless`**, **`Bishopless`**, **`Speedless`**, **`Centerless`**, **`Queenless`**), **Quick-Matchup-Chips in der Arena**, **neuem Klassiker-Startpaket**, **+8 Eröffnungs-/Gambit-Linien**, **20 verifizierten Brillant-Puzzles (inkl. Légals Matt)**, **↗ Lichess-Analyse-Link**, **Command Palette (`Strg+K`)**, **6-Board-Turnieren**, **Kreuztabelle, Podium & Highlights**, **Archiv 2.0** und **Engine-Benchmark**.
 
 ## Installation & Updates über GitHub
 
@@ -17,9 +17,22 @@ Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) dire
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
 
+## Features in v8.0 (Grandmaster & New Models Edition)
+
+- **5 brandneue KI-Modelle (`20 → 25`, `engine/recklessModels.js`, `engine/modes.js`, `engine/book.js`):**
+  - **`Knightless` (`≤ 30 cp`):** Springer-Künstler — liebt Vorposten im Zentrum, Springer-Gabeln, geschlossene Strukturen & das Springerpaar.
+  - **`Bishopless` (`≤ 25 cp`):** Läuferpaar-Meister — bewahrt das Läuferpaar, öffnet Diagonalen & baut Fianchetto-Batterien.
+  - **`Speedless` (`≤ 25 cp`):** Blitz-Mattjäger — maximiert Tempo, Entwicklung, schnelle Rochade & forcierende Schachs.
+  - **`Centerless` (`≤ 20 cp`):** Zentrums-Diktator — dominiert `d4/e4/d5/e5`, stabile Bauernketten & zentrale Harmonie.
+  - **`Queenless` (`≤ 50 cp`):** Damen-Jäger — aktiviert die Dame früh, jagt die gegnerische Dame & dominiert im Zentrum.
+- **Arena-Komfort (`public/js/arena.js`, `arenaPresets.js`):** Neue **Quick-Matchup-Chips** (*🐴 vs 💎*, *🚀 vs 🏰*, *☠️ vs 🎭*, *👸 vs 🎯*), neues Startpaket **`🏆 Klassiker & GM-Schlachten (v8.0)`** (6 Stellungen) sowie die Turnier-Presets **`✨ Neu v8.0`**, **`⭐ All-Stars (12)`** und **`Alle 25`**.
+- **Mehr Theorie & Taktik (`openings.js`, `puzzles.js`):** +8 neue Eröffnungs-/Gambit-Linien (*Göring-Gambit*, *Blackmar-Diemer-Gambit*, *Evans abgelehnt*, *Sizilianisch Löwenthal*, *Max-Lange-Angriff*, *Holländisch Leningrad*, *Königsindisch Sämisch*, *Englisch Igel-System*) sowie 4 neue `chess.js`-verifizierte **Brillant-Puzzles (`16 → 20`)** inkl. *Légals Matt*.
+- **Studio-Extras:** **`↗ Lichess`**-Button zum direkten Öffnen der aktuellen FEN in der Lichess-Analyse, dezentes **`v8.0`**-Versionsbadge in der Topbar und aktualisierte `GET /api/health`-Version (`8.0.0`).
+- **v7.0.1 Bugfixes inklusive:** Benchmark unterbricht laufende `go infinite`-Streams & umgeht Cache (`preempt: true`, `noCache: true`), späte `!!`-Züge paralleler Turnier-Bretter bleiben erhalten (`finishedSlotGames`), korrekte Farbzuschreibung bei Schwarz am Zug (`liveEval.js`), `▶ Weiter` / `Partie auswerten` in der Arena, sauberer Command-Palette-Moduswechsel & Auto-Replay-Stopp bei jeder Navigation.
+
 ## Features in v7.0 (Ultimate Studio Edition)
 
-- **Command Palette (`Strg+K` / `⌘K`, `public/js/commandPalette.js`):** Blitzschnelle Fuzzy-Suche über alle 20 eingebauten Modelle, eigene Custom-Modelle, Modi & Schnellaktionen per Tastatur (`↑/↓`, `Enter`, `Esc`).
+- **Command Palette (`Strg+K` / `⌘K`, `public/js/commandPalette.js`):** Blitzschnelle Fuzzy-Suche über alle 25 eingebauten Modelle, eigene Custom-Modelle, Modi & Schnellaktionen per Tastatur (`↑/↓`, `Enter`, `Esc`).
 - **Tastenkürzel-Hilfe (`?`, `#shortcuts-modal`):** Kompakte Übersicht aller Shortcuts inkl. `T` für den Turnier-Manager in der Arena.
 - **6-Board-Turniere & Turbo-Tempo (`server.js`, `public/js/arena.js`):** Auf 8+-Kern-CPUs bis zu **6 Bretter / 12 Modelle gleichzeitig** (`Top 12`-Preset, `maxParallelBoards` in `/api/status`), inkl. **Turbo (`40 ms`)** & `120 ms` Zugpause und persistenter Arena-/Turnier-Einstellungen (`localStorage`).
 - **Turnier-Analytics (`engine/tournament.js`, `public/js/pgnExport.js`):** **Podium (`🥇🥈🥉`)**, **Highlights** (Entscheidungsquote, `!!`-König, schnellster Sieg, längste Schlacht), interaktive **Kreuztabelle**, **klickbare abgeschlossene Paarungen** (öffnen direkt aus dem Archiv), **Turnier-PGN-Export** (`buildTournamentPgn`) und **`🔄 Erneut starten`**.

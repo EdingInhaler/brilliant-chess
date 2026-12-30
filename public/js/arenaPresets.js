@@ -75,6 +75,18 @@ export const ARENA_START_PACKS = [
       { name: 'Freibauern-Rennen', fen: '8/1p3k2/p7/P7/6P1/5K2/7P/8 w - - 0 1' }
     ]
   },
+  {
+    id: 'classics_v8',
+    label: '🏆 Klassiker & GM-Schlachten (v8.0)',
+    positions: [
+      { name: 'Sizilianisch Rossolimo (Läufer-Schlacht)', fen: fenFromMoves(['e4', 'c5', 'Nf3', 'Nc6', 'Bb5', 'g6', 'O-O', 'Bg7', 'Re1', 'e5', 'b4']) },
+      { name: 'Max-Lange-Angriff (Sturm)', fen: fenFromMoves(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6', 'd4', 'exd4', 'O-O', 'Bc5', 'e5', 'd5']) },
+      { name: 'Königsindisch Sämisch (Zentrum)', fen: fenFromMoves(['d4', 'Nf6', 'c4', 'g6', 'Nc3', 'Bg7', 'e4', 'd6', 'f3', 'O-O', 'Be3', 'e5', 'd5']) },
+      { name: 'Holländisch Leningrad (Asymmetrie)', fen: fenFromMoves(['d4', 'f5', 'g3', 'Nf6', 'Bg2', 'g6', 'Nf3', 'Bg7', 'O-O', 'O-O', 'c4', 'd6']) },
+      { name: 'Englisch Igel-System (Spannung)', fen: fenFromMoves(['c4', 'c5', 'Nf3', 'Nf6', 'g3', 'b6', 'Bg2', 'Bb7', 'O-O', 'e6', 'Nc3', 'Be7', 'd4', 'cxd4', 'Qxd4']) },
+      { name: 'Blackmar-Diemer-Gambit (Blitz)', fen: fenFromMoves(['d4', 'd5', 'e4', 'dxe4', 'Nc3', 'Nf6', 'f3', 'exf3', 'Nxf3']) }
+    ]
+  },
   { id: 'chess960', label: 'Chess960 (Zufall)', positions: [] }
 ];
 

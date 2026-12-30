@@ -146,7 +146,15 @@ export const SHARP_BOOK_LINES = [
   { eco: 'C42', name: 'Stafford-Gambit (Giftfalle)', moves: 'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6', sharp: true, dirty: true, weight: 13 },
   { eco: 'C57', name: 'Traxler-Gegenangriff (Giftfalle)', moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 Bc5 Nxf7 Bxf2+', sharp: true, dirty: true, weight: 13 },
   { eco: 'D08', name: 'Albin-Gegengambit (Lasker-Falle)', moves: 'd4 d5 c4 e5 dxe5 d4 Nf3 Nc6', sharp: true, dirty: true, weight: 12 },
-  { eco: 'C40', name: 'Elefanten-Gambit (Dreckig)', moves: 'e4 e5 Nf3 d5 exd5 Bd6', sharp: true, dirty: true, weight: 10 }
+  { eco: 'C40', name: 'Elefanten-Gambit (Dreckig)', moves: 'e4 e5 Nf3 d5 exd5 Bd6', sharp: true, dirty: true, weight: 10 },
+  { eco: 'C44', name: 'Göring-Gambit', moves: 'e4 e5 Nf3 Nc6 d4 exd4 c3 dxc3 Bc4', sharp: true, weight: 12 },
+  { eco: 'D00', name: 'Blackmar-Diemer-Gambit', moves: 'd4 d5 e4 dxe4 Nc3 Nf6 f3 exf3 Nxf3', sharp: true, weight: 11 },
+  { eco: 'C51', name: 'Evans-Gambit (Abgelehnt)', moves: 'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bb6', sharp: true, weight: 10 },
+  { eco: 'B32', name: 'Sizilianisch Löwenthal', moves: 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 e5', sharp: true, weight: 11 },
+  { eco: 'C56', name: 'Max-Lange-Angriff', moves: 'e4 e5 Nf3 Nc6 Bc4 Nf6 d4 exd4 O-O Bc5 e5', sharp: true, weight: 13 },
+  { eco: 'A87', name: 'Holländisch Leningrad', moves: 'd4 f5 g3 Nf6 Bg2 g6 Nf3 Bg7 O-O', sharp: true, weight: 10 },
+  { eco: 'E81', name: 'Königsindisch Sämisch', moves: 'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 f3 O-O Be3', sharp: true, weight: 11 },
+  { eco: 'A30', name: 'Englisch Igel-System', moves: 'c4 c5 Nf3 Nf6 g3 b6 Bg2 Bb7 O-O e6', sharp: false, weight: 9 }
 ];
 
 const PARSED_BOOK = OPENING_BOOK.map((entry) => ({

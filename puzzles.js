@@ -176,6 +176,50 @@ export const BRILLIANT_PUZZLES = [
     solutionUci: 'g2g3',
     hintPieceSquare: 'g2',
     hintText: 'Schaffe Luft auf der Grundreihe und lasse den Springer stehen.'
+  },
+  {
+    id: 'legal-mate-classic',
+    title: 'Légals Matt (Klassiker)',
+    player: 'Sire de Légal (1750)',
+    motif: 'Damenopfer',
+    fen: 'r2qkbnr/ppp2ppp/2np4/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 2 5',
+    pvUci: ['f3e5', 'g4d1', 'c4f7', 'e8e7', 'c3d5'],
+    solutionUci: 'f3e5',
+    hintPieceSquare: 'f3',
+    hintText: 'Löse die Fesselung auf f3 mit einem berühmten Damenopfer und setze in 3 Zügen Matt!'
+  },
+  {
+    id: 'backrank-queen-b8',
+    title: 'Grundreihen-Ablenkung auf b8',
+    player: 'Endspiel-Klassiker',
+    motif: 'Damenopfer',
+    fen: '3r2k1/p4ppp/8/8/8/1Q6/P4PPP/4R1K1 w - - 0 1',
+    pvUci: ['b3b8', 'd8b8', 'e1e8'],
+    solutionUci: 'b3b8',
+    hintPieceSquare: 'b3',
+    hintText: 'Ziehe den Turm von der Grundreihe weg — danach entscheidet der eigene Turm!'
+  },
+  {
+    id: 'queen-sac-f7-mate',
+    title: 'Damen-Einschlag auf f7',
+    player: 'Matt-Finisher',
+    motif: 'Damenopfer',
+    fen: '5rk1/5ppp/4Q3/8/8/8/5PPP/4R1K1 w - - 0 1',
+    pvUci: ['e6f7', 'f8f7', 'e1e8'],
+    solutionUci: 'e6f7',
+    hintPieceSquare: 'e6',
+    hintText: 'Opfere die Dame auf f7, um die e-Linie für das Grundreihenmatt zu öffnen!'
+  },
+  {
+    id: 'knight-sac-f7-pin',
+    title: 'Springer-Fesselung auf e6',
+    player: 'Taktik-Schlag',
+    motif: 'Ablenkungsopfer',
+    fen: 'r2q1rk1/ppp2ppp/2n1p3/4N3/2BP4/6Q1/PPP2PPP/R4RK1 w - - 0 1',
+    pvUci: ['e5f7', 'f8f7', 'c4e6'],
+    solutionUci: 'e5f7',
+    hintPieceSquare: 'e5',
+    hintText: 'Opfere den Springer auf f7, damit dein Läufer auf e6 den Turm vernichtend fesselt.'
   }
 ];
 

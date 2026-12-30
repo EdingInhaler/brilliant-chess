@@ -16,6 +16,8 @@ import {
 } from './setup.js';
 import {
   buildRecentFenCounts,
+  evaluateBishoplessCandidate,
+  evaluateCenterlessCandidate,
   evaluateChecklessCandidate,
   evaluateCustomCandidate,
   evaluateDirtylessCandidate,
@@ -24,14 +26,19 @@ import {
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
+  evaluateKnightlessCandidate,
   evaluateLoselessCandidate,
   evaluatePawnlessCandidate,
+  evaluateQueenlessCandidate,
+  evaluateSpeedlessCandidate,
   evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 } from './recklessModels.js';
 
 export {
   buildRecentFenCounts,
+  evaluateBishoplessCandidate,
+  evaluateCenterlessCandidate,
   evaluateChecklessCandidate,
   evaluateCustomCandidate,
   evaluateDirtylessCandidate,
@@ -40,8 +47,11 @@ export {
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
+  evaluateKnightlessCandidate,
   evaluateLoselessCandidate,
   evaluatePawnlessCandidate,
+  evaluateQueenlessCandidate,
+  evaluateSpeedlessCandidate,
   evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 };
@@ -228,6 +238,78 @@ export const PLAY_MODES = {
     architectMode: false,
     description: 'Abtausch-Hasser: hält Damen & Figuren auf dem Brett und maximiert Spannung (≤ 30 cp).'
   },
+  knightless: {
+    id: 'knightless',
+    group: 'reckless',
+    label: 'Knightless',
+    shortLabel: 'Knightless',
+    badge: '🐴 Knightless',
+    accent: '#f06292',
+    limitLabel: '≤ 30 cp',
+    maxLossCp: 30,
+    maxWinDropPct: 3.0,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Springer-Künstler: liebt Vorposten, Springer-Gabeln, geschlossene Manöver & das Springerpaar (≤ 30 cp).'
+  },
+  bishopless: {
+    id: 'bishopless',
+    group: 'reckless',
+    label: 'Bishopless',
+    shortLabel: 'Bishopless',
+    badge: '💎 Bishopless',
+    accent: '#26c6da',
+    limitLabel: '≤ 25 cp',
+    maxLossCp: 25,
+    maxWinDropPct: 2.5,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Läuferpaar-Meister: bewahrt das Läuferpaar, öffnet Diagonalen & baut Fianchetto-Batterien (≤ 25 cp).'
+  },
+  speedless: {
+    id: 'speedless',
+    group: 'reckless',
+    label: 'Speedless',
+    shortLabel: 'Speedless',
+    badge: '🚀 Speedless',
+    accent: '#ffab00',
+    limitLabel: '≤ 25 cp',
+    maxLossCp: 25,
+    maxWinDropPct: 2.5,
+    minEvalCp: -60,
+    minMultiPV: 8,
+    sacrificeProbe: true,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Blitz-Mattjäger: maximiert Tempo, Entwicklung, schnelle Rochade & forcierende Schachs (≤ 25 cp).'
+  },
+  centerless: {
+    id: 'centerless',
+    group: 'reckless',
+    label: 'Centerless',
+    shortLabel: 'Centerless',
+    badge: '🎯 Centerless',
+    accent: '#9ccc65',
+    limitLabel: '≤ 20 cp',
+    maxLossCp: 20,
+    maxWinDropPct: 2.0,
+    minEvalCp: -50,
+    minMultiPV: 6,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Zentrums-Diktator: dominiert d4/e4/d5/e5, stabile Bauernketten & zentrale Harmonie (≤ 20 cp).'
+  },
   loseless: {
     id: 'loseless',
     group: 'fun',
@@ -281,6 +363,24 @@ export const PLAY_MODES = {
     brilliantHunt: false,
     architectMode: false,
     description: 'Unberechenbar: spielt einen gewichteten Zufallszug aus den soliden Kandidaten (≤ 120 cp).'
+  },
+  queenless: {
+    id: 'queenless',
+    group: 'fun',
+    label: 'Queenless',
+    shortLabel: 'Queenless',
+    badge: '👸 Queenless',
+    accent: '#ec407a',
+    limitLabel: '≤ 50 cp',
+    maxLossCp: 50,
+    maxWinDropPct: 5.0,
+    minEvalCp: -90,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Damen-Jäger: aktiviert die Dame früh, jagt die gegnerische Dame & dominiert im Zentrum (≤ 50 cp).'
   },
   brilliant: {
     id: 'brilliant',
@@ -429,6 +529,11 @@ export function normalizeModeId(raw) {
   if (lower === 'pawn' || lower === 'pawns' || lower === 'storm' || lower === 'push' || lower === 'pushless') return 'pawnless';
   if (lower === 'notrade' || lower === 'keep' || lower === 'complex' || lower === 'tension') return 'tradeless';
   if (lower === 'random' || lower === 'rng' || lower === 'wild' || lower === 'dice' || lower === 'chaosless') return 'randomless';
+  if (['knight', 'knights', 'springer', 'outpost', 'forkless'].includes(lower)) return 'knightless';
+  if (['bishop', 'bishops', 'laeufer', 'läufer', 'fianchetto', 'diagonal'].includes(lower)) return 'bishopless';
+  if (['speed', 'fast', 'blitz', 'tempo', 'matehunter', 'sprint'].includes(lower)) return 'speedless';
+  if (['center', 'centre', 'zentrum', 'classical', 'steinitz'].includes(lower)) return 'centerless';
+  if (['queen', 'queens', 'dame', 'damen', 'queenrush'].includes(lower)) return 'queenless';
   if (lower === 'custom') return 'custom';
   if (lower === 'tal' || lower === 'precise' || Object.prototype.hasOwnProperty.call(PLAY_MODES, lower)) {
     return lower;
@@ -1755,6 +1860,45 @@ export function selectMoveByMode(
       {
         isBrilliantSetup: false,
         modeReasons: picked.eval.reasons
+      }
+    );
+  }
+
+  const v8Evaluators = {
+    knightless: { fn: evaluateKnightlessCandidate, maxLossCp: 30, maxWinDropPct: 3.0, minEvalCp: -60, onlyMoveGapCp: 45, minGain: 8, fallback: 'Springer-Kunst' },
+    bishopless: { fn: evaluateBishoplessCandidate, maxLossCp: 25, maxWinDropPct: 2.5, minEvalCp: -60, onlyMoveGapCp: 40, minGain: 8, fallback: 'Läuferpaar-Strategie' },
+    speedless: { fn: evaluateSpeedlessCandidate, maxLossCp: 25, maxWinDropPct: 2.5, minEvalCp: -60, onlyMoveGapCp: 40, minGain: 8, fallback: 'Tempo-Angriff' },
+    centerless: { fn: evaluateCenterlessCandidate, maxLossCp: 20, maxWinDropPct: 2.0, minEvalCp: -50, onlyMoveGapCp: 35, minGain: 8, fallback: 'Zentrums-Kontrolle' },
+    queenless: { fn: evaluateQueenlessCandidate, maxLossCp: 50, maxWinDropPct: 5.0, minEvalCp: -90, onlyMoveGapCp: 65, minGain: 10, fallback: 'Damen-Druck' }
+  };
+  if (Object.prototype.hasOwnProperty.call(v8Evaluators, normStyle)) {
+    const spec = v8Evaluators[normStyle];
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: spec.maxLossCp,
+      maxWinDropPct: spec.maxWinDropPct,
+      minEvalCp: spec.minEvalCp,
+      onlyMoveGapCp: spec.onlyMoveGapCp
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: spec.fn(fen, c, best) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(
+      top &&
+      top.cand !== best &&
+      (top.eval.netScore - bestEntry.eval.netScore) >= spec.minGain
+    );
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(
+      result,
+      picked.cand,
+      cfg,
+      `${cfg.label} (${lossTag}): ${topReasons || spec.fallback}`,
+      {
+        isBrilliantSetup: false,
+        modeReasons: picked.eval.reasons.length ? picked.eval.reasons : [spec.fallback]
       }
     );
   }

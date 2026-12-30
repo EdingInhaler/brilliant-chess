@@ -97,6 +97,38 @@ export const PLAY_MODE_META = {
     limitLabel: '≤ 30 cp',
     description: 'Abtausch-Hasser: weicht Damen- & Figurentauschen aus und hält maximale Brettspannung sowie ein komplexes Mittelspiel (≤ 30 cp).'
   },
+  knightless: {
+    id: 'knightless',
+    group: 'reckless',
+    label: 'Knightless',
+    accent: '#f06292',
+    limitLabel: '≤ 30 cp',
+    description: 'Springer-Künstler: liebt Vorposten im Zentrum, Springer-Gabeln, geschlossene Manöver & das Springerpaar (≤ 30 cp).'
+  },
+  bishopless: {
+    id: 'bishopless',
+    group: 'reckless',
+    label: 'Bishopless',
+    accent: '#26c6da',
+    limitLabel: '≤ 25 cp',
+    description: 'Läuferpaar-Meister: bewahrt das Läuferpaar, öffnet Diagonalen & baut Fianchetto-Batterien (≤ 25 cp).'
+  },
+  speedless: {
+    id: 'speedless',
+    group: 'reckless',
+    label: 'Speedless',
+    accent: '#ffab00',
+    limitLabel: '≤ 25 cp',
+    description: 'Blitz-Mattjäger: maximiert Tempo, Entwicklung, schnelle Rochade & forcierende Schachs (≤ 25 cp).'
+  },
+  centerless: {
+    id: 'centerless',
+    group: 'reckless',
+    label: 'Centerless',
+    accent: '#9ccc65',
+    limitLabel: '≤ 20 cp',
+    description: 'Zentrums-Diktator: dominiert d4/e4/d5/e5, stabile Bauernketten & zentrale Harmonie (≤ 20 cp).'
+  },
   loseless: {
     id: 'loseless',
     group: 'fun',
@@ -120,6 +152,14 @@ export const PLAY_MODE_META = {
     accent: '#29b6f6',
     limitLabel: 'Zufall ≤ 120 cp',
     description: 'Unberechenbar: gewichteter Zufallszug aus soliden Kandidaten (meidet -M1, nimmt M1 mit, ohne Buch & ohne Cache).'
+  },
+  queenless: {
+    id: 'queenless',
+    group: 'fun',
+    label: 'Queenless',
+    accent: '#ec407a',
+    limitLabel: '≤ 50 cp',
+    description: 'Damen-Jäger: aktiviert die Dame früh, jagt die gegnerische Dame & dominiert im Zentrum (≤ 50 cp).'
   },
   brilliant: {
     id: 'brilliant',
@@ -844,6 +884,7 @@ export const el = {
   btnCloseCommand: document.getElementById('btn-close-command'),
   shortcutsModal: document.getElementById('shortcuts-modal'),
   btnCloseShortcuts: document.getElementById('btn-close-shortcuts'),
+  btnOpenLichess: document.getElementById('btn-open-lichess'),
   toast: document.getElementById('toast')
 };
 

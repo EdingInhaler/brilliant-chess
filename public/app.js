@@ -1985,6 +1985,11 @@ el.btnToggleIo.addEventListener('click', () => {
   el.ioDrawer.hidden = next;
   el.btnToggleIo.setAttribute('aria-expanded', String(!next));
 });
+el.btnOpenLichess?.addEventListener('click', () => {
+  const fen = state.chess.fen();
+  const url = `https://lichess.org/analysis/${encodeURIComponent(fen).replace(/%20/g, '_').replace(/%2F/gi, '/')}`;
+  window.open(url, '_blank', 'noopener,noreferrer');
+});
 function loadPgnIntoBoard(raw, { orientation = null, autoReview = false, toastMsg = 'PGN importiert' } = {}) {
   const pgnChess = new Chess();
   pgnChess.loadPgn(raw);

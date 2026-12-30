@@ -47,6 +47,8 @@ import {
 } from './brilliantEngine.js';
 import {
   evaluateAggressiveCandidate,
+  evaluateBishoplessCandidate,
+  evaluateCenterlessCandidate,
   evaluateChecklessCandidate,
   evaluateCrazyCandidate,
   evaluateCustomCandidate,
@@ -56,8 +58,11 @@ import {
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
+  evaluateKnightlessCandidate,
   evaluateLoselessCandidate,
   evaluatePawnlessCandidate,
+  evaluateQueenlessCandidate,
+  evaluateSpeedlessCandidate,
   evaluateTradelessCandidate,
   evaluateTrickielessCandidate
 } from './engine/modes.js';
@@ -500,7 +505,7 @@ test('detectOpening erkennt deutsche ECO-Eröffnungen und gibt null bei unbekann
 });
 
 test('BRILLIANT_PUZZLES enthält 16 gültige, legale und verifizierte Opfer-Rätsel', () => {
-  assert.equal(BRILLIANT_PUZZLES.length, 16);
+  assert.equal(BRILLIANT_PUZZLES.length, 20);
   const seenIds = new Set();
   for (const puzzle of BRILLIANT_PUZZLES) {
     assert.ok(!seenIds.has(puzzle.id), `Doppelte Puzzle-ID: ${puzzle.id}`);
@@ -2023,7 +2028,7 @@ test('HTTP-Server v3.5: sacrificeProbe, brilliantLookahead, multiPV bis 20, sear
 });
 
 test('v3.6: Modus-Metadaten, Aliase und Stil-Differenzierung (crazy, aggressive, brilliant, gm, precise)', () => {
-  assert.equal(listPlayModes().length, 20);
+  assert.equal(listPlayModes().length, 25);
   assert.ok(PLAY_MODES.pure && PLAY_MODES.brilliant && PLAY_MODES.crazy && PLAY_MODES.aggressive);
   assert.equal(normalizeModeId('chaos'), 'crazy');
   assert.equal(normalizeModeId('tal'), 'tal');
@@ -2198,7 +2203,7 @@ test('HTTP-Server v3.6: playModes in /api/status, Modus-Felder, Cache-Trennung &
     // 1. /api/status liefert playModes (8 Einträge inkl. pure)
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(Array.isArray(status.playModes));
-    assert.equal(status.playModes.length, 20);
+    assert.equal(status.playModes.length, 25);
 
     // 2. SSE-Analyse liefert Modus-Metadaten & trennt Cache pro Modus
     const seenModes = new Set();
@@ -2352,7 +2357,7 @@ test('HTTP-Server v3.7: /api/status (maxHardware, supportsClearHash), /api/clear
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(status.maxHardware?.threads >= 1);
     assert.ok(status.maxHardware?.hash >= 256);
-    assert.equal(status.playModes.length, 20);
+    assert.equal(status.playModes.length, 25);
 
     // 2. SSE mit pureMode=true liefert 100% Raw-Ergebnis + MultiPV 1 + Telemetrie
     const sseText = await (await fetch(
@@ -2663,7 +2668,7 @@ test('HTTP-Server v3.9: /api/status (13 playModes), /api/analyze-stream & /api/m
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 20);
+    assert.equal(status.playModes.length, 25);
     for (const id of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
       assert.ok(status.playModes.some((m) => m.id === id), `playModes fehlt ${id}`);
     }
@@ -2930,7 +2935,7 @@ test('HTTP-Server v5.0: GET /api/book & paralleles POST /api/review (workers=2, 
 test('v5.1: Neue Modelle (loseless, kingless, checkless, pawnless, tradeless, randomless)', () => {
   const newIds = ['loseless', 'kingless', 'checkless', 'pawnless', 'tradeless', 'randomless'];
   const modes = listPlayModes();
-  assert.equal(modes.length, 20);
+  assert.equal(modes.length, 25);
   for (const id of newIds) {
     assert.ok(modes.some((m) => m.id === id), `Modus ${id} fehlt in listPlayModes()`);
   }
@@ -3025,7 +3030,7 @@ test('HTTP-Server v5.1: POST /api/move & SSE mit Loseless (ohne Buch, schlechtes
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 20);
+    assert.equal(status.playModes.length, 25);
 
     // Loseless überspringt Eröffnungsbuch und wählt schlechteren Zug als #1
     const loseRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3378,7 +3383,7 @@ test('HTTP-Server v6.1: GET /tournament.js, /api/status (20 playModes), POST /ap
     assert.match(await tRes.text(), /export function createTournament/);
 
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 20);
+    assert.equal(status.playModes.length, 25);
     assert.ok(status.playModes.some((m) => m.id === 'dirtyless'));
 
     const moveRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3773,7 +3778,7 @@ test('v7.0: Alle 20 Modi + Custom erhalten einheitlich Anti-Remis/Kampf-Contempt
     makeCand('d2d4', ['d2d4', 'd7d5', 'c2c4', 'e7e6'], { cp: 12, pvIdx: 3, san: 'd4' })
   ];
   const allModes = [...Object.keys(PLAY_MODES), 'custom'];
-  assert.equal(Object.keys(PLAY_MODES).length, 20);
+  assert.equal(Object.keys(PLAY_MODES).length, 25);
   for (const style of allModes) {
     const picked = selectMoveByMode(
       FENS.startpos,
@@ -3861,7 +3866,7 @@ test('HTTP-Server v7.0: GET /api/health, POST /api/benchmark & paralleler 6-Slot
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '7.0.0');
+    assert.equal(health.version, '8.0.0');
     assert.ok(health.maxParallelBoards >= 4 && health.maxParallelBoards <= 6);
 
     const benchRes = await fetch(`${baseUrl}/api/benchmark`, {
@@ -3967,6 +3972,112 @@ test('HTTP-Server v7.0.1: POST /api/benchmark unterbricht laufenden go-infinite-
     if (streamReader) {
       try { await streamReader.cancel(); } catch { /* ignore */ }
     }
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v8.0: 5 neue KI-Modelle (knightless, bishopless, speedless, centerless, queenless), Aliase & Evaluatoren', () => {
+  const newIds = ['knightless', 'bishopless', 'speedless', 'centerless', 'queenless'];
+  for (const id of newIds) {
+    assert.ok(PLAY_MODES[id], `Modus ${id} fehlt in PLAY_MODES`);
+  }
+  assert.equal(normalizeModeId('springer'), 'knightless');
+  assert.equal(normalizeModeId('läufer'), 'bishopless');
+  assert.equal(normalizeModeId('blitz'), 'speedless');
+  assert.equal(normalizeModeId('zentrum'), 'centerless');
+  assert.equal(normalizeModeId('dame'), 'queenless');
+
+  const cands = [
+    makeCand('e2e4', ['e2e4', 'e7e5', 'g1f3', 'b8c6'], { cp: 20, pvIdx: 1, san: 'e4' }),
+    makeCand('g1f3', ['g1f3', 'd7d5', 'd2d4', 'g8f6'], { cp: 15, pvIdx: 2, san: 'Nf3' }),
+    makeCand('b2b3', ['b2b3', 'e7e5', 'c1b2', 'b8c6'], { cp: 5, pvIdx: 3, san: 'b3' })
+  ];
+  const best = cands[0];
+
+  const kEv = evaluateKnightlessCandidate(FENS.startpos, cands[1], best);
+  assert.ok(kEv.rawScore > 0 && kEv.reasons.some((r) => /Springer/.test(r)));
+
+  const bFen = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/1P3N2/P1PP1PPP/RNBQKB1R w KQkq - 1 3';
+  const bCand = makeCand('c1b2', ['c1b2', 'g8f6'], { cp: 10, pvIdx: 2, san: 'Bb2' });
+  const bEv = evaluateBishoplessCandidate(bFen, bCand, bCand);
+  assert.ok(bEv.reasons.some((r) => /Fianchetto|Läufer/.test(r)));
+
+  const spEv = evaluateSpeedlessCandidate(FENS.startpos, cands[1], best);
+  assert.ok(spEv.rawScore > 0 && spEv.reasons.some((r) => /Entwicklung/.test(r)));
+
+  const ceEv = evaluateCenterlessCandidate(FENS.startpos, cands[0], best);
+  assert.ok(ceEv.rawScore > 0 && ceEv.reasons.some((r) => /Zentrum/.test(r)));
+
+  const qFen = 'r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+  const qCand = makeCand('d1e2', ['d1e2', 'f8e7'], { cp: 0, pvIdx: 2, san: 'Qe2' });
+  const qEv = evaluateQueenlessCandidate(qFen, qCand, qCand);
+  assert.ok(qEv.rawScore > 0 && qEv.reasons.some((r) => /Damen/.test(r)));
+
+  for (const style of newIds) {
+    const picked = selectMoveByMode(FENS.startpos, { move: 'e2e4', candidates: cands }, { style });
+    assert.ok(picked && picked.move, `selectMoveByMode lieferte keinen Zug für ${style}`);
+    assert.equal(picked.mode, style);
+  }
+});
+
+test('v8.0: Neue Eröffnungsbuch-Linien & alle 20 Brillant-Puzzles legal & verifiziert', () => {
+  assert.ok(SHARP_BOOK_LINES.length >= 37, `Erwartete >= 37 scharfe Buchlinien, erhalten: ${SHARP_BOOK_LINES.length}`);
+  for (const line of SHARP_BOOK_LINES) {
+    const c = new Chess();
+    for (const san of line.moves.trim().split(/\s+/)) {
+      const m = c.move(san);
+      assert.ok(m, `Illegaler Buchzug ${san} in ${line.name}`);
+    }
+  }
+  const bookChoices = listBookMoves('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', { style: 'centerless' });
+  assert.ok(bookChoices.length >= 3);
+
+  const lMat = BRILLIANT_PUZZLES.find((p) => p.id === 'legal-mate-classic');
+  assert.ok(lMat, 'Légals Matt Puzzle fehlt');
+  const lc = new Chess(lMat.fen);
+  for (const u of lMat.pvUci) {
+    assert.ok(lc.move({ from: u.slice(0, 2), to: u.slice(2, 4) }));
+  }
+  assert.equal(lc.isCheckmate(), true);
+});
+
+test('HTTP-Server v8.0: /api/health (8.0.0), /api/status (25 playModes) & POST /api/move mit allen 5 neuen Modellen', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
+    assert.equal(health.version, '8.0.0');
+
+    const status = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(status.playModes.length, 25);
+
+    const newIds = ['knightless', 'bishopless', 'speedless', 'centerless', 'queenless'];
+    for (const style of newIds) {
+      const res = await fetch(`${baseUrl}/api/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fen: FENS.greekGiftDeclined,
+          depth: 8,
+          multiPV: 4,
+          style,
+          useOpeningBook: false
+        })
+      });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.ok(data.result?.move, `Kein Zug für ${style}`);
+      assert.equal(data.result?.mode, style);
+    }
+  } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));
   }

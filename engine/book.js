@@ -10,7 +10,7 @@ function getBuiltBookIndex() {
   const idx = new Map();
   const allLines = [
     ...OPENING_BOOK.map((e) => ({ ...e, sharp: Boolean(e.sharp), dirty: Boolean(e.dirty), weight: e.weight || 4 })),
-    ...SHARP_BOOK_LINES.map((e) => ({ ...e, sharp: true, dirty: Boolean(e.dirty), weight: e.weight || 10 }))
+    ...SHARP_BOOK_LINES.map((e) => ({ ...e, sharp: e.sharp !== false, dirty: Boolean(e.dirty), weight: e.weight || 10 }))
   ];
 
   for (const entry of allLines) {
@@ -89,6 +89,21 @@ function computeStyleBookWeight(e, style) {
   } else if (style === 'tradeless') {
     if (e.sharp) w *= 2.8;
     if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.3);
+  } else if (style === 'knightless') {
+    if (['C57', 'C47', 'C46', 'C48', 'E61', 'E70', 'A52'].includes(e.eco)) w *= 3.0;
+    else if (e.sharp) w *= 1.6;
+  } else if (style === 'bishopless') {
+    if (['B76', 'B70', 'E00', 'E20', 'C50', 'C53', 'C60', 'A07', 'E60'].includes(e.eco)) w *= 3.0;
+    else if (e.sharp) w *= 1.6;
+  } else if (style === 'speedless') {
+    if (ATTACK_ECOS.has(e.eco)) w *= 3.8;
+    else if (e.sharp) w *= 2.6;
+  } else if (style === 'centerless') {
+    if (['D06', 'D30', 'D85', 'C45', 'C60', 'C78', 'B54', 'E20', 'D15'].includes(e.eco)) w *= 3.0;
+    else if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.4));
+  } else if (style === 'queenless') {
+    if (['B01', 'C18', 'C21', 'B21', 'C57'].includes(e.eco)) w *= 3.2;
+    else if (e.sharp) w *= 2.0;
   } else if (style === 'loseless' || style === 'kingless' || style === 'randomless') {
     w = 1;
   } else if (style === 'crazy' || style === 'chaos') {

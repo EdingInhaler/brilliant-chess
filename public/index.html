@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v7.0 — Schachstudio &amp; Analyse-Labor</title>
-  <meta name="description" content="Lokales Schachstudio mit Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
+  <title>Brilliant Chess v8.0 — Schachstudio &amp; Analyse-Labor (25 Modelle)</title>
+  <meta name="description" content="Lokales Schachstudio mit 25 KI-Modellen, Echtzeit-UCI-Streaming, Chess.com/Lichess-Import, WDL, Unendlich-Analyse, Brett-Editor, Varianten, Schachuhr, Game Review und Brillant-Trainer." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231baca6'/%3E%3Ctext x='32' y='42' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-size='30' font-weight='700'%3E!!%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -17,6 +17,7 @@
       <div class="brand">
         <span class="brand-badge" aria-hidden="true">!!</span>
         <h1>Brilliant Chess</h1>
+        <span class="chip version-chip mono" title="Version 8.0 — 25 Modelle">v8.0</span>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Modus wählen">
@@ -229,7 +230,7 @@
             <span class="section-label">Spiel- &amp; Analyse-Modus</span>
             <div class="inline-actions">
               <button id="btn-open-custom-model" class="btn btn-secondary btn-xs" type="button" title="Eigenes Modell bauen &amp; speichern">🛠 Neu</button>
-              <button id="btn-open-models" class="btn btn-secondary btn-xs" type="button" title="Alle 20 Modelle &amp; Erklärungen anzeigen">ℹ Alle Modelle</button>
+              <button id="btn-open-models" class="btn btn-secondary btn-xs" type="button" title="Alle 25 Modelle &amp; Erklärungen anzeigen">ℹ Alle Modelle</button>
               <span id="mode-limit-chip" class="chip chip-mode-limit">≤ 25 cp</span>
             </div>
           </div>
@@ -249,12 +250,17 @@
             <button type="button" class="mode-pill" data-style="checkless" aria-pressed="false" style="--mode-accent: #ff6e40">Checkless</button>
             <button type="button" class="mode-pill" data-style="pawnless" aria-pressed="false" style="--mode-accent: #66bb6a">Pawnless</button>
             <button type="button" class="mode-pill" data-style="tradeless" aria-pressed="false" style="--mode-accent: #ab47bc">Tradeless</button>
+            <button type="button" class="mode-pill" data-style="knightless" aria-pressed="false" style="--mode-accent: #f06292">Knightless</button>
+            <button type="button" class="mode-pill" data-style="bishopless" aria-pressed="false" style="--mode-accent: #26c6da">Bishopless</button>
+            <button type="button" class="mode-pill" data-style="speedless" aria-pressed="false" style="--mode-accent: #ffab00">Speedless</button>
+            <button type="button" class="mode-pill" data-style="centerless" aria-pressed="false" style="--mode-accent: #9ccc65">Centerless</button>
           </div>
           <div class="mode-group-label">Fun &amp; Anti-Modelle</div>
           <div id="mode-pills-fun" class="mode-pills" role="group" aria-label="Fun- und Anti-Modelle">
             <button type="button" class="mode-pill" data-style="loseless" aria-pressed="false" style="--mode-accent: #e53935">Loseless</button>
             <button type="button" class="mode-pill" data-style="kingless" aria-pressed="false" style="--mode-accent: #ffd54f">Kingless</button>
             <button type="button" class="mode-pill" data-style="randomless" aria-pressed="false" style="--mode-accent: #29b6f6">Randomless</button>
+            <button type="button" class="mode-pill" data-style="queenless" aria-pressed="false" style="--mode-accent: #ec407a">Queenless</button>
           </div>
           <div class="mode-group-label">Klassische Stile</div>
           <div id="mode-pills" class="mode-pills" role="group" aria-label="Klassische Stile">
@@ -551,9 +557,15 @@
           <div class="panel-head">
             <span class="section-label">⚔️ Modell-Arena</span>
             <div class="inline-actions">
-              <button id="btn-arena-models" class="btn btn-secondary btn-xs" type="button" title="Alle 20 Modelle &amp; Erklärungen anzeigen">ℹ Modelle</button>
+              <button id="btn-arena-models" class="btn btn-secondary btn-xs" type="button" title="Alle 25 Modelle &amp; Erklärungen anzeigen">ℹ Modelle</button>
               <span class="chip">Live Match</span>
             </div>
+          </div>
+          <div class="arena-quick-matchups" role="group" aria-label="Schnell-Duelle">
+            <button type="button" class="btn btn-secondary btn-xs arena-qm-btn" data-qm-w="knightless" data-qm-b="bishopless" title="Springer-Künstler vs. Läuferpaar-Meister">🐴 vs 💎</button>
+            <button type="button" class="btn btn-secondary btn-xs arena-qm-btn" data-qm-w="speedless" data-qm-b="fortressless" title="Blitz-Mattjäger vs. Festung">🚀 vs 🏰</button>
+            <button type="button" class="btn btn-secondary btn-xs arena-qm-btn" data-qm-w="dirtyless" data-qm-b="trickieless" title="Dirtyless vs. Trickieless">☠️ vs 🎭</button>
+            <button type="button" class="btn btn-secondary btn-xs arena-qm-btn" data-qm-w="queenless" data-qm-b="centerless" title="Damen-Jäger vs. Zentrums-Diktator">👸 vs 🎯</button>
           </div>
           <div class="arena-match-row">
             <div class="arena-side">
@@ -575,6 +587,7 @@
               <label for="arena-start-pack" class="muted-meta">Start</label>
               <select id="arena-start-pack" class="select-compact" title="Startstellungen für die Arena">
                 <option value="tcec_battle" selected>⚔️ TCEC Kampf (Empfohlen)</option>
+                <option value="classics_v8">🏆 Klassiker &amp; GM (v8.0)</option>
                 <option value="extreme_chaos">🔥 Extrem-Opfer (Chaos-Gambits)</option>
                 <option value="gambits">Scharfe Gambits</option>
                 <option value="unbalanced">Unbalanciert</option>
@@ -716,6 +729,7 @@
               <button id="btn-copy-fen" class="btn-link" type="button">FEN</button>
               <button id="btn-copy-pgn" class="btn-link" type="button">PGN</button>
               <button id="btn-download-pgn" class="btn-link" type="button" title="Kommentierte PGN-Datei herunterladen">⬇ .pgn</button>
+              <button id="btn-open-lichess" class="btn-link" type="button" title="Aktuelle Stellung in Lichess öffnen">↗ Lichess</button>
               <button id="btn-toggle-io" class="btn-link" type="button" aria-expanded="false">Import</button>
             </div>
           </div>
@@ -981,12 +995,14 @@
         <p id="tourn-format-desc" class="tourn-format-desc muted-meta">Gleiche Punktzahl trifft aufeinander — keine Rückmatches, fairer Farbausgleich &amp; Buchholz-/Sonneborn-Berger-Feinwertung.</p>
         <div class="tourn-presets" role="group" aria-label="Schnellauswahl Teilnehmer">
           <span class="muted-meta">Auswahl:</span>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="newv8">✨ Neu v8.0</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="allstars">⭐ All-Stars (12)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top12">Top 12 (6 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top8">Top 8 (4 Bretter)</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="top6">Top 6 Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="reckless">Alle Reckless</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="fun">Chaos &amp; Fun</button>
-          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="all">Alle 20</button>
+          <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="all">Alle 25</button>
           <button type="button" class="btn btn-secondary btn-xs tourn-preset-btn" data-preset="clear">Leeren</button>
         </div>
         <div id="tourn-roster-grid" class="tourn-roster-grid"></div>
@@ -1001,11 +1017,11 @@
     </div>
   </div>
 
-  <!-- Modell-Übersicht Modal (alle 20 Modelle) -->
+  <!-- Modell-Übersicht Modal (alle 25 Modelle) -->
   <div id="models-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="models-modal-title">
     <div class="modal-card modal-card-models">
       <div class="modal-head">
-        <h2 id="models-modal-title">Alle 20 Modelle im Überblick</h2>
+        <h2 id="models-modal-title">Alle 25 Modelle im Überblick</h2>
         <button id="btn-close-models" class="btn btn-secondary btn-xs" type="button">Schließen</button>
       </div>
       <div id="models-modal-body" class="models-modal-body"></div>
