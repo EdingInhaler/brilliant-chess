@@ -155,10 +155,12 @@ export function renderModePicker() {
 export function renderModelsCatalog({ onSelectMode } = {}) {
   if (!el.modelsModalBody) return;
   const groups = [
+    { key: 'engines', title: '🤖 Engine-Modelle (Stockfish 15–19, Leela & Legenden)' },
     { key: 'reckless', title: 'Reckless-Modelle' },
     { key: 'fun', title: 'Fun- & Anti-Modelle' },
     { key: 'classic', title: 'Klassische Stile' }
   ];
+  const installedSet = new Set(Array.isArray(state.installedEngineModels) ? state.installedEngineModels : []);
   const allModes = Object.values(PLAY_MODE_META);
   const frag = document.createDocumentFragment();
   const activeStyle = PLAY_MODE_META[state.style] ? state.style : 'brilliant';
@@ -192,7 +194,13 @@ export function renderModelsCatalog({ onSelectMode } = {}) {
 
       const limit = document.createElement('span');
       limit.className = 'chip model-card-limit';
-      limit.textContent = m.limitLabel;
+      if (m.group === 'engines') {
+        const isNative = installedSet.has(m.id);
+        limit.textContent = isNative ? '✓ Echte Binary' : 'Stil-Profil';
+        if (isNative) limit.classList.add('chip-verified');
+      } else {
+        limit.textContent = m.limitLabel;
+      }
 
       head.append(name, limit);
 
@@ -380,7 +388,10 @@ export function renderVerdict() {
   el.verdictPanel.classList.toggle('is-pure', Boolean(r.pureMode));
   if (el.verdictMode) {
     if (r.modeLabel) {
-      el.verdictMode.textContent = r.modeLabel;
+      el.verdictMode.textContent = r.nativeEngineMatch ? `✓ ${r.modeLabel}` : r.modeLabel;
+      el.verdictMode.title = r.nativeEngineMatch
+        ? 'Läuft über die lokal installierte echte Engine-Binary'
+        : (r.engineSource === 'profile' ? 'Stil-Profil (echte Binary im Engine-Manager installierbar)' : '');
       el.verdictMode.style.setProperty('--mode-accent', r.modeAccent || '#1baca6');
       el.verdictMode.hidden = false;
     } else {

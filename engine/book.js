@@ -74,6 +74,24 @@ function computeStyleBookWeight(e, style, weaknessProfile = null) {
       const highSharp = (Number(wk.kingAttack) || 65) >= 60 || (Number(wk.chaos) || 60) >= 60;
       if (highSharp) w *= 2.5;
     }
+  } else if (['sf19', 'sf18', 'sf17', 'sf16', 'sf15'].includes(style)) {
+    if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.2));
+    else if (style === 'sf15' && e.sharp) w *= 2.2;
+    else if (!e.sharp) w = Math.round(w * 1.6);
+  } else if (style === 'leela' || style === 'alphazero') {
+    if (['D30', 'E00', 'E60', 'E97', 'C60', 'C78', 'B90', 'A15', 'A20'].includes(e.eco)) w *= 2.8;
+    else if (e.sharp) w *= style === 'alphazero' ? 2.6 : 1.7;
+    if (e.dirty) w = Math.max(1, Math.round(w * 0.35));
+  } else if (style === 'maia') {
+    if (['C50', 'C53', 'B20', 'C00', 'B10', 'D02', 'D06'].includes(e.eco)) w *= 2.8;
+    else if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.35));
+  } else if (style === 'torch' || style === 'berserk') {
+    if (ATTACK_ECOS.has(e.eco)) w *= 3.0;
+    else if (e.sharp) w *= 2.2;
+  } else if (style === 'dragon' || style === 'obsidian') {
+    if (e.dirty || DUBIOUS_GAMBIT_ECOS.has(e.eco)) w = Math.max(1, Math.round(w * 0.25));
+    else if (e.sharp) w = Math.round(w * 1.4);
+    else w = Math.round(w * 1.5);
   } else if (style === 'trickieless') {
     if (e.sharp) w *= 3.5;
     if (WILD_ECOS.has(e.eco)) w = Math.round(w * 1.4);

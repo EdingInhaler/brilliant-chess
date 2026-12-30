@@ -211,6 +211,102 @@ export const PLAY_MODE_META = {
     limitLabel: '≤ 35 cp · Anti-Du',
     description: 'Analysiert dein persönliches Schwachstellen-Profil und steuert gezielt deine schwächsten Eröffnungen, Phasen & Taktik-Lücken an (≤ 35 cp).'
   },
+  sf19: {
+    id: 'sf19',
+    group: 'engines',
+    label: 'Stockfish 19',
+    accent: '#4caf50',
+    limitLabel: '0 cp · SFNNv16',
+    description: 'Neueste Stockfish-Generation (0 cp Präzision / echte Binary automatisch bei Installation).'
+  },
+  sf18: {
+    id: 'sf18',
+    group: 'engines',
+    label: 'Stockfish 18',
+    accent: '#66bb6a',
+    limitLabel: '≤ 5 cp · Corr.',
+    description: 'Stockfish 18 Stil: Correction-History-Kontrolle, starke Festungs- & Patt-Erkennung (≤ 5 cp).'
+  },
+  sf17: {
+    id: 'sf17',
+    group: 'engines',
+    label: 'Stockfish 17.1',
+    accent: '#81c784',
+    limitLabel: '≤ 8 cp · Dual',
+    description: 'Stockfish 17.1 Dual-NNUE Stil: blitzschnelle Taktik, Zentrum & Sicherheit (≤ 8 cp).'
+  },
+  sf16: {
+    id: 'sf16',
+    group: 'engines',
+    label: 'Stockfish 16.1',
+    accent: '#26a69a',
+    limitLabel: '≤ 12 cp · WDL',
+    description: 'Stockfish 16.1 Ära: reine NNUE-Initiative & dynamische Schlagzüge (≤ 12 cp).'
+  },
+  sf15: {
+    id: 'sf15',
+    group: 'engines',
+    label: 'Stockfish 15.1',
+    accent: '#00897b',
+    limitLabel: '≤ 16 cp · Hybrid',
+    description: 'Stockfish 15.1 Hybrid-Klassiker: scharfer Königsangriff & Linienöffnung (≤ 16 cp).'
+  },
+  leela: {
+    id: 'leela',
+    group: 'engines',
+    label: 'Leela (Lc0)',
+    accent: '#42a5f5',
+    limitLabel: '≤ 22 cp · MCTS',
+    description: 'Neuronales MCTS-Positionsspiel: Raumvorteil, Läuferpaar, Prophylaxe & Positionsopfer (≤ 22 cp).'
+  },
+  alphazero: {
+    id: 'alphazero',
+    group: 'engines',
+    label: 'AlphaZero',
+    accent: '#9575cd',
+    limitLabel: '≤ 26 cp · Legende',
+    description: 'DeepMind-Legende: Flügelbauernstürme (a/h), Raum-Quetschung & dynamische Opfer (≤ 26 cp).'
+  },
+  maia: {
+    id: 'maia',
+    group: 'engines',
+    label: 'Maia (Human-NN)',
+    accent: '#ffb74d',
+    limitLabel: '≤ 45 cp · Human',
+    description: 'Menschliches neuronales Netz: natürliche Entwicklung, frühe Rochade & naheliegende Züge (≤ 45 cp).'
+  },
+  torch: {
+    id: 'torch',
+    group: 'engines',
+    label: 'Torch',
+    accent: '#ff5722',
+    limitLabel: '≤ 14 cp · TCEC',
+    description: 'Chess.com TCEC-Stil: kompromisslose Taktik, direkter Königsangriff & Initiative (≤ 14 cp).'
+  },
+  dragon: {
+    id: 'dragon',
+    group: 'engines',
+    label: 'Komodo Dragon',
+    accent: '#a1887f',
+    limitLabel: '≤ 16 cp · Pos.',
+    description: 'Komodo Dragon Stil: gesunde Struktur, Freibauern, Prophylaxe & Zermürbung (≤ 16 cp).'
+  },
+  obsidian: {
+    id: 'obsidian',
+    group: 'engines',
+    label: 'Obsidian',
+    accent: '#7e57c2',
+    limitLabel: '≤ 14 cp · NNUE',
+    description: 'Lc0-trainierte NNUE-Spitzen-Engine: vereint Diagonalen-/Raumdruck mit Schärfe (≤ 14 cp).'
+  },
+  berserk: {
+    id: 'berserk',
+    group: 'engines',
+    label: 'Berserk',
+    accent: '#ef5350',
+    limitLabel: '≤ 18 cp · Tempo',
+    description: 'Aggressives UCI-Schach: Tempo, offene Linien & direkter Königsangriff (≤ 18 cp).'
+  },
   gm: {
     id: 'gm',
     group: 'classic',
@@ -522,6 +618,7 @@ export const state = {
   activeCustomId: null,
   trainerCategory: 'brilliant',
   availableEngines: [],
+  installedEngineModels: [],
   gameoverDismissed: false,
   gameSavedForCurrentId: false,
   gameId: `g-${Date.now()}`,
@@ -845,6 +942,7 @@ export const el = {
   valMultiPV: document.getElementById('val-multipv'),
   valTolerance: document.getElementById('val-tolerance'),
   btnOpenModels: document.getElementById('btn-open-models'),
+  btnOpenEngineStore: document.getElementById('btn-open-engine-store'),
   btnOpenCustomModel: document.getElementById('btn-open-custom-model'),
   modePillsCustomWrap: document.getElementById('mode-pills-custom-wrap'),
   modePillsCustom: document.getElementById('mode-pills-custom'),

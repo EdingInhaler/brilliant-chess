@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { spawn } from 'child_process';
 import { Chess } from 'chess.js';
 import {
@@ -18,9 +20,13 @@ import { findPlannedSacrificeInPv, selectBrilliantOrBest } from './setup.js';
 import { buildPureEngineResult, normalizeModeId, selectMoveByMode } from './modes.js';
 
 function createUciProcess(enginePath, engineArgs = []) {
+  const spawnCwd = engineArgs.length === 0 && path.isAbsolute(enginePath) && fs.existsSync(path.dirname(enginePath))
+    ? path.dirname(enginePath)
+    : undefined;
   const engine = spawn(enginePath, engineArgs, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true
+    windowsHide: true,
+    ...(spawnCwd ? { cwd: spawnCwd } : {})
   });
 
   let stdoutBuffer = '';

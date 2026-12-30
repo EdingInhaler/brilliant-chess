@@ -35,7 +35,7 @@ export function buildAnnotatedPgn({ baseFen = START_FEN, moves = [], reviewByPly
   const isCustomStart = baseFen && baseFen !== START_FEN;
 
   const finalHeaders = {
-    Event: headers.Event || 'Brilliant Chess v9.0',
+    Event: headers.Event || 'Brilliant Chess v10.0',
     Site: headers.Site || 'Local Studio',
     Date: headers.Date || dateStr,
     White: headers.White || 'Weiß',

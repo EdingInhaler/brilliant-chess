@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { Chess } from 'chess.js';
 import {
   BrilliantEngine,
+  ENGINE_CATALOG,
   START_FEN,
   buildKeyMoments,
   classifyMove,
@@ -12,11 +13,15 @@ import {
   computePhaseRatings,
   createEmptyCounts,
   discoverLocalEngines,
+  enrichCatalogWithInstalled,
   estimateGameRating,
   fetchOnlineGames,
+  findMatchingInstalledEngine,
+  getCatalogEntry,
   getMaxHardware,
   getModeConfig,
   getRecommendedHardware,
+  installEngineFromCatalog,
   listBookMoves,
   listPlayModes,
   normalizeModeId,
@@ -36,31 +41,6 @@ const CHESS960_JS = path.join(__dirname, 'engine', 'chess960.js');
 const TOURNAMENT_JS = path.join(__dirname, 'engine', 'tournament.js');
 const HANDICAP_JS = path.join(__dirname, 'engine', 'handicap.js');
 const WEAKNESS_JS = path.join(__dirname, 'engine', 'weakness.js');
-
-const ENGINE_DOWNLOAD_CATALOG = [
-  {
-    id: 'reckless',
-    name: 'Reckless',
-    badge: 'Empfohlen',
-    url: 'https://github.com/Spaghet/Reckless/releases',
-    description: 'Extrem starke taktische Open-Source-Engine (NNUE). Binary in den Projektordner legen und „Neu scannen“ klicken.'
-  },
-  {
-    id: 'stockfish',
-    name: 'Stockfish',
-    badge: 'Weltmeister',
-    url: 'https://stockfishchess.org/download/',
-    releasesUrl: 'https://github.com/official-stockfish/Stockfish/releases',
-    description: 'Die stärkste klassische Open-Source-Engine. Perfekt für Engine-vs-Engine-Turniere gegen Reckless.'
-  },
-  {
-    id: 'berserk',
-    name: 'Berserk',
-    badge: 'Aggressiv',
-    url: 'https://github.com/jhonnold/berserk/releases',
-    description: 'Sehr kampfstarke UCI-Engine für abwechslungsreiche Multi-Engine-Turniere.'
-  }
-];
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -214,6 +194,19 @@ export function createAppServer(options = {}) {
   const hw = getRecommendedHardware();
   const maxParallelBoards = hw.cpuCount >= 8 ? 6 : 4;
   const fetchFn = typeof options.fetchFn === 'function' ? options.fetchFn : fetch;
+  const enginesDir = options.enginesDir || path.join(__dirname, 'engines');
+  const scanAvailableEngines = () => discoverLocalEngines(__dirname, process.platform, { enginesDir });
+  const getInstalledModelIds = (availableEngines) => ENGINE_CATALOG
+    .filter((c) => Boolean(findMatchingInstalledEngine(c.id, availableEngines)))
+    .map((c) => c.id);
+  const resolveNativeModelMatch = (style, explicitEnginePath) => {
+    if (typeof explicitEnginePath === 'string' && explicitEnginePath.trim()) {
+      return null;
+    }
+    const modeCfg = getModeConfig(style);
+    if (!modeCfg || modeCfg.group !== 'engines') return null;
+    return findMatchingInstalledEngine(style, scanAvailableEngines());
+  };
   const configFile = options.configFile !== undefined
     ? options.configFile
     : (options.enginePath ? null : path.join(__dirname, '.engine-config.json'));
@@ -226,7 +219,7 @@ export function createAppServer(options = {}) {
     typeof persisted.enginePath === 'string' &&
     persisted.enginePath.trim()
   ) {
-    const available = discoverLocalEngines(__dirname);
+    const available = scanAvailableEngines();
     const matched = available.find((e) => e.path === persisted.enginePath.trim());
     if (matched) resolvedEnginePath = matched.path;
   }
@@ -271,7 +264,7 @@ export function createAppServer(options = {}) {
     if (!clean || clean === engine.enginePath) {
       return ensureEngine();
     }
-    const available = discoverLocalEngines(__dirname);
+    const available = scanAvailableEngines();
     const matched = available.find((e) => e.path === clean || e.name === clean);
     if (!matched) {
       throw new Error(`Unbekannte lokale Engine: ${clean}`);
@@ -316,7 +309,7 @@ export function createAppServer(options = {}) {
     if (!clean || clean === engine.enginePath) {
       target = { enginePath: engine.enginePath, engineArgs: engine.engineArgs };
     } else {
-      const available = discoverLocalEngines(__dirname);
+      const available = scanAvailableEngines();
       const matched = available.find((e) => e.path === clean || e.name === clean);
       if (!matched) {
         throw new Error(`Unbekannte lokale Engine: ${clean}`);
@@ -622,6 +615,12 @@ export function createAppServer(options = {}) {
         searchOpts.brilliantLookahead = false;
         searchOpts.architectMode = false;
         searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
+      } else if (mcfg.group === 'engines') {
+        searchOpts.brilliantHunt = false;
+        searchOpts.sacrificeProbe = false;
+        searchOpts.brilliantLookahead = false;
+        searchOpts.architectMode = false;
+        searchOpts.multiPV = Math.max(searchOpts.multiPV, mcfg.minMultiPV || 6);
       } else if (normStyle === 'gm' || normStyle === 'precise') {
         if (src.architectMode !== true && src.architectMode !== 'true') {
           searchOpts.architectMode = false;
@@ -668,8 +667,10 @@ export function createAppServer(options = {}) {
 
     const style = normalizeModeId(body.style) || 'brilliant';
     const isPureMove = body.pureMode === true || body.pureMode === 'true' || style === 'pure';
+    const modeCfg = getModeConfig(style);
+    const matchedNative = !isPureMove ? resolveNativeModelMatch(style, body.enginePath) : null;
     const elo = clampInt(body.elo, 800, 2600, 1600);
-    const reqArchitect = !isPureMove && (body.architectMode === true || body.architectMode === 'true' || style === 'architect');
+    const reqArchitect = !isPureMove && !matchedNative && (body.architectMode === true || body.architectMode === 'true' || style === 'architect');
 
     let reqWeaknessProfile = null;
     if (body.weaknessProfile && typeof body.weaknessProfile === 'object') {
@@ -679,11 +680,11 @@ export function createAppServer(options = {}) {
     }
 
     // Optionales eingebautes / lokales Eröffnungsbuch für sofortige, abwechslungsreiche Partien
-    const skipBookForStyle = isPureMove || style === 'loseless' || style === 'kingless' || style === 'randomless' || style === 'custom';
+    const skipBookForStyle = isPureMove || Boolean(matchedNative) || style === 'loseless' || style === 'kingless' || style === 'randomless' || style === 'custom';
     if (isMove && body.useOpeningBook === true && !skipBookForStyle) {
       const book = pickBookMove(fen, { style: reqArchitect ? 'architect' : style, weaknessProfile: reqWeaknessProfile });
       if (book) {
-        const modeCfg = getModeConfig(reqArchitect ? 'architect' : style);
+        const bookModeCfg = getModeConfig(reqArchitect ? 'architect' : style);
         return sendJson(res, 200, {
           gameOver: false,
           result: {
@@ -707,9 +708,10 @@ export function createAppServer(options = {}) {
             pvSan: [book.san],
             reason: `Eröffnungsbuch: ${book.eco ? `${book.eco} ` : ''}${book.openingName}`,
             bestMove: book.move,
-            mode: modeCfg.id,
-            modeLabel: modeCfg.label,
-            modeAccent: modeCfg.accent,
+            mode: bookModeCfg.id,
+            modeLabel: bookModeCfg.label,
+            modeAccent: bookModeCfg.accent,
+            ...(bookModeCfg.group === 'engines' ? { nativeEngineMatch: false, engineSource: 'profile' } : {}),
             candidates: []
           },
           engineName: engine.engineName,
@@ -734,27 +736,37 @@ export function createAppServer(options = {}) {
     } else if (!searchOpts.style) {
       searchOpts.style = style;
     }
-    if (reqArchitect) {
+    if (matchedNative) {
+      searchOpts.pureMode = true;
+      searchOpts.style = 'pure';
+      searchOpts.multiPV = (searchOpts.avoidRepetition || (searchOpts.contemptLevel || 0) >= 2) ? 2 : 1;
+      searchOpts.brilliantHunt = false;
+      searchOpts.architectMode = false;
+      searchOpts.sacrificeProbe = false;
+      searchOpts.brilliantLookahead = false;
+      searchOpts.deepVerify = false;
+      searchOpts.brilliantToleranceCp = 0;
+    } else if (reqArchitect) {
       searchOpts.architectMode = true;
       searchOpts.brilliantHunt = true;
       searchOpts.style = 'architect';
     }
     if (isMove) {
-      if (isPureMove) {
+      if (isPureMove || matchedNative) {
         searchOpts.pureMode = true;
         searchOpts.style = 'pure';
         searchOpts.multiPV = (searchOpts.avoidRepetition || (searchOpts.contemptLevel || 0) >= 2) ? 2 : 1;
-        if (!searchOpts.movetime) {
+        if (!searchOpts.movetime && isPureMove) {
           searchOpts.depth = Math.min(40, searchOpts.depth + 2);
         }
         searchOpts.deepVerify = false;
-        searchOpts.smartStop = false;
-        searchOpts.fastForcedMove = false;
+        searchOpts.smartStop = matchedNative ? !searchOpts.movetime : false;
+        searchOpts.fastForcedMove = Boolean(matchedNative);
         searchOpts.brilliantHunt = false;
         searchOpts.sacrificeProbe = false;
         searchOpts.brilliantLookahead = false;
         searchOpts.architectMode = false;
-        searchOpts.softTimeMs = clampInt(body.softTimeMs, 1000, 60000, 15000);
+        searchOpts.softTimeMs = clampInt(body.softTimeMs, 1000, 60000, matchedNative ? 8000 : 15000);
       } else {
         searchOpts.deepVerify = body.deepVerify !== false;
         searchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 8000);
@@ -788,6 +800,12 @@ export function createAppServer(options = {}) {
           searchOpts.sacrificeProbe = false;
           searchOpts.brilliantLookahead = false;
           searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
+        } else if (modeCfg.group === 'engines') {
+          searchOpts.brilliantHunt = false;
+          searchOpts.sacrificeProbe = false;
+          searchOpts.brilliantLookahead = false;
+          searchOpts.architectMode = false;
+          searchOpts.multiPV = Math.max(searchOpts.multiPV, modeCfg.minMultiPV || 6);
         } else if (style === 'kingless' || style === 'randomless' || style === 'pawnless' || style === 'tradeless') {
           const mcfgMove = getModeConfig(style);
           searchOpts.brilliantHunt = false;
@@ -809,7 +827,8 @@ export function createAppServer(options = {}) {
 
     try {
       const workerSlot = isMove ? clampInt(body.workerSlot, 0, 5, 0) : 0;
-      const eng = await getArenaWorkerEngine(body.enginePath, workerSlot);
+      const effectiveEnginePath = matchedNative ? matchedNative.path : body.enginePath;
+      const eng = await getArenaWorkerEngine(effectiveEnginePath, workerSlot);
       if (isMove && style === 'human') {
         if (eng.supportsLimitStrength) {
           searchOpts.limitStrength = { enabled: true, elo };
@@ -829,7 +848,7 @@ export function createAppServer(options = {}) {
       }
 
       let result = await eng.analyze(fen, searchOpts);
-      if (isMove && result && !result.pureMode && (style === 'human' || style === 'tal' || result.mode !== style)) {
+      if (isMove && result && !result.pureMode && !matchedNative && (style === 'human' || style === 'tal' || result.mode !== style)) {
         result = pickMoveForStyle(fen, result, {
           style,
           elo,
@@ -842,12 +861,34 @@ export function createAppServer(options = {}) {
           weaknessProfile: searchOpts.weaknessProfile || reqWeaknessProfile || null
         });
       }
+      if (result) {
+        if (matchedNative) {
+          result = {
+            ...result,
+            mode: modeCfg.id,
+            modeLabel: modeCfg.label,
+            modeAccent: modeCfg.accent,
+            pureMode: false,
+            nativeEngineMatch: true,
+            engineSource: 'native',
+            reason: `Echte ${modeCfg.label}-Binary (${matchedNative.name})`,
+            modeReasons: [`✓ Echte Binary: ${matchedNative.name}`]
+          };
+        } else if (modeCfg.group === 'engines') {
+          result = {
+            ...result,
+            nativeEngineMatch: false,
+            engineSource: 'profile'
+          };
+        }
+      }
       if (
         isMove &&
         workerSlot === 0 &&
         !options.enginePath &&
         options.enablePrefetch !== false &&
         !body.enginePath &&
+        !matchedNative &&
         !searchOpts.avoidRepetition &&
         !(searchOpts.contemptLevel > 0) &&
         !['loseless', 'randomless', 'custom', 'nemesis'].includes(style) &&
@@ -944,17 +985,31 @@ export function createAppServer(options = {}) {
       customProfile: reqUrl.searchParams.get('customProfile'),
       avoidRepetition: reqUrl.searchParams.get('avoidRepetition'),
       baseFen: reqUrl.searchParams.get('baseFen'),
-      moves: reqUrl.searchParams.get('moves')
+      moves: reqUrl.searchParams.get('moves'),
+      enginePath: reqUrl.searchParams.get('enginePath')
     };
     const searchOpts = {
       ...buildSearchOpts(params),
       preempt: true,
       signal: ac.signal
     };
+    const streamStyle = searchOpts.style || normalizeModeId(params.style) || 'brilliant';
+    const streamModeCfg = getModeConfig(streamStyle);
+    const matchedNative = !searchOpts.pureMode ? resolveNativeModelMatch(streamStyle, params.enginePath) : null;
     if (searchOpts.style === 'human') {
       delete searchOpts.style;
     }
-    if (searchOpts.pureMode) {
+    if (matchedNative) {
+      searchOpts.pureMode = true;
+      searchOpts.style = 'pure';
+      searchOpts.multiPV = clampInt(params.multiPV, 1, 5, 1);
+      searchOpts.architectMode = false;
+      searchOpts.brilliantHunt = false;
+      searchOpts.sacrificeProbe = false;
+      searchOpts.brilliantLookahead = false;
+      searchOpts.deepVerify = false;
+      searchOpts.brilliantToleranceCp = 0;
+    } else if (searchOpts.pureMode) {
       searchOpts.architectMode = false;
       searchOpts.brilliantHunt = false;
     } else if (searchOpts.architectMode) {
@@ -962,11 +1017,37 @@ export function createAppServer(options = {}) {
       searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
     }
 
+    const decorateStreamResult = (r) => {
+      if (!r) return r;
+      if (matchedNative) {
+        return {
+          ...r,
+          mode: streamModeCfg.id,
+          modeLabel: streamModeCfg.label,
+          modeAccent: streamModeCfg.accent,
+          pureMode: false,
+          nativeEngineMatch: true,
+          engineSource: 'native',
+          modeReasons: [`✓ Echte Binary: ${matchedNative.name}`]
+        };
+      }
+      if (streamModeCfg?.group === 'engines') {
+        return {
+          ...r,
+          nativeEngineMatch: false,
+          engineSource: 'profile'
+        };
+      }
+      return r;
+    };
+
     try {
-      const eng = await ensureEngine();
+      const eng = matchedNative
+        ? await getEngineForRequest(matchedNative.path)
+        : await ensureEngine();
       const finalResult = await eng.analyzeStream(fen, searchOpts, (partial) => {
         writeSse(res, 'progress', {
-          result: partial,
+          result: decorateStreamResult(partial),
           engineName: eng.engineName,
           supportsMultiPV: eng.supportsMultiPV
         });
@@ -975,11 +1056,11 @@ export function createAppServer(options = {}) {
       if (!ac.signal.aborted && !res.writableEnded) {
         writeSse(res, 'done', {
           gameOver: finalResult === null,
-          result: finalResult,
+          result: decorateStreamResult(finalResult),
           engineName: eng.engineName,
           supportsMultiPV: eng.supportsMultiPV
         });
-        if (!options.enginePath && !searchOpts.infinite && options.enablePrefetch !== false && !['nemesis', 'custom', 'randomless', 'loseless'].includes(searchOpts.style) && finalResult?.pv?.length >= 1) {
+        if (!options.enginePath && !matchedNative && !searchOpts.infinite && options.enablePrefetch !== false && !['nemesis', 'custom', 'randomless', 'loseless'].includes(searchOpts.style) && finalResult?.pv?.length >= 1) {
           try {
             const pChess = new Chess(fen);
             const mv = finalResult.pv[0];
@@ -1334,7 +1415,7 @@ export function createAppServer(options = {}) {
 
     // API-Routen
     if (req.method === 'GET' && pathname === '/api/status') {
-      const availableEngines = discoverLocalEngines(__dirname);
+      const availableEngines = scanAvailableEngines();
       return sendJson(res, 200, {
         ready: engine.ready,
         engineName: engine.engineName,
@@ -1350,6 +1431,7 @@ export function createAppServer(options = {}) {
         hardware: hw,
         maxHardware: getMaxHardware(),
         availableEngines,
+        installedEngineModels: getInstalledModelIds(availableEngines),
         recklessEngine: availableEngines.find((e) => /reckless/i.test(e.name)) || null,
         maxParallelBoards,
         playModes: listPlayModes(),
@@ -1360,7 +1442,7 @@ export function createAppServer(options = {}) {
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, {
         ok: true,
-        version: '9.0.0',
+        version: '10.0.0',
         ready: engine.ready,
         engineName: engine.engineName,
         maxParallelBoards
@@ -1368,26 +1450,70 @@ export function createAppServer(options = {}) {
     }
 
     if (req.method === 'GET' && pathname === '/api/engines') {
-      const availableEngines = discoverLocalEngines(__dirname);
+      const availableEngines = scanAvailableEngines();
       return sendJson(res, 200, {
         ok: true,
         activeEngine: engine.enginePath,
         activeEngineName: engine.engineName,
         availableEngines,
-        engineDir: __dirname,
-        catalog: ENGINE_DOWNLOAD_CATALOG
+        installedEngineModels: getInstalledModelIds(availableEngines),
+        engineDir: enginesDir,
+        catalog: enrichCatalogWithInstalled(availableEngines)
       });
     }
 
     if (req.method === 'POST' && pathname === '/api/engines/rescan') {
-      const availableEngines = discoverLocalEngines(__dirname);
+      const availableEngines = scanAvailableEngines();
       return sendJson(res, 200, {
         ok: true,
         count: availableEngines.length,
         activeEngine: engine.enginePath,
         activeEngineName: engine.engineName,
-        availableEngines
+        availableEngines,
+        installedEngineModels: getInstalledModelIds(availableEngines),
+        catalog: enrichCatalogWithInstalled(availableEngines)
       });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/engines/install') {
+      let body = {};
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+      const engineId = typeof body.engineId === 'string' ? body.engineId.trim().toLowerCase() : '';
+      const entry = getCatalogEntry(engineId);
+      if (!entry) {
+        return sendJson(res, 400, { ok: false, error: `Unbekannte Engine-ID: ${engineId || '(leer)'}` });
+      }
+      if (!entry.installable) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: `${entry.name} bietet keinen automatischen 1-Klick-Download (${entry.note || 'nur Stil-Profil oder manueller Download'}).`,
+          url: entry.releasesUrl || entry.url
+        });
+      }
+      try {
+        const installed = await installEngineFromCatalog(engineId, {
+          enginesDir,
+          fetchFn,
+          extractFn: typeof options.extractFn === 'function' ? options.extractFn : null
+        });
+        const availableEngines = scanAvailableEngines();
+        return sendJson(res, 200, {
+          ...installed,
+          availableEngines,
+          installedEngineModels: getInstalledModelIds(availableEngines),
+          catalog: enrichCatalogWithInstalled(availableEngines)
+        });
+      } catch (err) {
+        return sendJson(res, 502, {
+          ok: false,
+          error: err.message || 'Installation fehlgeschlagen',
+          url: entry.releasesUrl || entry.url
+        });
+      }
     }
 
     if (req.method === 'POST' && pathname === '/api/benchmark') {
@@ -1521,7 +1647,7 @@ export function createAppServer(options = {}) {
       try {
         let switched = null;
         if (typeof body.enginePath === 'string' && body.enginePath.trim()) {
-          const available = discoverLocalEngines(__dirname);
+          const available = scanAvailableEngines();
           const matched = available.find((e) => e.path === body.enginePath.trim() || e.name === body.enginePath.trim());
           if (!matched) {
             return sendJson(res, 400, { ok: false, error: 'Unbekannte lokale Engine' });
@@ -1661,7 +1787,7 @@ if (isDirectRun) {
   const { server, warmUp, shutdown } = createAppServer();
 
   server.listen(port, host, () => {
-    console.log(`Brilliant Chess v9.0 läuft unter http://${host}:${port}`);
+    console.log(`Brilliant Chess v10.0 läuft unter http://${host}:${port}`);
     warmUp();
   });
 

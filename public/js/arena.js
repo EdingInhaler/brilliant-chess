@@ -2209,6 +2209,10 @@ function applyRosterPreset(preset) {
     cfg.participants = ids;
     cfg.parallelBoards = Math.min(Math.max(1, Math.floor(ids.length / 2)), getMaxParallelBoards());
     showToast(`🤖 Engine-vs-Engine: ${ids.length} Teilnehmer gewählt`);
+  } else if (preset === 'engines_pack') {
+    cfg.participants = ['sf19', 'sf18', 'sf17', 'sf16', 'sf15', 'leela', 'alphazero', 'maia', 'torch', 'dragon', 'obsidian', 'berserk'].filter((id) => all.some((m) => m.id === id));
+    cfg.parallelBoards = Math.min(6, getMaxParallelBoards());
+    showToast(`🐟 SF 15–19, Leela & Legenden: ${cfg.participants.length} Modelle gewählt`);
   } else if (preset === 'newv8') {
     cfg.participants = ['pure', 'nemesis', 'knightless', 'bishopless', 'speedless', 'centerless', 'queenless'].filter((id) => all.some((m) => m.id === id));
     cfg.parallelBoards = Math.min(3, getMaxParallelBoards());

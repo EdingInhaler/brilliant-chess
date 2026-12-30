@@ -49,6 +49,12 @@ import {
   getTodayDateKey,
   normalizeWeaknessProfile,
   parsePgnSanMoves,
+  ENGINE_CATALOG,
+  evaluateEngineLegendCandidate,
+  findMatchingInstalledEngine,
+  installEngineFromCatalog,
+  isAllowedDownloadUrl,
+  selectReleaseAsset,
   resolveEnginePath,
   selectBrilliantOrBest,
   selectMoveByMode,
@@ -2037,7 +2043,7 @@ test('HTTP-Server v3.5: sacrificeProbe, brilliantLookahead, multiPV bis 20, sear
 });
 
 test('v3.6: Modus-Metadaten, Aliase und Stil-Differenzierung (crazy, aggressive, brilliant, gm, precise)', () => {
-  assert.equal(listPlayModes().length, 26);
+  assert.equal(listPlayModes().length, 38);
   assert.ok(PLAY_MODES.pure && PLAY_MODES.brilliant && PLAY_MODES.crazy && PLAY_MODES.aggressive);
   assert.equal(normalizeModeId('chaos'), 'crazy');
   assert.equal(normalizeModeId('tal'), 'tal');
@@ -2212,7 +2218,7 @@ test('HTTP-Server v3.6: playModes in /api/status, Modus-Felder, Cache-Trennung &
     // 1. /api/status liefert playModes (8 Einträge inkl. pure)
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(Array.isArray(status.playModes));
-    assert.equal(status.playModes.length, 26);
+    assert.equal(status.playModes.length, 38);
 
     // 2. SSE-Analyse liefert Modus-Metadaten & trennt Cache pro Modus
     const seenModes = new Set();
@@ -2366,7 +2372,7 @@ test('HTTP-Server v3.7: /api/status (maxHardware, supportsClearHash), /api/clear
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
     assert.ok(status.maxHardware?.threads >= 1);
     assert.ok(status.maxHardware?.hash >= 256);
-    assert.equal(status.playModes.length, 26);
+    assert.equal(status.playModes.length, 38);
 
     // 2. SSE mit pureMode=true liefert 100% Raw-Ergebnis + MultiPV 1 + Telemetrie
     const sseText = await (await fetch(
@@ -2677,7 +2683,7 @@ test('HTTP-Server v3.9: /api/status (13 playModes), /api/analyze-stream & /api/m
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 26);
+    assert.equal(status.playModes.length, 38);
     for (const id of ['trickieless', 'drawless', 'endgameless', 'gambitless', 'fortressless']) {
       assert.ok(status.playModes.some((m) => m.id === id), `playModes fehlt ${id}`);
     }
@@ -2944,7 +2950,7 @@ test('HTTP-Server v5.0: GET /api/book & paralleles POST /api/review (workers=2, 
 test('v5.1: Neue Modelle (loseless, kingless, checkless, pawnless, tradeless, randomless)', () => {
   const newIds = ['loseless', 'kingless', 'checkless', 'pawnless', 'tradeless', 'randomless'];
   const modes = listPlayModes();
-  assert.equal(modes.length, 26);
+  assert.equal(modes.length, 38);
   for (const id of newIds) {
     assert.ok(modes.some((m) => m.id === id), `Modus ${id} fehlt in listPlayModes()`);
   }
@@ -3039,7 +3045,7 @@ test('HTTP-Server v5.1: POST /api/move & SSE mit Loseless (ohne Buch, schlechtes
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 26);
+    assert.equal(status.playModes.length, 38);
 
     // Loseless überspringt Eröffnungsbuch und wählt schlechteren Zug als #1
     const loseRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3392,7 +3398,7 @@ test('HTTP-Server v6.1: GET /tournament.js, /api/status (20 playModes), POST /ap
     assert.match(await tRes.text(), /export function createTournament/);
 
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 26);
+    assert.equal(status.playModes.length, 38);
     assert.ok(status.playModes.some((m) => m.id === 'dirtyless'));
 
     const moveRes = await (await fetch(`${baseUrl}/api/move`, {
@@ -3787,7 +3793,7 @@ test('v7.0: Alle 20 Modi + Custom erhalten einheitlich Anti-Remis/Kampf-Contempt
     makeCand('d2d4', ['d2d4', 'd7d5', 'c2c4', 'e7e6'], { cp: 12, pvIdx: 3, san: 'd4' })
   ];
   const allModes = [...Object.keys(PLAY_MODES), 'custom'];
-  assert.equal(Object.keys(PLAY_MODES).length, 26);
+  assert.equal(Object.keys(PLAY_MODES).length, 38);
   for (const style of allModes) {
     const picked = selectMoveByMode(
       FENS.startpos,
@@ -3875,7 +3881,7 @@ test('HTTP-Server v7.0: GET /api/health, POST /api/benchmark & paralleler 6-Slot
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '9.0.0');
+    assert.equal(health.version, '10.0.0');
     assert.ok(health.maxParallelBoards >= 4 && health.maxParallelBoards <= 6);
 
     const benchRes = await fetch(`${baseUrl}/api/benchmark`, {
@@ -4063,10 +4069,10 @@ test('HTTP-Server v8.0: /api/health (8.0.0), /api/status (25 playModes) & POST /
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
-    assert.equal(health.version, '9.0.0');
+    assert.equal(health.version, '10.0.0');
 
     const status = await (await fetch(`${baseUrl}/api/status`)).json();
-    assert.equal(status.playModes.length, 26);
+    assert.equal(status.playModes.length, 38);
 
     const newIds = ['knightless', 'bishopless', 'speedless', 'centerless', 'queenless'];
     for (const style of newIds) {
@@ -4291,7 +4297,7 @@ test('v9.0: Multi-Engine-Turnier (enginePath + modelId) & HTTP /api/engines, /ap
   const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
-    assert.equal(health.version, '9.0.0');
+    assert.equal(health.version, '10.0.0');
 
     const engRes = await fetch(`${baseUrl}/api/engines`);
     assert.equal(engRes.status, 200);
@@ -4333,6 +4339,281 @@ test('v9.0: Multi-Engine-Turnier (enginePath + modelId) & HTTP /api/engines, /ap
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
+test('v10.0: 12 neue Engine-Legenden, Aliase, evaluateEngineLegendCandidate & Buch-Gewichtung', () => {
+  const legendIds = ['sf19', 'sf18', 'sf17', 'sf16', 'sf15', 'leela', 'alphazero', 'maia', 'torch', 'dragon', 'obsidian', 'berserk'];
+  for (const id of legendIds) {
+    assert.ok(PLAY_MODES[id], `PLAY_MODES fehlt ${id}`);
+    assert.equal(PLAY_MODES[id].group, 'engines', `${id} sollte group="engines" haben`);
+  }
+
+  assert.equal(normalizeModeId('stockfish19'), 'sf19');
+  assert.equal(normalizeModeId('stockfish-18'), 'sf18');
+  assert.equal(normalizeModeId('lc0'), 'leela');
+  assert.equal(normalizeModeId('az'), 'alphazero');
+  assert.equal(normalizeModeId('komodo'), 'dragon');
+
+  // AlphaZero schätzt Flügelbauernsturm, Maia natürliche Rochade/Entwicklung
+  const flankCand = makeCand('h2h4', ['h2h4', 'a7a6'], { cp: 32, pvIdx: 2, san: 'h4' });
+  const quietBest = makeCand('e2e3', ['e2e3', 'd7d5'], { cp: 40, pvIdx: 1, san: 'e3' });
+  const azFlank = evaluateEngineLegendCandidate(FENS.startpos, flankCand, quietBest, 'alphazero');
+  const azQuiet = evaluateEngineLegendCandidate(FENS.startpos, quietBest, quietBest, 'alphazero');
+  assert.ok(azFlank.netScore > azQuiet.netScore, 'AlphaZero sollte Flügelbauernsturm bevorzugen');
+
+  const castleFen = 'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4';
+  const castleCand = makeCand('e1g1', ['e1g1', 'd7d6'], { cp: 25, pvIdx: 2, san: 'O-O' });
+  const waitCand = makeCand('a2a3', ['a2a3', 'd7d6'], { cp: 30, pvIdx: 1, san: 'a3' });
+  const maiaCastle = evaluateEngineLegendCandidate(castleFen, castleCand, waitCand, 'maia');
+  const maiaWait = evaluateEngineLegendCandidate(castleFen, waitCand, waitCand, 'maia');
+  assert.ok(maiaCastle.netScore > maiaWait.netScore, 'Maia sollte natürliche Rochade bevorzugen');
+
+  // SF 19 bleibt 0 cp auf #1
+  const sf19Pick = selectMoveByMode(
+    FENS.startpos,
+    {
+      move: quietBest.move,
+      san: quietBest.san,
+      cp: quietBest.cp,
+      score: quietBest.cp,
+      scoreType: 'cp',
+      depth: 12,
+      candidates: [quietBest, flankCand]
+    },
+    { style: 'sf19' }
+  );
+  assert.equal(sf19Pick.move, quietBest.move);
+  assert.equal(sf19Pick.mode, 'sf19');
+
+  // Eröffnungsbuch-Gewichtung für Engine-Legenden
+  const leelaBook = listBookMoves(FENS.startpos, { style: 'leela' });
+  const sf19Book = listBookMoves(FENS.startpos, { style: 'sf19' });
+  assert.ok(leelaBook.length > 0 && leelaBook.every((m) => m.weight > 0));
+  assert.ok(sf19Book.length > 0 && sf19Book.every((m) => m.weight > 0));
+});
+
+test('v10.0: ENGINE_CATALOG (18 Engines), selectReleaseAsset & rekursives discoverLocalEngines in engines/', () => {
+  assert.equal(ENGINE_CATALOG.length, 18);
+  const catIds = new Set(ENGINE_CATALOG.map((e) => e.id));
+  for (const id of ['sf19', 'sf18', 'sf17', 'sf16', 'sf15', 'leela', 'reckless', 'obsidian', 'berserk', 'maia', 'dragon', 'torch', 'alphazero']) {
+    assert.ok(catIds.has(id), `ENGINE_CATALOG fehlt ${id}`);
+  }
+
+  const sfAssets = [
+    { name: 'stockfish-windows-x86-64-universal.zip', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip', size: 1024 },
+    { name: 'stockfish-windows-x86-64-sse41-popcnt.zip', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-sse41-popcnt.zip', size: 1024 },
+    { name: 'stockfish-ubuntu-x86-64-avx2.tar', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-ubuntu-x86-64-avx2.tar', size: 1024 }
+  ];
+  const winPick = selectReleaseAsset(sfAssets, { platform: 'win32', arch: 'x64', engineId: 'sf19' });
+  assert.equal(winPick?.name, 'stockfish-windows-x86-64-universal.zip');
+  const linPick = selectReleaseAsset(sfAssets, { platform: 'linux', arch: 'x64', engineId: 'sf19' });
+  assert.equal(linPick?.name, 'stockfish-ubuntu-x86-64-avx2.tar');
+
+  const lc0Assets = [
+    { name: 'lc0-v0.31.2-windows-gpu-nvidia-cuda.zip', browser_download_url: 'https://github.com/LeelaChessZero/lc0/releases/download/v0.31.2/lc0-v0.31.2-windows-gpu-nvidia-cuda.zip', size: 1024 },
+    { name: 'lc0-v0.31.2-windows-cpu-openblas.zip', browser_download_url: 'https://github.com/LeelaChessZero/lc0/releases/download/v0.31.2/lc0-v0.31.2-windows-cpu-openblas.zip', size: 1024 }
+  ];
+  const lc0Pick = selectReleaseAsset(lc0Assets, { platform: 'win32', arch: 'x64', engineId: 'leela' });
+  assert.equal(lc0Pick?.name, 'lc0-v0.31.2-windows-cpu-openblas.zip');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-v10-discover-'));
+  try {
+    const enginesDir = path.join(tmpDir, 'engines');
+    const nested = path.join(enginesDir, 'sf19', 'stockfish');
+    fs.mkdirSync(nested, { recursive: true });
+    const binName = process.platform === 'win32' ? 'stockfish-19.exe' : 'stockfish-19';
+    const binPath = path.join(nested, binName);
+    const authorsPath = path.join(nested, process.platform === 'win32' ? 'AUTHORS.exe' : 'AUTHORS');
+    fs.writeFileSync(binPath, 'fake-binary');
+    fs.writeFileSync(authorsPath, 'authors-file');
+    if (process.platform !== 'win32') {
+      fs.chmodSync(binPath, 0o755);
+      fs.chmodSync(authorsPath, 0o755);
+    }
+
+    const found = discoverLocalEngines(tmpDir, process.platform, { enginesDir });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].catalogId, 'sf19');
+    assert.equal(path.resolve(found[0].path), path.resolve(binPath));
+    assert.ok(findMatchingInstalledEngine('sf19', found));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v10.0: installEngineFromCatalog (Mock fetch + extract) & isAllowedDownloadUrl Sicherheitsprüfung', async () => {
+  assert.equal(isAllowedDownloadUrl('https://github.com/official-stockfish/Stockfish/releases/download/sf_19/sf.tar'), true);
+  assert.equal(isAllowedDownloadUrl('https://objects.githubusercontent.com/some/asset.zip'), true);
+  assert.equal(isAllowedDownloadUrl('http://github.com/official-stockfish/Stockfish/releases/download/sf_19/sf.tar'), false);
+  assert.equal(isAllowedDownloadUrl('https://evil.example.com/sf.zip'), false);
+  assert.equal(isAllowedDownloadUrl('file:///etc/passwd'), false);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-v10-install-'));
+  try {
+    const enginesDir = path.join(tmpDir, 'engines');
+    const mockFetch = async (url) => {
+      if (String(url).includes('api.github.com')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tag_name: 'sf_19',
+            assets: [
+              {
+                name: 'stockfish-ubuntu-x86-64-avx2.tar',
+                browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-ubuntu-x86-64-avx2.tar',
+                size: 16
+              }
+            ]
+          })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer
+      };
+    };
+    const mockExtract = async (_src, dst) => {
+      const sub = path.join(dst, 'stockfish');
+      fs.mkdirSync(sub, { recursive: true });
+      fs.writeFileSync(path.join(sub, 'stockfish-19'), '#!/bin/sh\necho ok\n');
+      fs.writeFileSync(path.join(sub, 'AUTHORS'), 'Stockfish authors\n');
+    };
+
+    const res = await installEngineFromCatalog('sf19', {
+      enginesDir,
+      platform: 'linux',
+      arch: 'x64',
+      fetchFn: mockFetch,
+      extractFn: mockExtract
+    });
+    assert.equal(res.ok, true);
+    assert.ok(res.installedPath && res.installedPath.endsWith('stockfish-19'), `Unerwarteter Pfad: ${res.installedPath}`);
+    assert.ok(!res.installedPath.endsWith('AUTHORS'));
+    if (process.platform !== 'win32') {
+      fs.accessSync(res.installedPath, fs.constants.X_OK);
+      assert.throws(() => fs.accessSync(path.join(enginesDir, 'sf19', 'stockfish', 'AUTHORS'), fs.constants.X_OK));
+    }
+
+    await assert.rejects(
+      () => installEngineFromCatalog('alphazero', { enginesDir, platform: 'linux', arch: 'x64', fetchFn: mockFetch, extractFn: mockExtract }),
+      /keinen automatischen 1-Klick-Download/i
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v10.0: HTTP /api/health (10.0.0), /api/status (38 Modelle), /api/engines (18 Katalog), /api/engines/install & Auto-Routing zu echter Binary', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-v10-http-'));
+  const enginesDir = path.join(tmpDir, 'engines');
+  const mockFetch = async (url) => {
+    if (String(url).includes('api.github.com')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: 'sf_19',
+          assets: [
+            {
+              name: process.platform === 'win32'
+                ? 'stockfish-windows-x86-64-universal.zip'
+                : 'stockfish-ubuntu-x86-64-avx2.tar',
+              browser_download_url: `https://github.com/official-stockfish/Stockfish/releases/download/sf_19/${process.platform === 'win32' ? 'stockfish-windows-x86-64-universal.zip' : 'stockfish-ubuntu-x86-64-avx2.tar'}`,
+              size: 16
+            }
+          ]
+        })
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer
+    };
+  };
+  const mockExtract = async (_src, dst) => {
+    const sub = path.join(dst, 'stockfish');
+    fs.mkdirSync(sub, { recursive: true });
+    const binName = process.platform === 'win32' ? 'stockfish-19.exe' : 'stockfish-19';
+    const binPath = path.join(sub, binName);
+    const wrapper = `#!/usr/bin/env node\nimport ${JSON.stringify(MOCK_UCI)};\n`;
+    fs.writeFileSync(binPath, wrapper);
+    if (process.platform !== 'win32') fs.chmodSync(binPath, 0o755);
+  };
+
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false,
+    enginesDir,
+    fetchFn: mockFetch,
+    extractFn: mockExtract
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const health = await (await fetch(`${baseUrl}/api/health`)).json();
+    assert.equal(health.version, '10.0.0');
+
+    const statusBefore = await (await fetch(`${baseUrl}/api/status`)).json();
+    assert.equal(statusBefore.playModes.length, 38);
+    assert.ok(Array.isArray(statusBefore.installedEngineModels));
+    assert.ok(!statusBefore.installedEngineModels.includes('sf19'));
+
+    const enginesBefore = await (await fetch(`${baseUrl}/api/engines`)).json();
+    assert.equal(enginesBefore.catalog.length, 18);
+    assert.equal(enginesBefore.catalog.find((c) => c.id === 'sf19')?.installed, false);
+
+    // Vor Installation: Stil-Profil-Fallback
+    const moveBefore = await (await fetch(`${baseUrl}/api/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style: 'sf19', useOpeningBook: false })
+    })).json();
+    assert.equal(moveBefore.result?.mode, 'sf19');
+    assert.equal(moveBefore.result?.engineSource, 'profile');
+    assert.equal(moveBefore.result?.nativeEngineMatch, false);
+
+    // Nicht installierbares Modell liefert 400
+    const badInstall = await fetch(`${baseUrl}/api/engines/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engineId: 'alphazero' })
+    });
+    assert.equal(badInstall.status, 400);
+
+    // Installation von sf19 liefert 200
+    const installRes = await fetch(`${baseUrl}/api/engines/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engineId: 'sf19' })
+    });
+    assert.equal(installRes.status, 200);
+    const installData = await installRes.json();
+    assert.equal(installData.ok, true);
+    assert.ok(installData.installedEngineModels.includes('sf19'));
+    assert.equal(installData.catalog.find((c) => c.id === 'sf19')?.installed, true);
+
+    // Nach Installation (POSIX): Auto-Routing zur installierten Binary
+    if (process.platform !== 'win32') {
+      const moveAfter = await (await fetch(`${baseUrl}/api/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style: 'sf19', useOpeningBook: false })
+      })).json();
+      assert.equal(moveAfter.result?.mode, 'sf19');
+      assert.equal(moveAfter.result?.nativeEngineMatch, true);
+      assert.equal(moveAfter.result?.engineSource, 'native');
+    }
+  } finally {
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

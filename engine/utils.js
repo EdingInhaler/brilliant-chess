@@ -8,7 +8,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const PROJECT_ROOT = path.resolve(__dirname, '..');
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-export const ENGINE_NAME_RE = /reckless|stockfish|dragon|komodo|berserk|ethereal|koivisto|lc0|leela|caissa|obsidian|alexandria|viridithas|clover|rubichess|chess/i;
+export const ENGINE_NAME_RE = /reckless|stockfish|sf[-_ ]?\d+|dragon|komodo|berserk|ethereal|koivisto|lc0|leela|lczero|caissa|obsidian|plentychess|integral|stormphrax|alexandria|viridithas|clover|rubichess|seer|maia|torch|chess/i;
+const IGNORED_EXTS = new Set([
+  '.js', '.mjs', '.cjs', '.json', '.md', '.txt', '.zip', '.tar', '.gz', '.7z', '.rar',
+  '.nnue', '.pb', '.dll', '.so', '.dylib', '.bat', '.cmd', '.sh', '.pdf', '.h', '.hpp',
+  '.c', '.cpp', '.py', '.html', '.css', '.png', '.svg', '.jpg', '.jpeg', '.ico'
+]);
+const IGNORED_BASENAMES = new Set([
+  'readme', 'license', 'licence', 'copying', 'authors', 'makefile',
+  'cmakelists', 'changelog', 'notice', 'contributing', 'todo', 'install', 'news'
+]);
 
 export const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 export const ATTACKER_ORDER = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
@@ -46,37 +55,97 @@ export function getMaxHardware() {
   return { cpuCount, totalMemMb, threads, hash };
 }
 
-/**
- * Findet lokale ausführbare UCI-Engine-Dateien im Projektordner.
- */
-export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.platform) {
-  const found = [];
-  let entries = [];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return found;
-  }
+function isIgnoredBinaryName(name) {
+  const lower = name.toLowerCase();
+  const ext = path.extname(lower);
+  const base = path.basename(lower, ext);
+  return IGNORED_BASENAMES.has(base) || /(unins|vcredist|vc_redist)/i.test(lower);
+}
 
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const name = entry.name;
-    const lower = name.toLowerCase();
-    const full = path.join(dir, name);
-    if (platform === 'win32') {
-      if (!lower.endsWith('.exe') || lower === 'node.exe') continue;
-      if (!ENGINE_NAME_RE.test(lower)) continue;
-      found.push({ name, path: full });
-    } else {
-      if (!ENGINE_NAME_RE.test(lower)) continue;
-      if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.json') || lower.endsWith('.md') || lower.endsWith('.txt')) continue;
-      try {
-        fs.accessSync(full, fs.constants.X_OK);
-        found.push({ name, path: full });
-      } catch {
-        // nicht ausführbar (z. B. Windows-.exe auf Linux)
+function isEngineBinaryCandidate(name, full, platform) {
+  if (isIgnoredBinaryName(name)) return false;
+  const lower = name.toLowerCase();
+  const ext = path.extname(lower);
+  if (platform === 'win32') {
+    if (ext !== '.exe' || lower === 'node.exe') return false;
+    return ENGINE_NAME_RE.test(lower);
+  }
+  if (IGNORED_EXTS.has(ext) || lower.endsWith('.tar.gz')) return false;
+  if (!ENGINE_NAME_RE.test(lower)) return false;
+  try {
+    fs.accessSync(full, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Findet lokale ausführbare UCI-Engine-Dateien im Projektordner und rekursiv in engines/ (Tiefe <= 3).
+ */
+export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.platform, { enginesDir = null } = {}) {
+  const found = [];
+  const seenPaths = new Set();
+
+  const pushEntry = (entry) => {
+    const resolved = path.resolve(entry.path);
+    if (seenPaths.has(resolved)) return;
+    seenPaths.add(resolved);
+    found.push(entry);
+  };
+
+  // 1. Projekt-Root (Tiefe 0 — bestehende Namen bleiben exakt erhalten)
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const full = path.join(dir, entry.name);
+      if (isEngineBinaryCandidate(entry.name, full, platform)) {
+        pushEntry({ name: entry.name, path: full, catalogId: null, relativeDir: '' });
       }
     }
+  } catch {
+    // non-fatal
+  }
+
+  // 2. engines/-Ordner rekursiv (Tiefe <= 3)
+  const effEnginesDir = enginesDir || path.join(dir, 'engines');
+  const walk = (curDir, depth, topSubDir) => {
+    if (depth > 3) return;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(curDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(curDir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+        walk(full, depth + 1, topSubDir || entry.name);
+      } else if (entry.isFile()) {
+        const lower = entry.name.toLowerCase();
+        if (isIgnoredBinaryName(entry.name)) continue;
+        const catalogId = topSubDir ? topSubDir.toLowerCase() : null;
+        const okMatch = isEngineBinaryCandidate(entry.name, full, platform)
+          || (catalogId && ENGINE_NAME_RE.test(catalogId) && isEngineBinaryCandidate(`${catalogId}-${entry.name}`, full, platform));
+        if (!okMatch) continue;
+        // Doppelte .exe-Basisprüfung auf Windows
+        if (platform === 'win32' && (path.extname(lower) !== '.exe' || lower === 'node.exe')) continue;
+        const relDir = path.relative(effEnginesDir, curDir).replace(/\\/g, '/');
+        const displayName = topSubDir ? `${topSubDir}/${entry.name}` : entry.name;
+        pushEntry({
+          name: displayName,
+          path: full,
+          catalogId,
+          relativeDir: relDir === '.' ? '' : relDir
+        });
+      }
+    }
+  };
+
+  if (effEnginesDir && path.resolve(effEnginesDir) !== path.resolve(dir)) {
+    walk(effEnginesDir, 0, null);
   }
 
   found.sort((a, b) => a.name.localeCompare(b.name));

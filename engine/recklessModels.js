@@ -1915,3 +1915,165 @@ export function evaluateNemesisCandidate(fen, cand, best, weaknessProfile = null
     targetedDimension
   };
 }
+
+/**
+ * Evaluator für Engine-Legenden & Versionen (Stockfish 15–19, Leela/Lc0, AlphaZero, Maia, Torch, Dragon, Obsidian, Berserk).
+ * Dient als stilgetreues Profil, solange die jeweilige lokale UCI-Binary nicht installiert ist.
+ */
+export function evaluateEngineLegendCandidate(fen, cand, best, style = 'sf19') {
+  const evalLossCp = getEvalLossCp(best, cand);
+  const empty = { rawScore: 0, netScore: -evalLossCp, evalLossCp, reasons: [] };
+  if (!cand?.move) return empty;
+  const pv = Array.isArray(cand.pv) && cand.pv.length > 0 ? cand.pv : [cand.move];
+  const spec = parseUciMove(cand.move);
+  if (!spec) return empty;
+
+  let chessStart;
+  let chessAfter;
+  let moveObj;
+  try {
+    chessStart = new Chess(fen);
+    chessAfter = new Chess(fen);
+    moveObj = chessAfter.move(spec);
+  } catch {
+    return empty;
+  }
+  if (!moveObj) return empty;
+
+  const myColor = chessStart.turn();
+  const oppColor = myColor === 'w' ? 'b' : 'w';
+  const oppKingStart = findKingSquareOnBoard(chessStart, oppColor);
+  const oppKingAfter = findKingSquareOnBoard(chessAfter, oppColor);
+  const myKingStart = findKingSquareOnBoard(chessStart, myColor);
+  const myKingAfter = findKingSquareOnBoard(chessAfter, myColor);
+  const oppDangerStart = kingZonePressure(chessStart, oppKingStart, myColor);
+  const oppDangerAfter = kingZonePressure(chessAfter, oppKingAfter, myColor);
+  const myDangerStart = kingZonePressure(chessStart, myKingStart, oppColor);
+  const myDangerAfter = kingZonePressure(chessAfter, myKingAfter, oppColor);
+  const tensionStart = countMutualTension(chessStart);
+  const tensionAfter = countMutualTension(chessAfter);
+  const passedStart = countPassedPawns(chessStart, myColor);
+  const passedAfter = countPassedPawns(chessAfter, myColor);
+  const isCastling = moveObj.san === 'O-O' || moveObj.san === 'O-O-O';
+  const isCheck = chessAfter.isCheck();
+  const isMate = chessAfter.isCheckmate();
+  const isCenter = CORE_CENTER.has(moveObj.to);
+  const isExtCenter = EXT_CENTER.has(moveObj.to);
+  const file = moveObj.to[0];
+  const fromRank = parseInt(moveObj.from[1], 10);
+  const toRank = parseInt(moveObj.to[1], 10);
+  const forward = myColor === 'w' ? toRank > fromRank : toRank < fromRank;
+  const inOppHalf = myColor === 'w' ? toRank >= 5 : toRank <= 4;
+  const queenTrade = isQueenTradeMove(fen, pv);
+  const hasSac = Boolean(cand.isBrilliantCandidate || (cand.sacrifice?.isSacrifice && !cand.sacrifice?._suppressedByFilter));
+  const pinInfo = ['b', 'r', 'q'].includes(moveObj.piece) ? detectPinOrXrayOnKingOrQueen(chessAfter, moveObj.to, myColor) : null;
+  const isFlankPawn = moveObj.piece === 'p' && (file === 'a' || file === 'h' || file === 'g' || file === 'b');
+
+  let rawScore = 0;
+  let lossWeight = 1.0;
+  const reasons = [];
+
+  if (style === 'sf19') {
+    if (cand === best) rawScore += 20;
+    if (passedAfter.total > passedStart.total || isCenter) rawScore += 4;
+    if (myDangerAfter <= myDangerStart) rawScore += 3;
+    lossWeight = 2.0;
+    reasons.push('SFNNv16 Präzision');
+  } else if (style === 'sf18') {
+    if (myDangerAfter <= myDangerStart) rawScore += 8;
+    if (tensionAfter >= tensionStart) rawScore += 7;
+    if (passedAfter.total > passedStart.total || passedAfter.advanced > passedStart.advanced) rawScore += 8;
+    if (isCenter) rawScore += 6;
+    lossWeight = 1.4;
+    reasons.push('SF 18 Correction-Stil');
+  } else if (style === 'sf17') {
+    if (isCheck || isMate) rawScore += 14;
+    if (isCenter) rawScore += 8;
+    if (myDangerAfter <= myDangerStart) rawScore += 6;
+    if (oppDangerAfter > oppDangerStart) rawScore += 10;
+    lossWeight = 1.2;
+    reasons.push('SF 17 Dual-NNUE');
+  } else if (style === 'sf16') {
+    if (inOppHalf && forward) rawScore += 9;
+    if (moveObj.captured) rawScore += 8;
+    if (tensionAfter > tensionStart) rawScore += 10;
+    if (isCenter || isExtCenter) rawScore += 6;
+    lossWeight = 1.0;
+    reasons.push('SF 16 Initiative');
+  } else if (style === 'sf15') {
+    if (oppDangerAfter > oppDangerStart) rawScore += 14;
+    if (isCheck) rawScore += 12;
+    if (moveObj.piece === 'p' && moveObj.captured) rawScore += 8;
+    if (pinInfo?.pinned) rawScore += 10;
+    lossWeight = 0.85;
+    reasons.push('SF 15 Hybrid-Angriff');
+  } else if (style === 'leela') {
+    if (inOppHalf && forward && moveObj.piece !== 'k') rawScore += 12;
+    if (myDangerAfter < myDangerStart || isCastling) rawScore += 12;
+    if (moveObj.piece === 'b' && !moveObj.captured) rawScore += 8;
+    if (hasSac) { rawScore += 18; reasons.push('Positionsopfer'); }
+    if (!queenTrade && findPieceSquares(chessStart, myColor, 'q').length > 0) rawScore += 6;
+    if (passedAfter.total > passedStart.total) rawScore += 10;
+    if (isCenter || isExtCenter) rawScore += 6;
+    lossWeight = 0.7;
+    reasons.unshift('Leela Raum & Aktivität');
+  } else if (style === 'alphazero') {
+    if (isFlankPawn && forward) { rawScore += 22; reasons.push('AlphaZero Flügelsturm'); }
+    if (hasSac) { rawScore += 24; reasons.push('Dynamisches Opfer'); }
+    if (inOppHalf && forward && moveObj.piece !== 'k') rawScore += 14;
+    if (oppDangerAfter > oppDangerStart) rawScore += 14;
+    if (tensionAfter > tensionStart) rawScore += 10;
+    if (isCheck) rawScore += 8;
+    lossWeight = 0.65;
+    if (!reasons.length) reasons.push('Dynamische Dominanz');
+  } else if (style === 'maia') {
+    if (isCastling) { rawScore += 26; reasons.push('Natürliche Rochade'); }
+    if (['n', 'b'].includes(moveObj.piece) && (myColor === 'w' ? fromRank === 1 : fromRank === 8)) {
+      rawScore += 20;
+      reasons.push('Natürliche Entwicklung');
+    }
+    if (moveObj.captured) rawScore += 16;
+    if (isCheck) rawScore += 14;
+    if (isCenter) rawScore += 14;
+    if (!forward && moveObj.piece !== 'k' && !moveObj.captured && !isCastling) rawScore -= 12;
+    lossWeight = 0.55;
+    if (!reasons.length) reasons.push('Maia Menschen-Zug');
+  } else if (style === 'torch') {
+    if (isMate) rawScore += 60;
+    else if (isCheck) rawScore += 16;
+    if (oppDangerAfter > oppDangerStart) rawScore += 18;
+    if (hasSac) rawScore += 16;
+    if (tensionAfter > tensionStart) rawScore += 12;
+    if (inOppHalf && forward) rawScore += 8;
+    lossWeight = 0.85;
+    reasons.push('Torch Angriffs-Taktik');
+  } else if (style === 'dragon') {
+    if (myDangerAfter <= myDangerStart) rawScore += 12;
+    if (isCastling) rawScore += 10;
+    if (passedAfter.total > passedStart.total || passedAfter.advanced > passedStart.advanced) rawScore += 16;
+    if (queenTrade && (best.scoreType === 'cp' && (best.cp ?? best.score ?? 0) >= 20)) rawScore += 12;
+    if (isCenter) rawScore += 10;
+    lossWeight = 0.8;
+    reasons.push('Dragon Positionsdruck');
+  } else if (style === 'obsidian') {
+    if (moveObj.piece === 'b' || moveObj.piece === 'n') rawScore += 9;
+    if (oppDangerAfter > oppDangerStart) rawScore += 12;
+    if (pinInfo?.pinned) rawScore += 12;
+    if (inOppHalf && forward) rawScore += 8;
+    if (isCenter || isExtCenter) rawScore += 8;
+    lossWeight = 0.85;
+    reasons.push('Obsidian Lc0-NNUE');
+  } else if (style === 'berserk') {
+    if (isCheck) rawScore += 14;
+    if (oppDangerAfter > oppDangerStart) rawScore += 16;
+    if (moveObj.piece === 'r' || moveObj.piece === 'q') rawScore += 8;
+    if (forward && inOppHalf) rawScore += 10;
+    if (moveObj.captured) rawScore += 10;
+    lossWeight = 0.75;
+    reasons.push('Berserk Tempo-Angriff');
+  }
+
+  const netScore = Math.round((rawScore - evalLossCp * lossWeight) * 10) / 10;
+  return { rawScore: Math.round(rawScore * 10) / 10, netScore, evalLossCp, reasons: reasons.slice(0, 3) };
+}
+

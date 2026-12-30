@@ -3566,18 +3566,43 @@ input[type='range'] { width: 100%; accent-color: var(--accent-green); cursor: po
 }
 .engine-dl-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .engine-dl-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 7px 8px;
+  gap: 5px;
+  padding: 8px 9px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border-subtle);
   font-size: 11px;
+}
+.engine-dl-card.is-installed {
+  border-color: rgba(129, 182, 76, 0.5);
+  background: rgba(129, 182, 76, 0.07);
+}
+.engine-dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.engine-dl-status {
+  font-size: 10px;
+  white-space: nowrap;
+}
+.engine-dl-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 2px;
 }
 .engine-dl-card a {
   color: #5eead4;
@@ -3586,6 +3611,16 @@ input[type='range'] { width: 100%; accent-color: var(--accent-green); cursor: po
 }
 .engine-dl-card a:hover {
   text-decoration: underline;
+}
+.mode-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.mode-group-head .mode-group-label {
+  margin-top: 0;
 }
 
 .weakness-body {

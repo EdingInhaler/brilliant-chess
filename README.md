@@ -1,6 +1,6 @@
-# Brilliant Chess v9.0
+# Brilliant Chess v10.0
 
-Lokales Schachstudio und Analyse-Labor auf Basis einer persistenten UCI-Engine (**Reckless 0.10.0** oder kompatible UCI-Engines wie **Stockfish**) — jetzt als **Nemesis, Multi-Engine & Live-Modes Edition** mit **26 eingebauten KI-Modellen** (neu: **`Nemesis`** gegen deine persönlichen Schwachstellen!), **Schwachstellen- & Eröffnungs-Scanner**, **Engine-vs-Engine-Turnieren**, **Engine-Manager**, **Blindschach**, **Hand & Brain**, **Figuren-Vorgabe (Handicap)**, **Daily Challenge (`📅 Tages-Rätsel`)**, **Command Palette (`Strg+K`)**, **6-Board-Turnieren**, **Archiv 2.0** und **Engine-Benchmark**.
+Lokales Schachstudio und Analyse-Labor auf Basis persistenter UCI-Engines (**Reckless**, **Stockfish 15–19**, **Leela/Lc0**, **Obsidian**, **Berserk** u. a.) — jetzt als **All-Engines & Legends Edition** mit **38 eingebauten KI-Modellen** (neu: **Stockfish 15.1–19**, **Leela (Lc0)**, **AlphaZero**, **Maia**, **Torch**, **Komodo Dragon**, **Obsidian**, **Berserk**!), **1-Klick GitHub Engine-Installer** (`engines/`), **automatischem Native-Routing**, **Schwachstellen-Scanner & Nemesis**, **Multi-Engine-Turnieren**, **Blindschach**, **Hand & Brain**, **Handicap**, **Daily Challenge** und **Command Palette (`Strg+K`)**.
 
 ## Installation & Updates über GitHub
 
@@ -10,12 +10,25 @@ cd brilliant-chess
 npm install
 ```
 
-Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) direkt in den Projektordner und starte:
+Lege deine lokale Engine-Binary (z. B. `reckless.exe` oder `stockfish.exe`) direkt in den Projektordner oder nach `engines/` — oder installiere offizielle Releases später per **1-Klick** im **Engine-Manager** (`⚙ Parameter` → `⬇ 1-Klick Install`).
 
 - **Windows:** Doppelklick auf **`start.bat`** *(Updates per **`update.bat`**)*
 - **Terminal:** `npm start` (Benchmark: `npm run bench`)
 
 Danach `http://127.0.0.1:3000` öffnen und einmal **`Strg+F5`** drücken.
+
+## Features in v10.0 (All-Engines & Legends Edition)
+
+- **12 neue Engine-Modelle & Legenden (`26 → 38`, `engine/recklessModels.js`, `engine/modes.js`, `engine/book.js`):**
+  - **Stockfish-Ära:** **`Stockfish 19`** (`0 cp · SFNNv16`), **`Stockfish 18`** (`≤ 5 cp · Corr.`), **`Stockfish 17.1`** (`≤ 8 cp · Dual`), **`Stockfish 16.1`** (`≤ 12 cp · WDL`), **`Stockfish 15.1`** (`≤ 16 cp · Hybrid`).
+  - **Neuronale Netze & Legenden:** **`Leela (Lc0)`** (`≤ 22 cp · MCTS`), **`AlphaZero`** (`≤ 26 cp`), **`Maia (Human-NN)`** (`≤ 45 cp`), **`Torch`** (`≤ 14 cp`), **`Komodo Dragon`** (`≤ 16 cp`), **`Obsidian`** (`≤ 14 cp`), **`Berserk`** (`≤ 18 cp`).
+- **Echter 1-Klick GitHub Engine-Installer & 18-Engine-Katalog (`engine/engineCatalog.js`, `server.js`):**
+  - `POST /api/engines/install` lädt offizielle GitHub-Releases sicher (HTTPS + Host-Allowlist, 180 MB Limit, Pfad-Traversal-Schutz) für **Stockfish 15.1–19**, **Leela/Lc0** (CPU/OpenBLAS bevorzugt), **Reckless**, **Obsidian**, **PlentyChess**, **Berserk**, **Caissa**, **Viridithas**, **Integral** und **Alexandria** direkt nach `engines/<id>/` (gitignored).
+  - *Hinweis:* **Maia**, **Komodo Dragon**, **Torch** und **AlphaZero** sind sofort als **Stil-Profile** spielbar (mit Info-/Download-Links, ohne automatischen Release-Installer).
+- **Rekursive Engine-Erkennung & Auto-Routing (`engine/utils.js`, `engine/uci.js`, `server.js`):**
+  - Scannt den Projektordner und `engines/` rekursiv (Tiefe ≤ 3); `uci.js` startet Binaries mit eigenem Arbeitsverzeichnis (`cwd`), damit z. B. `engines/leela/` Gewichte/DLLs findet.
+  - Sobald eine passende echte Binary für z. B. `sf19`, `sf18` oder `leela` installiert ist, routet der Server Anfragen automatisch zur **echten Binary** (`nativeEngineMatch: true`, `engineSource: 'native'`, `✓` im Verdict-Badge); ohne Binary läuft transparent das jeweilige **Stil-Profil** (`engineSource: 'profile'`).
+- **Arena & UI-Updates:** Neue Gruppe **`Engine-Modelle & Legenden`** inkl. **`⬇ Echte Binaries`**-Button, nachgepflegter **`🎯 Nemesis`**-Button, Schnell-Duelle (**`🐟 SF19 vs 🦁 Leela`**, **`🌌 AZ vs 🔥 Torch`**), Turnier-Preset **`🐟 SF 15–19 & Leela`**, Command-Palette-Eintrag und `GET /api/health` Version **`10.0.0`**.
 
 ## Features in v9.0 (Nemesis, Multi-Engine & Live-Modes Edition)
 

@@ -23,6 +23,7 @@ import {
   evaluateDirtylessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
+  evaluateEngineLegendCandidate,
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
@@ -45,6 +46,7 @@ export {
   evaluateDirtylessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
+  evaluateEngineLegendCandidate,
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
@@ -492,6 +494,222 @@ export const PLAY_MODES = {
     architectMode: false,
     description: 'Analysiert dein persönliches Schwachstellen-Profil und steuert gezielt deine schwächsten Eröffnungen und Taktik-Lücken an (≤ 35 cp).'
   },
+  sf19: {
+    id: 'sf19',
+    group: 'engines',
+    label: 'Stockfish 19',
+    shortLabel: 'SF 19',
+    badge: '🐟 SF 19',
+    accent: '#4caf50',
+    limitLabel: '0 cp · SFNNv16',
+    maxLossCp: 0,
+    maxWinDropPct: 0.5,
+    minEvalCp: null,
+    minMultiPV: 3,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Neueste Stockfish-Generation (0 cp Präzision / echte Binary automatisch bei Installation).'
+  },
+  sf18: {
+    id: 'sf18',
+    group: 'engines',
+    label: 'Stockfish 18',
+    shortLabel: 'SF 18',
+    badge: '🐟 SF 18',
+    accent: '#66bb6a',
+    limitLabel: '≤ 5 cp · Corr.',
+    maxLossCp: 5,
+    maxWinDropPct: 0.8,
+    minEvalCp: -40,
+    minMultiPV: 4,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Stockfish 18 Stil: Correction-History-Kontrolle, starke Festungs- & Patt-Erkennung (≤ 5 cp).'
+  },
+  sf17: {
+    id: 'sf17',
+    group: 'engines',
+    label: 'Stockfish 17.1',
+    shortLabel: 'SF 17',
+    badge: '🐟 SF 17',
+    accent: '#81c784',
+    limitLabel: '≤ 8 cp · Dual',
+    maxLossCp: 8,
+    maxWinDropPct: 1.0,
+    minEvalCp: -45,
+    minMultiPV: 4,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Stockfish 17.1 Dual-NNUE Stil: blitzschnelle Taktik, Zentrum & Sicherheit (≤ 8 cp).'
+  },
+  sf16: {
+    id: 'sf16',
+    group: 'engines',
+    label: 'Stockfish 16.1',
+    shortLabel: 'SF 16',
+    badge: '🐟 SF 16',
+    accent: '#26a69a',
+    limitLabel: '≤ 12 cp · WDL',
+    maxLossCp: 12,
+    maxWinDropPct: 1.3,
+    minEvalCp: -50,
+    minMultiPV: 5,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Stockfish 16.1 Ära: reine NNUE-Initiative & dynamische Schlagzüge (≤ 12 cp).'
+  },
+  sf15: {
+    id: 'sf15',
+    group: 'engines',
+    label: 'Stockfish 15.1',
+    shortLabel: 'SF 15',
+    badge: '🐟 SF 15',
+    accent: '#00897b',
+    limitLabel: '≤ 16 cp · Hybrid',
+    maxLossCp: 16,
+    maxWinDropPct: 1.8,
+    minEvalCp: -60,
+    minMultiPV: 5,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Stockfish 15.1 Hybrid-Klassiker: scharfer Königsangriff & Linienöffnung (≤ 16 cp).'
+  },
+  leela: {
+    id: 'leela',
+    group: 'engines',
+    label: 'Leela (Lc0)',
+    shortLabel: 'Leela',
+    badge: '🦁 Lc0',
+    accent: '#42a5f5',
+    limitLabel: '≤ 22 cp · MCTS',
+    maxLossCp: 22,
+    maxWinDropPct: 2.2,
+    minEvalCp: -70,
+    minMultiPV: 6,
+    sacrificeProbe: true,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Neuronales MCTS-Positionsspiel: Raumvorteil, Läuferpaar, Prophylaxe & Positionsopfer (≤ 22 cp).'
+  },
+  alphazero: {
+    id: 'alphazero',
+    group: 'engines',
+    label: 'AlphaZero',
+    shortLabel: 'AlphaZero',
+    badge: '🌌 AZ',
+    accent: '#9575cd',
+    limitLabel: '≤ 26 cp · Legende',
+    maxLossCp: 26,
+    maxWinDropPct: 2.6,
+    minEvalCp: -80,
+    minMultiPV: 6,
+    sacrificeProbe: true,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'DeepMind-Legende: Flügelbauernstürme (a/h), Raum-Quetschung & dynamische Opfer (≤ 26 cp).'
+  },
+  maia: {
+    id: 'maia',
+    group: 'engines',
+    label: 'Maia (Human-NN)',
+    shortLabel: 'Maia',
+    badge: '🧠 Maia',
+    accent: '#ffb74d',
+    limitLabel: '≤ 45 cp · Human',
+    maxLossCp: 45,
+    maxWinDropPct: 4.5,
+    minEvalCp: -100,
+    minMultiPV: 8,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Menschliches neuronales Netz: natürliche Entwicklung, frühe Rochade & naheliegende Züge (≤ 45 cp).'
+  },
+  torch: {
+    id: 'torch',
+    group: 'engines',
+    label: 'Torch',
+    shortLabel: 'Torch',
+    badge: '🔥 Torch',
+    accent: '#ff5722',
+    limitLabel: '≤ 14 cp · TCEC',
+    maxLossCp: 14,
+    maxWinDropPct: 1.5,
+    minEvalCp: -55,
+    minMultiPV: 6,
+    sacrificeProbe: true,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Chess.com TCEC-Stil: kompromisslose Taktik, direkter Königsangriff & Initiative (≤ 14 cp).'
+  },
+  dragon: {
+    id: 'dragon',
+    group: 'engines',
+    label: 'Komodo Dragon',
+    shortLabel: 'Dragon',
+    badge: '🐉 Dragon',
+    accent: '#a1887f',
+    limitLabel: '≤ 16 cp · Pos.',
+    maxLossCp: 16,
+    maxWinDropPct: 1.6,
+    minEvalCp: -50,
+    minMultiPV: 5,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Komodo Dragon Stil: gesunde Struktur, Freibauern, Prophylaxe & Zermürbung (≤ 16 cp).'
+  },
+  obsidian: {
+    id: 'obsidian',
+    group: 'engines',
+    label: 'Obsidian',
+    shortLabel: 'Obsidian',
+    badge: '🪨 Obsidian',
+    accent: '#7e57c2',
+    limitLabel: '≤ 14 cp · NNUE',
+    maxLossCp: 14,
+    maxWinDropPct: 1.5,
+    minEvalCp: -50,
+    minMultiPV: 5,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: false,
+    architectMode: false,
+    description: 'Lc0-trainierte NNUE-Spitzen-Engine: vereint Diagonalen-/Raumdruck mit Schärfe (≤ 14 cp).'
+  },
+  berserk: {
+    id: 'berserk',
+    group: 'engines',
+    label: 'Berserk',
+    shortLabel: 'Berserk',
+    badge: '⚡ Berserk',
+    accent: '#ef5350',
+    limitLabel: '≤ 18 cp · Tempo',
+    maxLossCp: 18,
+    maxWinDropPct: 1.8,
+    minEvalCp: -60,
+    minMultiPV: 6,
+    sacrificeProbe: false,
+    brilliantLookahead: false,
+    brilliantHunt: true,
+    architectMode: false,
+    description: 'Aggressives UCI-Schach: Tempo, offene Linien & direkter Königsangriff (≤ 18 cp).'
+  },
   gm: {
     id: 'gm',
     group: 'classic',
@@ -555,6 +773,18 @@ export function normalizeModeId(raw) {
   if (['center', 'centre', 'zentrum', 'classical', 'steinitz'].includes(lower)) return 'centerless';
   if (['queen', 'queens', 'dame', 'damen', 'queenrush'].includes(lower)) return 'queenless';
   if (['nemesis', 'weakness', 'weaknessless', 'counter', 'hunter', 'rival', 'schwachstelle', 'anti', 'antidu'].includes(lower)) return 'nemesis';
+  if (['sf19', 'stockfish19', 'stockfish-19', 'sf_19', 'stockfish_19'].includes(lower)) return 'sf19';
+  if (['sf18', 'stockfish18', 'stockfish-18', 'sf_18', 'stockfish_18'].includes(lower)) return 'sf18';
+  if (['sf17', 'sf17.1', 'stockfish17', 'stockfish-17', 'sf_17', 'stockfish17.1'].includes(lower)) return 'sf17';
+  if (['sf16', 'sf16.1', 'stockfish16', 'stockfish-16', 'sf_16', 'stockfish16.1'].includes(lower)) return 'sf16';
+  if (['sf15', 'sf15.1', 'stockfish15', 'stockfish-15', 'sf_15', 'stockfish15.1'].includes(lower)) return 'sf15';
+  if (['leela', 'lc0', 'lczero', 'leelachesszero', 'leelaless'].includes(lower)) return 'leela';
+  if (['alphazero', 'az', 'alpha0'].includes(lower)) return 'alphazero';
+  if (['maia', 'maia1500', 'maia1900', 'maiachess'].includes(lower)) return 'maia';
+  if (['torch', 'torch2', 'torchchess'].includes(lower)) return 'torch';
+  if (['dragon', 'komodo', 'komododragon', 'dragon3'].includes(lower)) return 'dragon';
+  if (['obsidian', 'obsidian16'].includes(lower)) return 'obsidian';
+  if (['berserk', 'berserk14'].includes(lower)) return 'berserk';
   if (lower === 'custom') return 'custom';
   if (lower === 'tal' || lower === 'precise' || Object.prototype.hasOwnProperty.call(PLAY_MODES, lower)) {
     return lower;
@@ -1463,6 +1693,38 @@ export function selectMoveByMode(
         modeReasons: picked.eval.reasons.length ? picked.eval.reasons : ['Anti-Du Zielsetzung']
       }
     );
+  }
+
+  const ENGINE_LEGEND_STYLES = new Set([
+    'sf19', 'sf18', 'sf17', 'sf16', 'sf15',
+    'leela', 'alphazero', 'maia', 'torch', 'dragon', 'obsidian', 'berserk'
+  ]);
+  if (ENGINE_LEGEND_STYLES.has(normStyle)) {
+    if (normStyle === 'sf19' || cfg.maxLossCp === 0) {
+      return buildModeResult(result, best, cfg, `${cfg.label} (0 cp · Stil-Profil): SFNNv16 Präzision`, {
+        isBrilliant: false,
+        isBrilliantSetup: false,
+        modeReasons: ['SFNNv16 Präzision']
+      });
+    }
+    const pool = filterNearPerfectPool(candidates, {
+      maxLossCp: cfg.maxLossCp,
+      maxWinDropPct: cfg.maxWinDropPct,
+      minEvalCp: cfg.minEvalCp,
+      onlyMoveGapCp: Math.max(45, (cfg.maxLossCp || 15) + 18)
+    });
+    const scored = pool.map((c) => ({ cand: c, eval: evaluateEngineLegendCandidate(fen, c, best, normStyle) }));
+    const bestEntry = scored.find((s) => s.cand === best) || scored[0];
+    scored.sort((a, b) => b.eval.netScore - a.eval.netScore);
+    const top = scored[0];
+    const shouldSwitch = Boolean(top && top.cand !== best && (top.eval.netScore - bestEntry.eval.netScore) >= 6);
+    const picked = shouldSwitch ? top : bestEntry;
+    const lossTag = formatLossTag(picked.eval.evalLossCp);
+    const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
+    return buildModeResult(result, picked.cand, cfg, `${cfg.label} (${lossTag}): ${topReasons || 'Engine-Stil-Profil'}`, {
+      isBrilliantSetup: false,
+      modeReasons: picked.eval.reasons.length ? picked.eval.reasons : [cfg.label]
+    });
   }
 
   if (normStyle === 'custom') {

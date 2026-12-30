@@ -50,6 +50,7 @@ export {
   evaluateDirtylessCandidate,
   evaluateDrawlessCandidate,
   evaluateEndgamelessCandidate,
+  evaluateEngineLegendCandidate,
   evaluateFortresslessCandidate,
   evaluateGambitlessCandidate,
   evaluateKinglessCandidate,
@@ -80,6 +81,15 @@ export { listBookMoves, pickBookMove } from './engine/book.js';
 export { decodePolyglotMove, probeCustomBook } from './engine/polyglot.js';
 export { fetchOnlineGames } from './engine/gameImport.js';
 export { generateChess960Fen, isValidChess960BackRank } from './engine/chess960.js';
+export {
+  ENGINE_CATALOG,
+  enrichCatalogWithInstalled,
+  findMatchingInstalledEngine,
+  getCatalogEntry,
+  installEngineFromCatalog,
+  isAllowedDownloadUrl,
+  selectReleaseAsset
+} from './engine/engineCatalog.js';
 export {
   DEFAULT_WEAKNESS_PROFILE,
   WEAKNESS_DIMENSIONS,

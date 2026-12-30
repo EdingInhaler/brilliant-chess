@@ -394,6 +394,7 @@ export async function fetchStatus() {
       state.availableEngines = data.availableEngines;
       cbs.onEnginesLoaded?.();
     }
+    state.installedEngineModels = Array.isArray(data.installedEngineModels) ? data.installedEngineModels : [];
     if (Array.isArray(data.availableEngines) && el.selectEngine) {
       if (data.availableEngines.length > 1) {
         el.selectEngine.innerHTML = '';

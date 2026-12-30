@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Brilliant Chess v8.0 — Lokales Schachstudio mit 25 Reckless-Modellen</title>
-  <meta name="description" content="Open-Source Schachstudio mit Reckless/Stockfish, 25 KI-Modellen, Command Palette (Strg+K), 6-Board-Turnieren, Kreuztabelle & Podium, Archiv 2.0 mit JSON-Backup, Game Review und Chess960." />
+  <title>Brilliant Chess v10.0 — Lokales Schachstudio mit 38 KI-Modellen</title>
+  <meta name="description" content="Open-Source Schachstudio mit Stockfish 15–19, Leela/Lc0, AlphaZero, Maia, Torch, Dragon, Obsidian, Berserk, Reckless, 1-Klick Engine-Installer, Turnieren und Game Review." />
   <style>
     :root {
       --bg: #1e1d1a;
@@ -114,24 +114,25 @@
 <body>
   <div class="wrap">
     <header>
-      <div class="brand"><span class="badge">!!</span> Brilliant Chess v9.0</div>
+      <div class="brand"><span class="badge">!!</span> Brilliant Chess v10.0</div>
       <a class="btn" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">GitHub Repo →</a>
     </header>
 
     <section class="hero">
-      <h1>Grandmaster Studio mit <span>26 KI-Modellen</span></h1>
-      <p>Spiele gegen <strong>Nemesis</strong> (nutzt deine persönlichen Schwachstellen!), <strong>Reckless Max (0 cp)</strong>, <strong>Knightless</strong>, <strong>Dirtyless</strong> &amp; <strong>Loseless</strong> — mit Schwachstellen-Scanner, Engine-vs-Engine-Turnieren, Blindschach, Hand &amp; Brain, Handicap und Daily Challenge.</p>
+      <h1>Grandmaster Studio mit <span>38 KI-Modellen</span></h1>
+      <p>Spiele gegen <strong>Stockfish 15–19</strong>, <strong>Leela (Lc0)</strong>, <strong>AlphaZero</strong>, <strong>Maia</strong>, <strong>Torch</strong>, <strong>Dragon</strong>, <strong>Obsidian</strong>, <strong>Berserk</strong>, <strong>Nemesis</strong> &amp; <strong>Reckless Max (0 cp)</strong> — mit <strong>1-Klick Engine-Installer</strong>, automatischem Native-Routing, Schwachstellen-Scanner, Turnieren, Blindschach, Hand &amp; Brain und Daily Challenge.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">Kostenlos auf GitHub holen</a>
-        <a class="btn" href="#modelle">Alle 26 Modelle ansehen</a>
+        <a class="btn" href="#modelle">Alle 38 Modelle ansehen</a>
       </div>
     </section>
 
     <section class="features">
+      <div class="card"><h3>🐟 Stockfish 15–19, Leela &amp; Legenden</h3><p>12 neue Engine-Modelle sofort spielbar — mit <strong>1-Klick-Install</strong> echter GitHub-Release-Binaries (<code>engines/</code>) &amp; automatischem Native-Routing.</p></div>
       <div class="card"><h3>🎯 Schwächen-Scanner &amp; Nemesis</h3><p>Scannt Archiv- &amp; Chess.com/Lichess-Partien nach deinen schwächsten ECOs, Taktik-Lücken &amp; Phasen-Fehlern — Nemesis spielt gezielt dagegen, plus 1-Klick-Export als Trainer-Puzzles.</p></div>
-      <div class="card"><h3>🤖 Engine-vs-Engine &amp; Manager</h3><p>Multi-Engine-Turniere über alle 5 Formate &amp; bis zu 6 parallele Bretter (z. B. Reckless vs. Stockfish) plus Engine-Manager mit Rescan &amp; Download-Links.</p></div>
+      <div class="card"><h3>🤖 Engine-vs-Engine &amp; Manager</h3><p>Multi-Engine-Turniere über alle 5 Formate &amp; bis zu 6 parallele Bretter (z. B. SF19 vs. Leela vs. Reckless) plus 18-Engine-Katalog mit 1-Klick-Install &amp; Rescan.</p></div>
       <div class="card"><h3>🙈 Live-Modi &amp; Varianten</h3><p>Blindschach (Taste <code>B</code> + Kurz-zeigen), Hand &amp; Brain (Engine ruft Figurart auf), Figuren-Vorgabe / Handicap (6 Stufen) &amp; 📅 Tages-Rätsel mit Serie.</p></div>
-      <div class="card"><h3>🔍 Command Palette (Strg+K)</h3><p>Fuzzy-Schnellsuche über alle 26 Modelle, Custom-Modelle, Modi &amp; Aktionen — plus Tastenkürzel-Hilfe (<code>?</code>) &amp; <code>↗ Lichess</code>-Link.</p></div>
+      <div class="card"><h3>🔍 Command Palette (Strg+K)</h3><p>Fuzzy-Schnellsuche über alle 38 Modelle, Custom-Modelle, Engine-Installer, Modi &amp; Aktionen — plus Tastenkürzel-Hilfe (<code>?</code>) &amp; <code>↗ Lichess</code>-Link.</p></div>
       <div class="card"><h3>📚 Archiv 2.0 &amp; JSON-Backup</h3><p>Gespeicherte Turnier-Historie, aufklappbare Head-to-Head-Bilanz, Ø Genauigkeit %, gespeicherte Fehler &amp; 1-Klick-Export/Import inkl. Schwachstellen-Profil.</p></div>
       <div class="card"><h3>🛠 Custom-Modelle &amp; Vorlagen</h3><p>Erstelle und bearbeite eigene Modelle mit 4 Starter-Vorlagen (Berserker, Festung, Chaos-König, Opfer-Wahn) &amp; 7 Gewichtungs-Reglern.</p></div>
       <div class="card"><h3>📊 Auto-Live-Review (Chess.com-Style)</h3><p>Automatische Hintergrund-Bewertung (<code>!!</code> bis <code>??</code>), 10 Kategorien, Genauigkeit, Coach, parallele Auswertung &amp; 1-Klick-Export als Puzzle.</p></div>
@@ -139,9 +140,10 @@
     </section>
 
     <section id="modelle">
-      <h2 class="section-title">Alle 26 eingebauten Modelle</h2>
+      <h2 class="section-title">Alle 38 eingebauten Modelle</h2>
       <div class="filters" role="group" aria-label="Modelle filtern">
-        <button class="filter-btn active" data-filter="all">Alle (26)</button>
+        <button class="filter-btn active" data-filter="all">Alle (38)</button>
+        <button class="filter-btn" data-filter="engines">Engines &amp; Legenden (12)</button>
         <button class="filter-btn" data-filter="reckless">Reckless-Modelle (15)</button>
         <button class="filter-btn" data-filter="fun">Fun &amp; Anti (4)</button>
         <button class="filter-btn" data-filter="classic">Klassisch (7)</button>
@@ -154,19 +156,31 @@
       <ol>
         <li><code>git clone https://github.com/EdingInhaler/brilliant-chess.git</code></li>
         <li>In den Ordner wechseln und <code>npm install</code> ausführen.</li>
-        <li>Lokale UCI-Engine (z. B. <code>reckless.exe</code> oder <code>stockfish.exe</code>) in den Ordner legen.</li>
+        <li>Lokale UCI-Engine (z. B. <code>reckless.exe</code> oder <code>stockfish.exe</code>) in den Projektordner oder <code>engines/</code> legen — oder später per <strong>1-Klick</strong> im Engine-Manager laden.</li>
         <li>Windows: Doppelklick auf <code>start.bat</code> (Updates per <code>update.bat</code>) — sonst <code>npm start</code>.</li>
         <li>Im Browser <code>http://127.0.0.1:3000</code> öffnen und loslegen!</li>
       </ol>
     </section>
 
     <footer>
-      Brilliant Chess v9.0 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
+      Brilliant Chess v10.0 · Open Source unter <a href="https://github.com/EdingInhaler/brilliant-chess" target="_blank" rel="noopener">github.com/EdingInhaler/brilliant-chess</a>
     </footer>
   </div>
 
   <script>
     const MODELS = [
+      ['engines', 'Stockfish 19 (v10.0)', '0 cp · SFNNv16', '#4caf50', 'Neueste Stockfish-Generation (1-Klick Binary oder sofort als Stil-Profil).'],
+      ['engines', 'Stockfish 18 (v10.0)', '≤ 5 cp · Corr.', '#66bb6a', 'Correction-History-Kontrolle & starke Festungs-/Patt-Erkennung.'],
+      ['engines', 'Stockfish 17.1 (v10.0)', '≤ 8 cp · Dual', '#81c784', 'Dual-NNUE-Ära: blitzschnelle Taktik, Zentrum & Sicherheit.'],
+      ['engines', 'Stockfish 16.1 (v10.0)', '≤ 12 cp · WDL', '#26a69a', 'Erste reine NNUE-Generation ohne HCE-Bewertung.'],
+      ['engines', 'Stockfish 15.1 (v10.0)', '≤ 16 cp · Hybrid', '#00897b', 'Hybrid-Klassiker: scharfer Königsangriff & Linienöffnung.'],
+      ['engines', 'Leela / Lc0 (v10.0)', '≤ 22 cp · MCTS', '#42a5f5', 'Neuronales MCTS-Positionsspiel, Raumvorteil & Positionsopfer.'],
+      ['engines', 'AlphaZero (v10.0)', '≤ 26 cp · Legende', '#9575cd', 'DeepMind-Stil: Flügelbauernstürme (a/h), Raum-Quetschung & Opfer.'],
+      ['engines', 'Maia (v10.0)', '≤ 45 cp · Human', '#ffb74d', 'Menschliches neuronales Netz: natürliche Entwicklung & frühe Rochade.'],
+      ['engines', 'Torch (v10.0)', '≤ 14 cp · TCEC', '#ff5722', 'Chess.com TCEC-Stil: kompromisslose Taktik & Königsangriff.'],
+      ['engines', 'Komodo Dragon (v10.0)', '≤ 16 cp · Pos.', '#a1887f', 'Gesunde Struktur, Freibauern, Prophylaxe & Zermürbung.'],
+      ['engines', 'Obsidian (v10.0)', '≤ 14 cp · NNUE', '#7e57c2', 'Lc0-trainierte NNUE-Engine: Diagonalen-/Raumdruck mit Schärfe.'],
+      ['engines', 'Berserk (v10.0)', '≤ 18 cp · Tempo', '#ef5350', 'Aggressives UCI-Schach: Tempo, offene Linien & Angriff.'],
       ['reckless', 'Reckless Max', '0 cp · Raw', '#ff7a18', '100% der objektiv stärkste Zug (MultiPV 1, volle Hardware).'],
       ['reckless', 'Nemesis (v9.0)', '≤ 35 cp · Anti-Du', '#ff1744', 'Analysiert dein Schwachstellen-Profil und steuert gezielt deine schwächsten ECOs & Taktik-Lücken an.'],
       ['reckless', 'Trickieless', '≤ 28 cp', '#ff4d94', 'Königsgabeln, Doppelangriffe, Fallen & Only-Move-Druck.'],

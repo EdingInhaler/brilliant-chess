@@ -264,6 +264,7 @@ async function loadEngineManager() {
     if (!res.ok || !data.ok) return;
     if (Array.isArray(data.availableEngines)) {
       state.availableEngines = data.availableEngines;
+      state.installedEngineModels = Array.isArray(data.installedEngineModels) ? data.installedEngineModels : [];
       populateArenaEngineSelects();
       refreshTournamentRoster();
     }
@@ -322,26 +323,86 @@ async function loadEngineManager() {
       el.engineDownloadList.innerHTML = '';
       for (const item of data.catalog || []) {
         const card = document.createElement('div');
-        card.className = 'engine-dl-card';
+        card.className = `engine-dl-card${item.installed ? ' is-installed' : ''}`;
+        if (item.accent) card.style.setProperty('--mode-accent', item.accent);
+
+        const head = document.createElement('div');
+        head.className = 'engine-dl-head';
         const top = document.createElement('strong');
-        top.textContent = `${item.name} · ${item.badge}`;
+        top.textContent = `${item.name}`;
+        const statusChip = document.createElement('span');
+        statusChip.className = `chip engine-dl-status${item.installed ? ' chip-verified' : ''}`;
+        statusChip.textContent = item.installed ? '✓ Installiert' : (item.elo || item.badge || 'Stil-Profil');
+        head.append(top, statusChip);
+
+        const meta = document.createElement('span');
+        meta.className = 'muted-meta mono';
+        meta.textContent = `${item.badge || ''} · ${item.elo || ''}`.replace(/^ · | · $/g, '');
+
         const desc = document.createElement('span');
         desc.className = 'muted-meta';
-        desc.textContent = item.description;
+        desc.textContent = item.description || '';
+
+        const actions = document.createElement('div');
+        actions.className = 'engine-dl-actions';
+
+        if (item.installable && !item.installed) {
+          const installBtn = document.createElement('button');
+          installBtn.type = 'button';
+          installBtn.className = 'btn btn-accent btn-xs';
+          installBtn.textContent = '⬇ 1-Klick Install';
+          installBtn.addEventListener('click', async () => {
+            installBtn.disabled = true;
+            const origText = installBtn.textContent;
+            installBtn.textContent = '⏳ Lädt…';
+            try {
+              const r = await fetch('/api/engines/install', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ engineId: item.id })
+              });
+              const d = await r.json();
+              if (!r.ok || !d.ok) {
+                throw new Error(d.error || `Installation von ${item.name} fehlgeschlagen`);
+              }
+              if (Array.isArray(d.availableEngines)) {
+                state.availableEngines = d.availableEngines;
+                state.installedEngineModels = Array.isArray(d.installedEngineModels) ? d.installedEngineModels : [];
+                if (el.selectEngine) {
+                  if (state.availableEngines.length > 1) {
+                    el.selectEngine.innerHTML = '';
+                    for (const eng of state.availableEngines) {
+                      const opt = document.createElement('option');
+                      opt.value = eng.path;
+                      opt.textContent = eng.name;
+                      if (eng.path === data.activeEngine) opt.selected = true;
+                      el.selectEngine.appendChild(opt);
+                    }
+                    el.selectEngine.hidden = false;
+                  }
+                }
+                populateArenaEngineSelects();
+                refreshTournamentRoster();
+              }
+              showToast(`✓ ${item.name} installiert (${d.tagName || 'Release'})!`);
+              await loadEngineManager();
+            } catch (err) {
+              showToast(err.message);
+              installBtn.disabled = false;
+              installBtn.textContent = origText;
+            }
+          });
+          actions.appendChild(installBtn);
+        }
+
         const link = document.createElement('a');
-        link.href = item.url;
+        link.href = item.releasesUrl || item.url;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = '↗ Offizieller Download';
-        card.append(top, desc, link);
-        if (item.releasesUrl) {
-          const relLink = document.createElement('a');
-          relLink.href = item.releasesUrl;
-          relLink.target = '_blank';
-          relLink.rel = 'noopener noreferrer';
-          relLink.textContent = '↗ GitHub Releases';
-          card.appendChild(relLink);
-        }
+        link.textContent = item.installable ? '↗ Download' : '↗ Info / Link';
+        actions.appendChild(link);
+
+        card.append(head, meta, desc, actions);
         el.engineDownloadList.appendChild(card);
       }
     }
@@ -2484,6 +2545,7 @@ const openModelsModal = () => {
 };
 el.btnOpenModels?.addEventListener('click', openModelsModal);
 el.btnArenaModels?.addEventListener('click', openModelsModal);
+el.btnOpenEngineStore?.addEventListener('click', openSettingsModal);
 el.btnCloseModels?.addEventListener('click', closeModelsModal);
 el.modelsModal?.addEventListener('click', (e) => {
   if (e.target === el.modelsModal) closeModelsModal();
@@ -2957,6 +3019,7 @@ el.btnRescanEngines?.addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok || !data.ok) throw new Error(data.error || 'Rescan fehlgeschlagen');
     state.availableEngines = Array.isArray(data.availableEngines) ? data.availableEngines : [];
+    state.installedEngineModels = Array.isArray(data.installedEngineModels) ? data.installedEngineModels : [];
     if (el.selectEngine) {
       if (state.availableEngines.length > 1) {
         el.selectEngine.innerHTML = '';
@@ -2993,6 +3056,7 @@ initCommandPalette({
       { id: 'mode-pure', group: 'Modus', label: '⚡ Reckless Max', sub: '100% Raw-Analyse (MultiPV 1)', accent: '#ff7a18', shortcut: 'R', run: () => setMode('pure') },
       { id: 'mode-arena', group: 'Modus', label: '⚔️ Arena', sub: 'Modell vs. Modell & Turniere', accent: '#ff4d94', run: () => setMode('arena') },
       { id: 'mode-trainer', group: 'Modus', label: 'Brillant-Trainer', sub: '!!-Aufgaben, Endspiele & Eröffnungen', accent: '#1baca6', run: () => setMode('trainer') },
+      { id: 'act-engine-installer', group: 'v10.0', label: '⬇ Engine-Installer (Stockfish 15–19, Leela & Co.)', sub: '1-Klick-Installation echter UCI-Binaries in engines/', accent: '#4caf50', run: openSettingsModal },
       { id: 'act-weakness', group: 'v9.0', label: '🎯 Schwächen-Scanner öffnen', sub: 'Persönliche Schwachstellen & Eröffnungen analysieren', accent: '#ff1744', run: openWeaknessModal },
       { id: 'act-nemesis-play', group: 'v9.0', label: '⚔️ Gegen Nemesis spielen', sub: 'KI spielt gezielt gegen deine Schwachstellen', accent: '#ff1744', run: () => { setMode('play'); state.engineAutoPlay = true; applyPlayStyle('nemesis', { triggerSearch: false, toast: false }); startNewGame(getPlayStartFen().fen); showToast('🎯 Du spielst jetzt gegen Nemesis!'); } },
       { id: 'act-blindfold', group: 'v9.0', label: '🙈 Blindschach umschalten', sub: 'Figuren im Spielmodus aus-/einblenden', accent: '#b366ff', shortcut: 'B', run: () => { setMode('play'); toggleBlindfold(); } },
