@@ -256,6 +256,32 @@ function extractArchiveMistakes(moves, reviewByPly) {
   return out;
 }
 
+function syncEngineSelect(engines, installedModels, activeEnginePath) {
+  if (Array.isArray(engines)) {
+    state.availableEngines = engines;
+  }
+  if (Array.isArray(installedModels)) {
+    state.installedEngineModels = installedModels;
+  }
+  if (el.selectEngine) {
+    if (state.availableEngines.length > 1) {
+      el.selectEngine.innerHTML = '';
+      for (const eng of state.availableEngines) {
+        const opt = document.createElement('option');
+        opt.value = eng.path;
+        opt.textContent = eng.name;
+        if (eng.path === activeEnginePath) opt.selected = true;
+        el.selectEngine.appendChild(opt);
+      }
+      el.selectEngine.hidden = false;
+    } else {
+      el.selectEngine.hidden = true;
+    }
+  }
+  populateArenaEngineSelects();
+  refreshTournamentRoster();
+}
+
 async function loadEngineManager() {
   if (!el.engineManagerList && !el.engineDownloadList) return;
   try {
@@ -263,10 +289,11 @@ async function loadEngineManager() {
     const data = await res.json();
     if (!res.ok || !data.ok) return;
     if (Array.isArray(data.availableEngines)) {
-      state.availableEngines = data.availableEngines;
-      state.installedEngineModels = Array.isArray(data.installedEngineModels) ? data.installedEngineModels : [];
-      populateArenaEngineSelects();
-      refreshTournamentRoster();
+      syncEngineSelect(
+        data.availableEngines,
+        Array.isArray(data.installedEngineModels) ? data.installedEngineModels : [],
+        data.activeEngine
+      );
     }
     if (el.engineManagerList) {
       el.engineManagerList.innerHTML = '';
@@ -346,11 +373,11 @@ async function loadEngineManager() {
         const actions = document.createElement('div');
         actions.className = 'engine-dl-actions';
 
-        if (item.installable && !item.installed) {
+        if (item.installable) {
           const installBtn = document.createElement('button');
           installBtn.type = 'button';
-          installBtn.className = 'btn btn-accent btn-xs';
-          installBtn.textContent = '⬇ 1-Klick Install';
+          installBtn.className = item.installed ? 'btn btn-secondary btn-xs' : 'btn btn-accent btn-xs';
+          installBtn.textContent = item.installed ? '🔄 Neu installieren' : '⬇ 1-Klick Install';
           installBtn.addEventListener('click', async () => {
             installBtn.disabled = true;
             const origText = installBtn.textContent;
@@ -365,25 +392,7 @@ async function loadEngineManager() {
               if (!r.ok || !d.ok) {
                 throw new Error(d.error || `Installation von ${item.name} fehlgeschlagen`);
               }
-              if (Array.isArray(d.availableEngines)) {
-                state.availableEngines = d.availableEngines;
-                state.installedEngineModels = Array.isArray(d.installedEngineModels) ? d.installedEngineModels : [];
-                if (el.selectEngine) {
-                  if (state.availableEngines.length > 1) {
-                    el.selectEngine.innerHTML = '';
-                    for (const eng of state.availableEngines) {
-                      const opt = document.createElement('option');
-                      opt.value = eng.path;
-                      opt.textContent = eng.name;
-                      if (eng.path === data.activeEngine) opt.selected = true;
-                      el.selectEngine.appendChild(opt);
-                    }
-                    el.selectEngine.hidden = false;
-                  }
-                }
-                populateArenaEngineSelects();
-                refreshTournamentRoster();
-              }
+              syncEngineSelect(d.availableEngines, d.installedEngineModels, data.activeEngine);
               showToast(`✓ ${item.name} installiert (${d.tagName || 'Release'})!`);
               await loadEngineManager();
             } catch (err) {
@@ -393,6 +402,34 @@ async function loadEngineManager() {
             }
           });
           actions.appendChild(installBtn);
+        }
+
+        if (item.installed && item.installedName && item.installedName.includes('/')) {
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'btn btn-secondary btn-xs';
+          removeBtn.textContent = '🗑 Entfernen';
+          removeBtn.addEventListener('click', async () => {
+            removeBtn.disabled = true;
+            try {
+              const r = await fetch('/api/engines/uninstall', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ engineId: item.id })
+              });
+              const d = await r.json();
+              if (!r.ok || !d.ok) {
+                throw new Error(d.error || `Entfernen von ${item.name} fehlgeschlagen`);
+              }
+              syncEngineSelect(d.availableEngines, d.installedEngineModels, data.activeEngine);
+              showToast(`🗑 ${item.name} entfernt (Stil-Profil bleibt spielbar).`);
+              await loadEngineManager();
+            } catch (err) {
+              showToast(err.message);
+              removeBtn.disabled = false;
+            }
+          });
+          actions.appendChild(removeBtn);
         }
 
         const link = document.createElement('a');

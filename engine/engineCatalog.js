@@ -98,14 +98,14 @@ export const ENGINE_CATALOG = [
     category: 'stockfish',
     badge: 'Retro-Titan',
     accent: '#00897b',
-    installable: true,
+    installable: false,
     repo: 'official-stockfish/Stockfish',
     releaseTag: 'sf_15.1',
-    url: 'https://github.com/official-stockfish/Stockfish/releases/tag/sf_15.1',
+    url: 'https://stockfishchess.org/download/',
     releasesUrl: 'https://github.com/official-stockfish/Stockfish/releases/tag/sf_15.1',
     binaryMatch: /stockfish[-_ ]?15(\.1)?|sf[-_ ]?15/i,
     description: 'Letzte Ära mit Hybrid-Bewertung — bekannt für scharfe Angriffe.',
-    note: 'Echte Binary via 1-Klick-Install oder sofort als Stil-Profil spielbar.'
+    note: 'Stockfish 15.1 bietet keine fertigen GitHub-Binaries — Download auf stockfishchess.org oder sofort als Stil-Profil spielbar.'
   },
   {
     id: 'leela',
@@ -135,10 +135,10 @@ export const ENGINE_CATALOG = [
     badge: 'Empfohlen',
     accent: '#ff7a18',
     installable: true,
-    repo: 'Spaghet/Reckless',
+    repo: 'codedeliveryservice/Reckless',
     releaseTag: 'latest',
-    url: 'https://github.com/Spaghet/Reckless/releases',
-    releasesUrl: 'https://github.com/Spaghet/Reckless/releases',
+    url: 'https://github.com/codedeliveryservice/Reckless/releases',
+    releasesUrl: 'https://github.com/codedeliveryservice/Reckless/releases',
     binaryMatch: /reckless/i,
     description: 'Extrem starke taktische Open-Source-NNUE-Engine — die Heim-Engine von Brilliant Chess.',
     note: 'Echte Binary via 1-Klick-Install.'
@@ -453,20 +453,23 @@ export function selectReleaseAsset(assets = [], { platform = process.platform, a
       else if (isWin || isLinux) continue;
     }
 
-    // Architektur-Match
-    const isArm = /arm64|aarch64|m1|m2|m3|apple-silicon/i.test(lower);
-    const isX64 = /x86[-_]?64|amd64|x64|universal|avx2|avx512|sse41|popcnt|bmi2/i.test(lower);
+    // Architektur-Match (harter Ausschluss verhindert ARM64 auf x64 und umgekehrt)
+    const isArm = /arm64|aarch64|armv8|m1|m2|m3|apple-silicon|\bneon\b/i.test(lower);
+    const isX64 = /x86[-_]?64|amd64|\bx64\b|avx2|avx512|sse41|sse4|sse2|popcnt|bmi2|pext|vnni|\bv3\b/i.test(lower);
+    const isMacUniversal = platform === 'darwin' && isMac && /universal/i.test(lower) && !isArm && !isX64;
 
     if (arch === 'arm64') {
-      if (isArm) score += 40;
-      else if (isX64 && !/universal/i.test(lower)) score -= 35;
+      if (isX64 && !isArm && !isMacUniversal) continue;
+      if (isArm || isMacUniversal) score += 45;
     } else {
-      if (isArm && !isX64) score -= 50;
+      if (isArm) continue;
       if (isX64) score += 25;
       if (/universal/i.test(lower)) score += 35;
-      else if (/avx2/i.test(lower) && !/avx512|vnni/i.test(lower)) score += 28;
-      else if (/sse41|popcnt/i.test(lower)) score += 20;
-      else if (/x86[-_]?64|amd64|x64/i.test(lower)) score += 15;
+      else if (/avx2/i.test(lower) && !/avx512|vnni|pext|bmi2/i.test(lower)) score += 32;
+      else if (/avx2/i.test(lower) && !/avx512|vnni/i.test(lower)) score += 26;
+      else if (/sse41|sse4|popcnt|x86[-_]?64[-_]?v3/i.test(lower)) score += 22;
+      else if (/x86[-_]?64|amd64|\bx64\b|generic/i.test(lower)) score += 16;
+      if (/avx512|vnni/i.test(lower)) score -= 10;
     }
 
     // Für Lc0: CPU/OpenBLAS/DNNL stark bevorzugen
@@ -621,6 +624,7 @@ export async function installEngineFromCatalog(
 
   fs.mkdirSync(enginesDir, { recursive: true });
   const targetDir = assertSafeTargetDir(enginesDir, entry.id);
+  fs.rmSync(targetDir, { recursive: true, force: true });
   fs.mkdirSync(targetDir, { recursive: true });
 
   const safeAssetName = path.basename(String(asset.name || `${entry.id}.bin`)).replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -639,10 +643,13 @@ export async function installEngineFromCatalog(
 
   ensureExecutableRecursive(targetDir, platform);
 
-  const discoveredAll = discoverLocalEngines(path.dirname(enginesDir), platform, { enginesDir });
+  const discoveredAll = discoverLocalEngines(path.dirname(enginesDir), platform, { enginesDir, arch });
   const targetPrefix = path.resolve(targetDir) + path.sep;
   const discovered = discoveredAll.filter((e) => path.resolve(e.path).startsWith(targetPrefix));
   const installedBinary = discovered[0] || (!isArchive ? { path: destFile, name: `${entry.id}/${safeAssetName}` } : null);
+  if (isArchive && !installedBinary) {
+    throw new Error(`Archiv für ${entry.name} entpackt, aber keine kompatible ${platform}/${arch}-Binary gefunden.`);
+  }
 
   return {
     ok: true,
@@ -653,5 +660,29 @@ export async function installEngineFromCatalog(
     installedPath: installedBinary?.path || null,
     installedName: installedBinary?.name || null,
     installedDir: targetDir
+  };
+}
+
+/**
+ * Entfernt eine lokal über den Katalog installierte Engine aus engines/<id>/.
+ */
+export function uninstallEngineFromCatalog(engineId, { enginesDir } = {}) {
+  const entry = getCatalogEntry(engineId);
+  if (!entry) {
+    throw new Error(`Unbekannte Engine-ID: ${engineId}`);
+  }
+  if (!enginesDir) {
+    throw new Error('enginesDir ist erforderlich.');
+  }
+  const targetDir = assertSafeTargetDir(enginesDir, entry.id);
+  const removed = fs.existsSync(targetDir);
+  if (removed) {
+    fs.rmSync(targetDir, { recursive: true, force: true });
+  }
+  return {
+    ok: true,
+    id: entry.id,
+    name: entry.name,
+    removed
   };
 }

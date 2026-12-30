@@ -27,7 +27,8 @@ import {
   normalizeModeId,
   pickBookMove,
   pickMoveForStyle,
-  resolveEnginePath
+  resolveEnginePath,
+  uninstallEngineFromCatalog
 } from './brilliantEngine.js';
 import { detectOpening, isBookPosition } from './openings.js';
 
@@ -285,8 +286,14 @@ export function createAppServer(options = {}) {
       });
       extraEngines.set(matched.path, sub);
     }
-    await sub.init();
-    return sub;
+    try {
+      await sub.init();
+      return sub;
+    } catch (err) {
+      extraEngines.delete(matched.path);
+      await sub.close().catch(() => {});
+      throw err;
+    }
   }
 
   const arenaWorkers = new Map();
@@ -296,6 +303,37 @@ export function createAppServer(options = {}) {
     const closers = [...arenaWorkers.values()].map((w) => w.close());
     arenaWorkers.clear();
     arenaWorkerInitPromises.clear();
+    await Promise.allSettled(closers);
+  }
+
+  async function evictEnginePaths(prefixOrPath) {
+    if (!prefixOrPath) return;
+    const target = path.resolve(prefixOrPath);
+    const matchesTarget = (engPath) => {
+      const resolved = path.resolve(String(engPath || ''));
+      return resolved === target || resolved.startsWith(target + path.sep);
+    };
+    const closers = [];
+    for (const [k, sub] of extraEngines.entries()) {
+      if (matchesTarget(k)) {
+        extraEngines.delete(k);
+        closers.push(sub.close());
+      }
+    }
+    for (const [k, sub] of arenaWorkers.entries()) {
+      const basePath = k.split('#')[0];
+      if (matchesTarget(basePath)) {
+        arenaWorkers.delete(k);
+        arenaWorkerInitPromises.delete(k);
+        closers.push(sub.close());
+      }
+    }
+    for (const k of [...arenaWorkerInitPromises.keys()]) {
+      const basePath = k.split('#')[0];
+      if (matchesTarget(basePath)) {
+        arenaWorkerInitPromises.delete(k);
+      }
+    }
     await Promise.allSettled(closers);
   }
 
@@ -827,28 +865,67 @@ export function createAppServer(options = {}) {
 
     try {
       const workerSlot = isMove ? clampInt(body.workerSlot, 0, 5, 0) : 0;
-      const effectiveEnginePath = matchedNative ? matchedNative.path : body.enginePath;
-      const eng = await getArenaWorkerEngine(effectiveEnginePath, workerSlot);
-      if (isMove && style === 'human') {
-        if (eng.supportsLimitStrength) {
-          searchOpts.limitStrength = { enabled: true, elo };
-        } else {
-          // Realistischer Elo-Fallback für Engines ohne natives UCI_LimitStrength
-          if (elo < 1200) {
-            searchOpts.depth = Math.min(searchOpts.depth, 8);
-            searchOpts.multiPV = Math.max(searchOpts.multiPV, 10);
-          } else if (elo < 1700) {
-            searchOpts.depth = Math.min(searchOpts.depth, 12);
-            searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
-          } else if (elo < 2100) {
-            searchOpts.depth = Math.min(searchOpts.depth, 16);
-            searchOpts.multiPV = Math.max(searchOpts.multiPV, 6);
+      let usedNative = Boolean(matchedNative);
+      let nativeFallbackWarning = null;
+      let eng;
+      let result;
+
+      if (matchedNative) {
+        try {
+          eng = await getArenaWorkerEngine(matchedNative.path, workerSlot);
+          result = await eng.analyze(fen, searchOpts);
+        } catch (nativeErr) {
+          if (nativeErr?.name === 'AbortError' || ac.signal.aborted) throw nativeErr;
+          console.warn(`[Native-Engine Fallback] ${matchedNative.name}: ${nativeErr.message || String(nativeErr)}`);
+          await evictEnginePaths(matchedNative.path);
+          usedNative = false;
+          nativeFallbackWarning = `Binary ${matchedNative.name} nicht startbar (${nativeErr.message || String(nativeErr)}) — Stil-Profil aktiv`;
+          const fallbackSearchOpts = {
+            ...buildSearchOpts(body),
+            infinite: false,
+            preempt: isMove ? false : body.preempt !== false,
+            signal: ac.signal
+          };
+          if (!fallbackSearchOpts.style && style !== 'human') {
+            fallbackSearchOpts.style = style;
+          }
+          if (isMove) {
+            fallbackSearchOpts.deepVerify = body.deepVerify !== false;
+            fallbackSearchOpts.softTimeMs = clampInt(body.softTimeMs, 400, 30000, 8000);
+            fallbackSearchOpts.fastForcedMove = true;
+            fallbackSearchOpts.smartStop = !fallbackSearchOpts.movetime;
+            fallbackSearchOpts.brilliantHunt = false;
+            fallbackSearchOpts.sacrificeProbe = false;
+            fallbackSearchOpts.brilliantLookahead = false;
+            fallbackSearchOpts.architectMode = false;
+            fallbackSearchOpts.multiPV = Math.max(fallbackSearchOpts.multiPV, modeCfg.minMultiPV || 6);
+          }
+          eng = await getArenaWorkerEngine(null, workerSlot);
+          result = await eng.analyze(fen, fallbackSearchOpts);
+        }
+      } else {
+        eng = await getArenaWorkerEngine(body.enginePath, workerSlot);
+        if (isMove && style === 'human') {
+          if (eng.supportsLimitStrength) {
+            searchOpts.limitStrength = { enabled: true, elo };
+          } else {
+            // Realistischer Elo-Fallback für Engines ohne natives UCI_LimitStrength
+            if (elo < 1200) {
+              searchOpts.depth = Math.min(searchOpts.depth, 8);
+              searchOpts.multiPV = Math.max(searchOpts.multiPV, 10);
+            } else if (elo < 1700) {
+              searchOpts.depth = Math.min(searchOpts.depth, 12);
+              searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
+            } else if (elo < 2100) {
+              searchOpts.depth = Math.min(searchOpts.depth, 16);
+              searchOpts.multiPV = Math.max(searchOpts.multiPV, 6);
+            }
           }
         }
+        result = await eng.analyze(fen, searchOpts);
       }
 
-      let result = await eng.analyze(fen, searchOpts);
-      if (isMove && result && !result.pureMode && !matchedNative && (style === 'human' || style === 'tal' || result.mode !== style)) {
+      if (isMove && result && !result.pureMode && !usedNative && (style === 'human' || style === 'tal' || result.mode !== style)) {
         result = pickMoveForStyle(fen, result, {
           style,
           elo,
@@ -862,7 +939,7 @@ export function createAppServer(options = {}) {
         });
       }
       if (result) {
-        if (matchedNative) {
+        if (usedNative && matchedNative) {
           result = {
             ...result,
             mode: modeCfg.id,
@@ -878,7 +955,8 @@ export function createAppServer(options = {}) {
           result = {
             ...result,
             nativeEngineMatch: false,
-            engineSource: 'profile'
+            engineSource: 'profile',
+            ...(nativeFallbackWarning ? { nativeFallbackWarning } : {})
           };
         }
       }
@@ -1017,9 +1095,11 @@ export function createAppServer(options = {}) {
       searchOpts.multiPV = Math.max(searchOpts.multiPV, 8);
     }
 
+    let usedNativeStream = Boolean(matchedNative);
+    let streamFallbackWarning = null;
     const decorateStreamResult = (r) => {
       if (!r) return r;
-      if (matchedNative) {
+      if (usedNativeStream && matchedNative) {
         return {
           ...r,
           mode: streamModeCfg.id,
@@ -1035,23 +1115,57 @@ export function createAppServer(options = {}) {
         return {
           ...r,
           nativeEngineMatch: false,
-          engineSource: 'profile'
+          engineSource: 'profile',
+          ...(streamFallbackWarning ? { nativeFallbackWarning: streamFallbackWarning } : {})
         };
       }
       return r;
     };
 
     try {
-      const eng = matchedNative
-        ? await getEngineForRequest(matchedNative.path)
-        : await ensureEngine();
-      const finalResult = await eng.analyzeStream(fen, searchOpts, (partial) => {
-        writeSse(res, 'progress', {
-          result: decorateStreamResult(partial),
-          engineName: eng.engineName,
-          supportsMultiPV: eng.supportsMultiPV
+      let eng;
+      let finalResult;
+      if (matchedNative) {
+        try {
+          eng = await getEngineForRequest(matchedNative.path);
+          finalResult = await eng.analyzeStream(fen, searchOpts, (partial) => {
+            writeSse(res, 'progress', {
+              result: decorateStreamResult(partial),
+              engineName: eng.engineName,
+              supportsMultiPV: eng.supportsMultiPV
+            });
+          });
+        } catch (nativeErr) {
+          if (nativeErr?.name === 'AbortError' || ac.signal.aborted) throw nativeErr;
+          console.warn(`[Native-Engine Fallback SSE] ${matchedNative.name}: ${nativeErr.message || String(nativeErr)}`);
+          await evictEnginePaths(matchedNative.path);
+          usedNativeStream = false;
+          streamFallbackWarning = `Binary ${matchedNative.name} nicht startbar (${nativeErr.message || String(nativeErr)}) — Stil-Profil aktiv`;
+          const fallbackStreamOpts = {
+            ...buildSearchOpts(params),
+            preempt: true,
+            signal: ac.signal
+          };
+          if (fallbackStreamOpts.style === 'human') delete fallbackStreamOpts.style;
+          eng = await ensureEngine();
+          finalResult = await eng.analyzeStream(fen, fallbackStreamOpts, (partial) => {
+            writeSse(res, 'progress', {
+              result: decorateStreamResult(partial),
+              engineName: eng.engineName,
+              supportsMultiPV: eng.supportsMultiPV
+            });
+          });
+        }
+      } else {
+        eng = await ensureEngine();
+        finalResult = await eng.analyzeStream(fen, searchOpts, (partial) => {
+          writeSse(res, 'progress', {
+            result: decorateStreamResult(partial),
+            engineName: eng.engineName,
+            supportsMultiPV: eng.supportsMultiPV
+          });
         });
-      });
+      }
       lastError = null;
       if (!ac.signal.aborted && !res.writableEnded) {
         writeSse(res, 'done', {
@@ -1495,6 +1609,7 @@ export function createAppServer(options = {}) {
         });
       }
       try {
+        await evictEnginePaths(path.join(enginesDir, engineId));
         const installed = await installEngineFromCatalog(engineId, {
           enginesDir,
           fetchFn,
@@ -1512,6 +1627,36 @@ export function createAppServer(options = {}) {
           ok: false,
           error: err.message || 'Installation fehlgeschlagen',
           url: entry.releasesUrl || entry.url
+        });
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/engines/uninstall') {
+      let body = {};
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+      const engineId = typeof body.engineId === 'string' ? body.engineId.trim().toLowerCase() : '';
+      const entry = getCatalogEntry(engineId);
+      if (!entry) {
+        return sendJson(res, 400, { ok: false, error: `Unbekannte Engine-ID: ${engineId || '(leer)'}` });
+      }
+      try {
+        await evictEnginePaths(path.join(enginesDir, engineId));
+        const removed = uninstallEngineFromCatalog(engineId, { enginesDir });
+        const availableEngines = scanAvailableEngines();
+        return sendJson(res, 200, {
+          ...removed,
+          availableEngines,
+          installedEngineModels: getInstalledModelIds(availableEngines),
+          catalog: enrichCatalogWithInstalled(availableEngines)
+        });
+      } catch (err) {
+        return sendJson(res, 500, {
+          ok: false,
+          error: err.message || 'Entfernen fehlgeschlagen'
         });
       }
     }

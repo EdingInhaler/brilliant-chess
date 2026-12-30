@@ -55,6 +55,7 @@ import {
   installEngineFromCatalog,
   isAllowedDownloadUrl,
   selectReleaseAsset,
+  uninstallEngineFromCatalog,
   resolveEnginePath,
   selectBrilliantOrBest,
   selectMoveByMode,
@@ -4399,16 +4400,27 @@ test('v10.0: ENGINE_CATALOG (18 Engines), selectReleaseAsset & rekursives discov
   for (const id of ['sf19', 'sf18', 'sf17', 'sf16', 'sf15', 'leela', 'reckless', 'obsidian', 'berserk', 'maia', 'dragon', 'torch', 'alphazero']) {
     assert.ok(catIds.has(id), `ENGINE_CATALOG fehlt ${id}`);
   }
+  assert.equal(ENGINE_CATALOG.find((e) => e.id === 'sf15')?.installable, false);
+  assert.equal(ENGINE_CATALOG.find((e) => e.id === 'reckless')?.repo, 'codedeliveryservice/Reckless');
 
+  // Echte sf_19 Reihenfolge: arm64 steht alphabetisch VOR x86-64!
   const sfAssets = [
-    { name: 'stockfish-windows-x86-64-universal.zip', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip', size: 1024 },
-    { name: 'stockfish-windows-x86-64-sse41-popcnt.zip', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-sse41-popcnt.zip', size: 1024 },
-    { name: 'stockfish-ubuntu-x86-64-avx2.tar', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-ubuntu-x86-64-avx2.tar', size: 1024 }
+    { name: 'stockfish-linux-arm64-universal.tar.gz', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-arm64-universal.tar.gz', size: 1024 },
+    { name: 'stockfish-linux-x86-64-universal.tar.gz', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-linux-x86-64-universal.tar.gz', size: 1024 },
+    { name: 'stockfish-windows-arm64-universal.zip', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-arm64-universal.zip', size: 1024 },
+    { name: 'stockfish-windows-x86-64-universal.zip', browser_download_url: 'https://github.com/official-stockfish/Stockfish/releases/download/sf_19/stockfish-windows-x86-64-universal.zip', size: 1024 }
   ];
-  const winPick = selectReleaseAsset(sfAssets, { platform: 'win32', arch: 'x64', engineId: 'sf19' });
-  assert.equal(winPick?.name, 'stockfish-windows-x86-64-universal.zip');
-  const linPick = selectReleaseAsset(sfAssets, { platform: 'linux', arch: 'x64', engineId: 'sf19' });
-  assert.equal(linPick?.name, 'stockfish-ubuntu-x86-64-avx2.tar');
+  assert.equal(selectReleaseAsset(sfAssets, { platform: 'win32', arch: 'x64', engineId: 'sf19' })?.name, 'stockfish-windows-x86-64-universal.zip');
+  assert.equal(selectReleaseAsset(sfAssets, { platform: 'linux', arch: 'x64', engineId: 'sf19' })?.name, 'stockfish-linux-x86-64-universal.tar.gz');
+  assert.equal(selectReleaseAsset(sfAssets, { platform: 'win32', arch: 'arm64', engineId: 'sf19' })?.name, 'stockfish-windows-arm64-universal.zip');
+
+  // Reines avx2 schlägt avx2-pext (sicherer auf AMD/Intel CPUs)
+  const obsidianAssets = [
+    { name: 'Obsidian160-avx2-pext.exe', browser_download_url: 'https://github.com/gab8192/Obsidian/releases/download/v16/Obsidian160-avx2-pext.exe', size: 1024 },
+    { name: 'Obsidian160-avx2.exe', browser_download_url: 'https://github.com/gab8192/Obsidian/releases/download/v16/Obsidian160-avx2.exe', size: 1024 },
+    { name: 'Obsidian160-avx512.exe', browser_download_url: 'https://github.com/gab8192/Obsidian/releases/download/v16/Obsidian160-avx512.exe', size: 1024 }
+  ];
+  assert.equal(selectReleaseAsset(obsidianAssets, { platform: 'win32', arch: 'x64', engineId: 'obsidian' })?.name, 'Obsidian160-avx2.exe');
 
   const lc0Assets = [
     { name: 'lc0-v0.31.2-windows-gpu-nvidia-cuda.zip', browser_download_url: 'https://github.com/LeelaChessZero/lc0/releases/download/v0.31.2/lc0-v0.31.2-windows-gpu-nvidia-cuda.zip', size: 1024 },
@@ -4424,25 +4436,42 @@ test('v10.0: ENGINE_CATALOG (18 Engines), selectReleaseAsset & rekursives discov
     fs.mkdirSync(nested, { recursive: true });
     const binName = process.platform === 'win32' ? 'stockfish-19.exe' : 'stockfish-19';
     const binPath = path.join(nested, binName);
+    const armName = process.platform === 'win32' ? 'stockfish-windows-arm64-universal.exe' : 'stockfish-linux-arm64-universal';
+    const armPath = path.join(nested, armName);
     const authorsPath = path.join(nested, process.platform === 'win32' ? 'AUTHORS.exe' : 'AUTHORS');
     fs.writeFileSync(binPath, 'fake-binary');
+    fs.writeFileSync(armPath, 'fake-arm-binary');
     fs.writeFileSync(authorsPath, 'authors-file');
     if (process.platform !== 'win32') {
       fs.chmodSync(binPath, 0o755);
+      fs.chmodSync(armPath, 0o755);
       fs.chmodSync(authorsPath, 0o755);
     }
 
-    const found = discoverLocalEngines(tmpDir, process.platform, { enginesDir });
+    const found = discoverLocalEngines(tmpDir, process.platform, { enginesDir, arch: 'x64' });
     assert.equal(found.length, 1);
     assert.equal(found[0].catalogId, 'sf19');
     assert.equal(path.resolve(found[0].path), path.resolve(binPath));
     assert.ok(findMatchingInstalledEngine('sf19', found));
+
+    // Umbenannte ARM64-PE-Binary muss auf win32/x64 anhand des PE-Headers erkannt & verworfen werden
+    const peDir = path.join(enginesDir, 'sf18');
+    fs.mkdirSync(peDir, { recursive: true });
+    const peBuf = Buffer.alloc(256);
+    peBuf[0] = 0x4d; peBuf[1] = 0x5a; // MZ
+    peBuf.writeUInt32LE(0x80, 0x3c); // PE offset
+    peBuf.write('PE\0\0', 0x80, 'ascii');
+    peBuf.writeUInt16LE(0xaa64, 0x84); // IMAGE_FILE_MACHINE_ARM64
+    const fakeArmPe = path.join(peDir, 'stockfish-18.exe');
+    fs.writeFileSync(fakeArmPe, peBuf);
+    const winFound = discoverLocalEngines(tmpDir, 'win32', { enginesDir, arch: 'x64' });
+    assert.ok(!winFound.some((e) => path.resolve(e.path) === path.resolve(fakeArmPe)), 'ARM64-PE muss auf x64 abgelehnt werden');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test('v10.0: installEngineFromCatalog (Mock fetch + extract) & isAllowedDownloadUrl Sicherheitsprüfung', async () => {
+test('v10.0: installEngineFromCatalog (Mock fetch + extract, Reinstall-Wipe), uninstallEngineFromCatalog & isAllowedDownloadUrl', async () => {
   assert.equal(isAllowedDownloadUrl('https://github.com/official-stockfish/Stockfish/releases/download/sf_19/sf.tar'), true);
   assert.equal(isAllowedDownloadUrl('https://objects.githubusercontent.com/some/asset.zip'), true);
   assert.equal(isAllowedDownloadUrl('http://github.com/official-stockfish/Stockfish/releases/download/sf_19/sf.tar'), false);
@@ -4452,6 +4481,10 @@ test('v10.0: installEngineFromCatalog (Mock fetch + extract) & isAllowedDownload
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-v10-install-'));
   try {
     const enginesDir = path.join(tmpDir, 'engines');
+    const staleDir = path.join(enginesDir, 'sf19', 'old-arm64');
+    fs.mkdirSync(staleDir, { recursive: true });
+    fs.writeFileSync(path.join(staleDir, 'stockfish-windows-arm64-universal.exe'), 'stale');
+
     const mockFetch = async (url) => {
       if (String(url).includes('api.github.com')) {
         return {
@@ -4492,10 +4525,16 @@ test('v10.0: installEngineFromCatalog (Mock fetch + extract) & isAllowedDownload
     assert.equal(res.ok, true);
     assert.ok(res.installedPath && res.installedPath.endsWith('stockfish-19'), `Unerwarteter Pfad: ${res.installedPath}`);
     assert.ok(!res.installedPath.endsWith('AUTHORS'));
+    assert.equal(fs.existsSync(staleDir), false, 'Altdateien im Zielordner müssen bei Reinstall entfernt werden');
     if (process.platform !== 'win32') {
       fs.accessSync(res.installedPath, fs.constants.X_OK);
       assert.throws(() => fs.accessSync(path.join(enginesDir, 'sf19', 'stockfish', 'AUTHORS'), fs.constants.X_OK));
     }
+
+    const removed = uninstallEngineFromCatalog('sf19', { enginesDir });
+    assert.equal(removed.ok, true);
+    assert.equal(removed.removed, true);
+    assert.equal(fs.existsSync(path.join(enginesDir, 'sf19')), false);
 
     await assert.rejects(
       () => installEngineFromCatalog('alphazero', { enginesDir, platform: 'linux', arch: 'x64', fetchFn: mockFetch, extractFn: mockExtract }),
@@ -4506,7 +4545,7 @@ test('v10.0: installEngineFromCatalog (Mock fetch + extract) & isAllowedDownload
   }
 });
 
-test('v10.0: HTTP /api/health (10.0.0), /api/status (38 Modelle), /api/engines (18 Katalog), /api/engines/install & Auto-Routing zu echter Binary', async () => {
+test('v10.0: HTTP /api/health (10.0.0), /api/status (38), /api/engines (18), install/uninstall, Auto-Routing & Fallback bei defekter Binary', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bc-v10-http-'));
   const enginesDir = path.join(tmpDir, 'engines');
   const mockFetch = async (url) => {
@@ -4520,8 +4559,8 @@ test('v10.0: HTTP /api/health (10.0.0), /api/status (38 Modelle), /api/engines (
             {
               name: process.platform === 'win32'
                 ? 'stockfish-windows-x86-64-universal.zip'
-                : 'stockfish-ubuntu-x86-64-avx2.tar',
-              browser_download_url: `https://github.com/official-stockfish/Stockfish/releases/download/sf_19/${process.platform === 'win32' ? 'stockfish-windows-x86-64-universal.zip' : 'stockfish-ubuntu-x86-64-avx2.tar'}`,
+                : 'stockfish-linux-x86-64-universal.tar.gz',
+              browser_download_url: `https://github.com/official-stockfish/Stockfish/releases/download/sf_19/${process.platform === 'win32' ? 'stockfish-windows-x86-64-universal.zip' : 'stockfish-linux-x86-64-universal.tar.gz'}`,
               size: 16
             }
           ]
@@ -4534,13 +4573,18 @@ test('v10.0: HTTP /api/health (10.0.0), /api/status (38 Modelle), /api/engines (
       arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer
     };
   };
+  let extractBroken = false;
   const mockExtract = async (_src, dst) => {
     const sub = path.join(dst, 'stockfish');
     fs.mkdirSync(sub, { recursive: true });
     const binName = process.platform === 'win32' ? 'stockfish-19.exe' : 'stockfish-19';
     const binPath = path.join(sub, binName);
-    const wrapper = `#!/usr/bin/env node\nimport ${JSON.stringify(MOCK_UCI)};\n`;
-    fs.writeFileSync(binPath, wrapper);
+    if (extractBroken) {
+      fs.writeFileSync(binPath, 'not-a-valid-executable-format');
+    } else {
+      const wrapper = `#!/usr/bin/env node\nimport ${JSON.stringify(MOCK_UCI)};\n`;
+      fs.writeFileSync(binPath, wrapper);
+    }
     if (process.platform !== 'win32') fs.chmodSync(binPath, 0o755);
   };
 
@@ -4609,7 +4653,40 @@ test('v10.0: HTTP /api/health (10.0.0), /api/status (38 Modelle), /api/engines (
       assert.equal(moveAfter.result?.mode, 'sf19');
       assert.equal(moveAfter.result?.nativeEngineMatch, true);
       assert.equal(moveAfter.result?.engineSource, 'native');
+
+      // Defekte Binary: Graceful Fallback auf Stil-Profil statt Absturz/Freeze
+      extractBroken = true;
+      const reinstallRes = await fetch(`${baseUrl}/api/engines/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ engineId: 'sf19' })
+      });
+      assert.equal(reinstallRes.status, 200);
+
+      const fallbackRes = await fetch(`${baseUrl}/api/move`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fen: FENS.greekGiftDeclined, depth: 8, multiPV: 4, style: 'sf19', useOpeningBook: false })
+      });
+      assert.equal(fallbackRes.status, 200);
+      const fallbackData = await fallbackRes.json();
+      assert.equal(fallbackData.result?.mode, 'sf19');
+      assert.equal(fallbackData.result?.nativeEngineMatch, false);
+      assert.equal(fallbackData.result?.engineSource, 'profile');
+      assert.ok(fallbackData.result?.nativeFallbackWarning, 'nativeFallbackWarning sollte gesetzt sein');
     }
+
+    // Deinstallation von sf19 liefert 200 und räumt installedEngineModels auf
+    const uninstallRes = await fetch(`${baseUrl}/api/engines/uninstall`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engineId: 'sf19' })
+    });
+    assert.equal(uninstallRes.status, 200);
+    const uninstallData = await uninstallRes.json();
+    assert.equal(uninstallData.ok, true);
+    assert.ok(!uninstallData.installedEngineModels.includes('sf19'));
+    assert.equal(uninstallData.catalog.find((c) => c.id === 'sf19')?.installed, false);
   } finally {
     await app.shutdown();
     await new Promise((resolve) => app.server.close(resolve));

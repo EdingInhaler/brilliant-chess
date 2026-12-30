@@ -88,7 +88,8 @@ export {
   getCatalogEntry,
   installEngineFromCatalog,
   isAllowedDownloadUrl,
-  selectReleaseAsset
+  selectReleaseAsset,
+  uninstallEngineFromCatalog
 } from './engine/engineCatalog.js';
 export {
   DEFAULT_WEAKNESS_PROFILE,

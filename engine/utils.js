@@ -62,13 +62,49 @@ function isIgnoredBinaryName(name) {
   return IGNORED_BASENAMES.has(base) || /(unins|vcredist|vc_redist)/i.test(lower);
 }
 
-function isEngineBinaryCandidate(name, full, platform) {
+function isCompatiblePeBinary(filePath, arch = process.arch) {
+  let fd = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(1024);
+    const bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (bytesRead < 64) return true;
+    if (buf[0] !== 0x4d || buf[1] !== 0x5a) return true; // kein MZ/PE
+    const peOffset = buf.readUInt32LE(0x3c);
+    if (peOffset <= 0 || peOffset + 6 > bytesRead) return true;
+    if (buf[peOffset] !== 0x50 || buf[peOffset + 1] !== 0x45 || buf[peOffset + 2] !== 0x00 || buf[peOffset + 3] !== 0x00) {
+      return true;
+    }
+    const machine = buf.readUInt16LE(peOffset + 4);
+    if (machine === 0xaa64 && arch !== 'arm64') return false; // ARM64 PE auf Nicht-ARM64
+    if (machine === 0x8664 && arch !== 'x64' && arch !== 'arm64') return false; // AMD64 PE auf 32-Bit o. Ä.
+    return true;
+  } catch {
+    return true;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { /* ignore */ }
+    }
+  }
+}
+
+function isIncompatibleArchName(name, arch = process.arch) {
+  const lower = String(name || '').toLowerCase();
+  if (arch !== 'arm64') {
+    return /arm64|aarch64|armv8|armv7/i.test(lower) && !/x86[-_]?64|amd64|\bx64\b/i.test(lower);
+  }
+  return /x86[-_]?64|amd64|\bx64\b/i.test(lower) && !/arm64|aarch64|armv8|universal/i.test(lower);
+}
+
+function isEngineBinaryCandidate(name, full, platform, arch = process.arch) {
   if (isIgnoredBinaryName(name)) return false;
+  if (isIncompatibleArchName(name, arch)) return false;
   const lower = name.toLowerCase();
   const ext = path.extname(lower);
   if (platform === 'win32') {
     if (ext !== '.exe' || lower === 'node.exe') return false;
-    return ENGINE_NAME_RE.test(lower);
+    if (!ENGINE_NAME_RE.test(lower)) return false;
+    return isCompatiblePeBinary(full, arch);
   }
   if (IGNORED_EXTS.has(ext) || lower.endsWith('.tar.gz')) return false;
   if (!ENGINE_NAME_RE.test(lower)) return false;
@@ -83,7 +119,7 @@ function isEngineBinaryCandidate(name, full, platform) {
 /**
  * Findet lokale ausführbare UCI-Engine-Dateien im Projektordner und rekursiv in engines/ (Tiefe <= 3).
  */
-export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.platform, { enginesDir = null } = {}) {
+export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.platform, { enginesDir = null, arch = process.arch } = {}) {
   const found = [];
   const seenPaths = new Set();
 
@@ -100,7 +136,7 @@ export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.plat
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const full = path.join(dir, entry.name);
-      if (isEngineBinaryCandidate(entry.name, full, platform)) {
+      if (isEngineBinaryCandidate(entry.name, full, platform, arch)) {
         pushEntry({ name: entry.name, path: full, catalogId: null, relativeDir: '' });
       }
     }
@@ -126,9 +162,10 @@ export function discoverLocalEngines(dir = PROJECT_ROOT, platform = process.plat
       } else if (entry.isFile()) {
         const lower = entry.name.toLowerCase();
         if (isIgnoredBinaryName(entry.name)) continue;
+        if (isIncompatibleArchName(entry.name, arch)) continue;
         const catalogId = topSubDir ? topSubDir.toLowerCase() : null;
-        const okMatch = isEngineBinaryCandidate(entry.name, full, platform)
-          || (catalogId && ENGINE_NAME_RE.test(catalogId) && isEngineBinaryCandidate(`${catalogId}-${entry.name}`, full, platform));
+        const okMatch = isEngineBinaryCandidate(entry.name, full, platform, arch)
+          || (catalogId && ENGINE_NAME_RE.test(catalogId) && isEngineBinaryCandidate(`${catalogId}-${entry.name}`, full, platform, arch));
         if (!okMatch) continue;
         // Doppelte .exe-Basisprüfung auf Windows
         if (platform === 'win32' && (path.extname(lower) !== '.exe' || lower === 'node.exe')) continue;
