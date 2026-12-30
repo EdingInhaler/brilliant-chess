@@ -1343,7 +1343,8 @@ export function createAppServer(options = {}) {
             sacrificeProbe: false,
             brilliantLookahead: false,
             softTimeMs: 4000,
-            preempt: false
+            noCache: true,
+            preempt: true
           });
           const elapsed = Math.max(1, r?.telemetry?.timeMs || (Date.now() - t0));
           const nodes = r?.telemetry?.nodes || 0;

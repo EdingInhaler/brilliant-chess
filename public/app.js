@@ -85,7 +85,8 @@ import {
   refreshTournamentRoster,
   renderArenaMultiBoard,
   renderArenaPanel,
-  stopArena
+  stopArena,
+  syncTournamentFormatOptions
 } from './js/arena.js';
 import { closeCommandPalette, initCommandPalette, openCommandPalette } from './js/commandPalette.js';
 import { initShortcuts } from './js/shortcuts.js';
@@ -811,7 +812,8 @@ function renderGameOverOverlay() {
   el.gameoverOverlay.hidden = false;
 }
 
-function jumpToPly(targetPly) {
+function jumpToPly(targetPly, { fromAutoplay = false } = {}) {
+  if (!fromAutoplay) stopAutoplay();
   const clamped = Math.max(0, Math.min(state.moves.length, targetPly));
   if (clamped === state.viewPly && !state.showMoves && !state.retryMode) return;
   stopAnalysisStream();
@@ -1084,7 +1086,10 @@ setEngineCallbacks({
   renderEvalChart,
   renderMoveHistory,
   executeMoveObject,
-  onEnginesLoaded: () => populateArenaEngineSelects(),
+  onEnginesLoaded: () => {
+    populateArenaEngineSelects();
+    syncTournamentFormatOptions();
+  },
   onReviewComplete: (summary) => {
     syncLiveSummaryToArchiveAndStats(summary);
     if (state.chess.isGameOver() || state.clock.flagged) {
@@ -1711,7 +1716,7 @@ function toggleAutoplay() {
     return;
   }
   if (state.viewPly >= state.moves.length) {
-    jumpToPly(0);
+    jumpToPly(0, { fromAutoplay: true });
   }
   const speed = Math.max(200, Number(state.autoplaySpeedMs) || 800);
   if (el.btnNavAutoplay) {
@@ -1724,7 +1729,7 @@ function toggleAutoplay() {
       stopAutoplay();
       return;
     }
-    jumpToPly(state.viewPly + 1);
+    jumpToPly(state.viewPly + 1, { fromAutoplay: true });
     if (state.viewPly >= state.moves.length) {
       stopAutoplay();
     }
@@ -1990,6 +1995,7 @@ function loadPgnIntoBoard(raw, { orientation = null, autoReview = false, toastMs
   const detectedBaseFen = hist[0]?.before || headers?.FEN || START_FEN;
   const replay = new Chess(detectedBaseFen);
 
+  stopAutoplay();
   stopAnalysisStream();
   resetLiveEval();
   stopClock();
@@ -2249,6 +2255,7 @@ el.btnRunBenchmark?.addEventListener('click', async () => {
   if (!el.btnRunBenchmark || !el.benchResult) return;
   el.btnRunBenchmark.disabled = true;
   el.benchResult.textContent = 'Läuft (3 Stellungen · T12)…';
+  stopAnalysisStream();
   try {
     const res = await fetch('/api/benchmark', {
       method: 'POST',
@@ -2266,6 +2273,9 @@ el.btnRunBenchmark?.addEventListener('click', async () => {
     el.benchResult.textContent = `Fehler: ${err.message}`;
   } finally {
     el.btnRunBenchmark.disabled = false;
+    if (isAnalysisView() && !state.analysisPaused && !state.chess.isGameOver()) {
+      startAnalysisStream();
+    }
   }
 });
 el.selectReviewSpeed?.addEventListener('change', () => {
@@ -2353,6 +2363,7 @@ const closeArchiveModal = () => {
 const loadArchivedGame = (game, autoReview = false) => {
   if (!game || !Array.isArray(game.moves)) return;
   closeArchiveModal();
+  stopAutoplay();
   stopArena();
   stopAnalysisStream();
   resetLiveEval();
@@ -2671,8 +2682,13 @@ initCommandPalette({
         accent: m.accent,
         keywords: m.group,
         run: () => {
-          if (m.id === 'pure') setMode('pure');
-          else applyPlayStyle(m.id);
+          if (m.id === 'pure') {
+            setMode('pure');
+            return;
+          }
+          if (state.mode === 'pure') setMode('analyze');
+          else if (state.mode === 'trainer' || state.mode === 'arena') setMode('play');
+          applyPlayStyle(m.id, { triggerSearch: true, toast: true });
         }
       });
     }
@@ -2684,13 +2700,15 @@ initCommandPalette({
         sub: `≤ ${cm.maxLossCp ?? 35} cp`,
         accent: cm.accent || '#ec407a',
         run: () => {
+          if (state.mode === 'pure') setMode('analyze');
+          else if (state.mode === 'trainer' || state.mode === 'arena') setMode('play');
           state.activeCustomId = cm.id;
           state.style = 'custom';
           state.architectMode = false;
           renderModePicker();
           persistSettings();
           showToast(`Eigenes Modell: ${cm.name}`);
-          if (state.mode !== 'trainer' && !state.busy && !state.chess.isGameOver()) {
+          if (!state.busy && !state.chess.isGameOver()) {
             startAnalysisStream({ force: true });
           }
         }

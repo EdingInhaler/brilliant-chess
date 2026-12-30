@@ -55,8 +55,9 @@ export function buildLiveSummary(moves = [], reviewByPly = new Map()) {
     const ply = i + 1;
     const mv = moves[i];
     if (!mv) continue;
-    const color = i % 2 === 0 ? 'w' : 'b';
     const rev = reviewByPly instanceof Map ? reviewByPly.get(ply) : null;
+    const fenTurn = typeof mv.fenBefore === 'string' ? mv.fenBefore.trim().split(/\s+/)[1] : null;
+    const color = rev?.color || (fenTurn === 'w' || fenTurn === 'b' ? fenTurn : (i % 2 === 0 ? 'w' : 'b'));
     const cls = rev?.classification || null;
 
     if (cls) {

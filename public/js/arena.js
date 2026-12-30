@@ -50,9 +50,15 @@ let cbs = {
 };
 
 let slotDomRefs = [];
+const finishedSlotGames = new Map();
+const MAX_FINISHED_SLOT_GAMES = 40;
 let lastMoveSoundAt = 0;
 let lastBrilSoundAt = 0;
 let lastEndSoundAt = 0;
+
+function getMaxParallelBoards() {
+  return Math.max(1, Math.min(6, Number(state.engineStatus?.maxParallelBoards) || 6));
+}
 
 function clearArenaTimer() {
   if (state.arena.timerId) {
@@ -235,7 +241,7 @@ function restoreArenaSettings() {
   }
 }
 
-function syncTournamentFormatOptions() {
+export function syncTournamentFormatOptions() {
   const cfg = getTournamentConfig();
   const fmt = TOURNAMENT_FORMATS[cfg.format] || TOURNAMENT_FORMATS.swiss;
   if (el.tournFormat && el.tournFormat.value !== fmt.id) el.tournFormat.value = fmt.id;
@@ -249,13 +255,22 @@ function syncTournamentFormatOptions() {
   if (el.tournKothGames) el.tournKothGames.value = String(cfg.kothGames || 8);
 
   const isKoth = fmt.id === 'king_of_the_hill';
-  const effParallel = isKoth ? 1 : Math.max(1, Math.min(6, Number(cfg.parallelBoards) || 4));
+  const maxPar = getMaxParallelBoards();
+  if (!isKoth && Number(cfg.parallelBoards) > maxPar) {
+    cfg.parallelBoards = maxPar;
+  }
+  const effParallel = isKoth ? 1 : Math.max(1, Math.min(maxPar, Number(cfg.parallelBoards) || Math.min(4, maxPar)));
   if (el.tournParallel) {
+    const opt6 = el.tournParallel.querySelector('option[value="6"]');
+    if (opt6) {
+      opt6.disabled = maxPar < 6;
+      opt6.textContent = maxPar < 6 ? '6 Bretter (ab 8 CPU-Kernen)' : '6 Bretter (bis 12 Modelle)';
+    }
     el.tournParallel.disabled = isKoth;
     el.tournParallel.value = String(effParallel);
     el.tournParallel.title = isKoth
       ? 'King of the Hill läuft nacheinander (der Gewinner bleibt auf dem Thron).'
-      : 'Anzahl der gleichzeitig laufenden Bretter (eigene Engine-Instanzen, bis zu 6 auf 8+ Kernen).';
+      : `Anzahl der gleichzeitig laufenden Bretter (eigene Engine-Instanzen, max. ${maxPar} auf dieser CPU).`;
   }
 
   const selectedCount = (cfg.participants || []).length;
@@ -760,6 +775,7 @@ export function stopArena({ keepPaused = false } = {}) {
   state.arena.running = false;
   if (!keepPaused) {
     resetSlotLiveEval();
+    finishedSlotGames.clear();
     if (state.arena.inTournament && state.arena.tournament) {
       for (const m of state.arena.tournament.matches || []) {
         if (m.status === 'running') m.status = 'pending';
@@ -851,12 +867,13 @@ export function renderArenaPanel() {
   }
   if (el.btnArenaTournament) el.btnArenaTournament.disabled = a.running;
   if (el.btnArenaPause) {
-    el.btnArenaPause.disabled = !a.running;
+    el.btnArenaPause.disabled = !a.running && !a.paused;
     el.btnArenaPause.textContent = a.paused ? '▶ Weiter' : '⏸ Pause';
   }
   if (el.btnArenaStop) el.btnArenaStop.disabled = !a.running && !a.paused;
   if (el.btnArenaReview) {
-    el.btnArenaReview.hidden = !(state.moves.length > 0 && !a.running);
+    const hasMoves = state.moves.length > 0 || (a.parallelMode && (a.slots || []).some((s) => s.moves?.length > 0));
+    el.btnArenaReview.hidden = !(hasMoves && !a.running);
   }
 
   if (el.arenaStatus) {
@@ -1716,7 +1733,22 @@ async function handleSlotGameEnded(slot, token, override = null) {
     playSound('gameOver');
   }
 
-  fillIdleSlots(token);
+  if (slot.slotGameId) {
+    finishedSlotGames.set(slot.slotGameId, {
+      archiveId,
+      matchId: slot.matchId,
+      whiteModel: slot.whiteModel,
+      blackModel: slot.blackModel,
+      moves: [...slot.moves],
+      reviewByPly: new Map(slot.reviewByPly),
+      recordedBrilliants: { ...slot.recordedBrilliants }
+    });
+    while (finishedSlotGames.size > MAX_FINISHED_SLOT_GAMES) {
+      const oldestKey = finishedSlotGames.keys().next().value;
+      finishedSlotGames.delete(oldestKey);
+    }
+  }
+
   renderSlotCard(slot);
   if (a.viewMode === 'focus' && a.focusedSlotIndex === slot.slotIndex) {
     syncFocusedSlotToMainState(slot);
@@ -1728,6 +1760,7 @@ async function handleSlotGameEnded(slot, token, override = null) {
   }
 
   const anyActive = a.slots.some((s) => s.status === 'running' || s.status === 'starting');
+  const hasPending = a.tournament ? getNextPendingMatches(a.tournament, 1).length > 0 : false;
   if (a.tournament && a.tournament.status === 'finished' && !anyActive && token === a.runToken) {
     const prog = getTournamentProgress(a.tournament);
     const champName = prog.champion?.label || 'Unbekannt';
@@ -1740,6 +1773,12 @@ async function handleSlotGameEnded(slot, token, override = null) {
     openTournamentModal('standings');
     showToast(`🏆 ${a.tournament.label} beendet! Sieger: ${champName}`);
     cbs.renderAll();
+    return;
+  }
+
+  if (token === a.runToken && a.running && !a.paused && hasPending) {
+    clearSlotTimer(slot);
+    slot.timerId = setTimeout(() => fillIdleSlots(token), 1400);
   }
 }
 
@@ -1911,6 +1950,56 @@ async function stepSlotMove(slot, token) {
             state.reviewByPly.set(capturedPly, slot.reviewByPly.get(capturedPly));
             renderFocusStrip();
           }
+        } else {
+          const fin = finishedSlotGames.get(capturedGameId);
+          if (fin && fin.moves[capturedPly - 1]) {
+            const finMv = fin.moves[capturedPly - 1];
+            finMv.classification = cls.type;
+            finMv.symbol = cls.symbol;
+            if (cls.type === 'brilliant') finMv.isBrilliant = true;
+            fin.reviewByPly.set(capturedPly, {
+              ply: capturedPly,
+              color: moved.color,
+              move: uci,
+              san: moved.san,
+              fenBefore,
+              fenAfter,
+              scoreWhite: clsData.scoreWhite ?? 0,
+              mateWhite: clsData.mateWhite ?? null,
+              wdlWhite: clsData.wdlWhite || null,
+              classification: cls,
+              bestAnalysis: clsData.bestAnalysis || null
+            });
+            const summary = buildLiveSummary(fin.moves, fin.reviewByPly);
+            const dw = Math.max(0, summary.whiteBrilliants - fin.recordedBrilliants.w);
+            const db = Math.max(0, summary.blackBrilliants - fin.recordedBrilliants.b);
+            if (dw > 0 || db > 0) {
+              fin.recordedBrilliants = { w: summary.whiteBrilliants, b: summary.blackBrilliants };
+              addArenaBrilliantsDelta(fin.whiteModel, fin.blackModel, dw, db);
+              if (a.tournament) {
+                if (a.tournament.players[fin.whiteModel]) a.tournament.players[fin.whiteModel].brilliants = (a.tournament.players[fin.whiteModel].brilliants || 0) + dw;
+                if (a.tournament.players[fin.blackModel]) a.tournament.players[fin.blackModel].brilliants = (a.tournament.players[fin.blackModel].brilliants || 0) + db;
+                const matchObj = a.tournament.matches.find((m) => m.id === fin.matchId);
+                if (matchObj) {
+                  matchObj.whiteBrilliants = (matchObj.whiteBrilliants || 0) + dw;
+                  matchObj.blackBrilliants = (matchObj.blackBrilliants || 0) + db;
+                }
+              }
+              if (el.tournamentModal && !el.tournamentModal.hidden && a.tournamentTab === 'standings') {
+                renderTournamentStandings();
+              }
+            }
+            if (fin.archiveId) {
+              updateArchiveGame(fin.archiveId, {
+                brilliants: summary.totalBrilliants,
+                whiteBrilliants: summary.whiteBrilliants,
+                blackBrilliants: summary.blackBrilliants,
+                accuracyW: summary.whiteAccuracy,
+                accuracyB: summary.blackAccuracy,
+                counts: summary.counts
+              });
+            }
+          }
         }
       }
     );
@@ -1979,9 +2068,10 @@ async function startConfiguredTournament() {
     return;
   }
 
+  const maxPar = getMaxParallelBoards();
   const reqParallel = cfg.format === 'king_of_the_hill'
     ? 1
-    : Math.max(1, Math.min(6, Number(cfg.parallelBoards) || 4));
+    : Math.max(1, Math.min(maxPar, Number(cfg.parallelBoards) || Math.min(4, maxPar)));
   const initialMatches = getNextPendingMatches(tournament, reqParallel);
   if (initialMatches.length === 0) {
     showToast('Keine Partien im Turnierplan');
@@ -1992,6 +2082,7 @@ async function startConfiguredTournament() {
   clearAllSlotTimers();
   abortAllSlotRequests();
   resetSlotLiveEval();
+  finishedSlotGames.clear();
 
   a.tournament = tournament;
   a.inTournament = true;
@@ -2014,7 +2105,7 @@ async function startConfiguredTournament() {
     return;
   }
 
-  const slotCount = Math.min(reqParallel, 6);
+  const slotCount = Math.min(reqParallel, maxPar);
   a.parallelMode = true;
   a.viewMode = 'grid';
   a.focusedSlotIndex = 0;
@@ -2046,7 +2137,7 @@ function applyRosterPreset(preset) {
   const all = getAllSelectableModels();
   if (preset === 'top12') {
     cfg.participants = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive', 'crazy', 'brilliant', 'endgameless', 'fortressless', 'pawnless', 'tradeless'].filter((id) => all.some((m) => m.id === id));
-    cfg.parallelBoards = 6;
+    cfg.parallelBoards = Math.min(6, getMaxParallelBoards());
   } else if (preset === 'top8') {
     cfg.participants = ['pure', 'dirtyless', 'trickieless', 'gambitless', 'checkless', 'aggressive', 'crazy', 'brilliant'].filter((id) => all.some((m) => m.id === id));
   } else if (preset === 'top6') {
@@ -2196,9 +2287,12 @@ export function initArena(callbacks) {
   });
 
   el.btnArenaPause?.addEventListener('click', () => {
-    if (!state.arena.running) return;
-    state.arena.paused = true;
-    stopArena({ keepPaused: true });
+    if (state.arena.running) {
+      state.arena.paused = true;
+      stopArena({ keepPaused: true });
+    } else if (state.arena.paused) {
+      el.btnArenaStart?.click();
+    }
   });
 
   el.btnArenaStop?.addEventListener('click', () => {
@@ -2253,7 +2347,8 @@ export function initArena(callbacks) {
     persistArenaSettings();
   });
   el.tournParallel?.addEventListener('change', () => {
-    getTournamentConfig().parallelBoards = Math.max(1, Math.min(6, parseInt(el.tournParallel.value, 10) || 4));
+    const maxPar = getMaxParallelBoards();
+    getTournamentConfig().parallelBoards = Math.max(1, Math.min(maxPar, parseInt(el.tournParallel.value, 10) || Math.min(4, maxPar)));
     persistArenaSettings();
     syncTournamentFormatOptions();
   });

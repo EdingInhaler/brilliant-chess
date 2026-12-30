@@ -3911,6 +3911,67 @@ test('HTTP-Server v7.0: GET /api/health, POST /api/benchmark & paralleler 6-Slot
   }
 });
 
+test('HTTP-Server v7.0.1: POST /api/benchmark unterbricht laufenden go-infinite-Stream (preempt) & umgeht Cache (noCache)', async () => {
+  const app = createAppServer({
+    enginePath: process.execPath,
+    engineArgs: [MOCK_UCI],
+    defaultDepth: 8,
+    defaultMultiPV: 4,
+    enablePrefetch: false
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const streamAc = new AbortController();
+  let streamReader = null;
+  try {
+    const streamRes = await fetch(
+      `${baseUrl}/api/analyze-stream?infinite=true&pureMode=true&fen=${encodeURIComponent(FENS.startpos)}`,
+      { signal: streamAc.signal }
+    );
+    assert.equal(streamRes.status, 200);
+    streamReader = streamRes.body.getReader();
+    const decoder = new TextDecoder();
+    let gotChunk = false;
+    while (!gotChunk) {
+      const { value, done } = await streamReader.read();
+      if (done) break;
+      if (decoder.decode(value).includes('data:')) gotChunk = true;
+    }
+    assert.equal(gotChunk, true, 'SSE-Stream sollte mindestens ein Progress-Event liefern');
+
+    // Während der infinite-Stream noch offen ist, muss /api/benchmark ihn unterbrechen und fertig werden
+    const bench1Res = await fetch(`${baseUrl}/api/benchmark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ depth: 8 })
+    });
+    assert.equal(bench1Res.status, 200);
+    const bench1 = await bench1Res.json();
+    assert.equal(bench1.ok, true);
+    assert.equal(bench1.positions.length, 3);
+    assert.ok(bench1.positions[0].nodes > 0);
+
+    // Zweiter Lauf darf nicht aus dem Cache kommen (muss echte Suche mit nodes > 0 ausführen)
+    const bench2Res = await fetch(`${baseUrl}/api/benchmark`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ depth: 8 })
+    });
+    assert.equal(bench2Res.status, 200);
+    const bench2 = await bench2Res.json();
+    assert.equal(bench2.ok, true);
+    assert.equal(bench2.positions.length, 3);
+    assert.ok(bench2.positions[0].nodes > 0);
+  } finally {
+    streamAc.abort();
+    if (streamReader) {
+      try { await streamReader.cancel(); } catch { /* ignore */ }
+    }
+    await app.shutdown();
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
 // Optionaler Integrationstest mit echter nativer Reckless-Binary
 const nativeBinaryCandidate = resolveEnginePath();
 const isRunnableOnThisPlatform =

@@ -1326,7 +1326,7 @@ export function selectMoveByMode(
     const picked = shouldSwitch ? top : bestEntry;
     const lossTag = formatLossTag(picked.eval.evalLossCp);
     const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
-    return withAntiDrawTag(buildModeResult(
+    return buildModeResult(
       result,
       picked.cand,
       cfg,
@@ -1335,7 +1335,7 @@ export function selectMoveByMode(
         isBrilliantSetup: false,
         modeReasons: picked.eval.reasons.length ? picked.eval.reasons : [cfg.label]
       }
-    ));
+    );
   }
 
   if (normStyle === 'trickieless') {
@@ -1374,13 +1374,13 @@ export function selectMoveByMode(
   if (normStyle === 'dirtyless') {
     // Kein Gewinn-Matt wegwerfen
     if (best.scoreType === 'mate' && best.mateIn > 0) {
-      return withAntiDrawTag(buildModeResult(
+      return buildModeResult(
         result,
         best,
         cfg,
         'Dirtyless (0 cp): Setzt gnadenlos Matt!',
         { isBrilliantSetup: false, modeReasons: ['Matt-Vollstreckung'] }
-      ));
+      );
     }
     let pool = filterNearPerfectPool(candidates, {
       maxLossCp: cfg.maxLossCp,
@@ -1414,7 +1414,7 @@ export function selectMoveByMode(
     const lossTag = formatLossTag(picked.eval.evalLossCp);
     const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
     const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
-    return withAntiDrawTag(buildModeResult(
+    return buildModeResult(
       result,
       picked.cand,
       cfg,
@@ -1424,7 +1424,7 @@ export function selectMoveByMode(
         setupReasons: isSetup ? picked.eval.reasons : [],
         modeReasons: picked.eval.reasons
       }
-    ));
+    );
   }
 
   if (normStyle === 'drawless') {
@@ -1937,7 +1937,7 @@ export function selectMoveByMode(
     const lossTag = formatLossTag(picked.eval.evalLossCp);
     const topReasons = picked.eval.reasons.slice(0, 2).join(', ');
     const isSetup = picked.cand !== best && !picked.cand.isBrilliantCandidate;
-    return withAntiDrawTag(buildModeResult(
+    return buildModeResult(
       result,
       picked.cand,
       cfg,
@@ -1947,7 +1947,7 @@ export function selectMoveByMode(
         setupReasons: isSetup ? picked.eval.reasons : [],
         modeReasons: picked.eval.reasons
       }
-    ));
+    );
   }
 
   if (normStyle === 'gm' || normStyle === 'precise') {
